@@ -1,0 +1,2 @@
+error: agent executor error: generating and executing: Error 500, Message: fake internal error, Status: INTERNAL, Details: []
+AGY_ERROR: {"short_error":"agent executor error: generating and executing: Error 500, Message: fake internal error, Status: INTERNAL, Details: []","status":"INTERNAL","error_code":500,"code_kind":"http","retryable":false,"error_id":"f0822bb4-2bb0-44c6-8414-8f7e555c6107-1"}
