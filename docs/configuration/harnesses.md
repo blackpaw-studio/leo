@@ -480,9 +480,11 @@ Setup:
   `pi`.
 - **Auth is yours.** Log in once by running `pi` and `/login`, or give the
   template or task the provider's API key in `env:`. Leo never answers pi's
-  login: a failed delivery into a pane showing pi's "No API key found" error
-  reports ``pi is not logged in: run `pi` and /login``. A headless run with no
-  key exits 1 with pi's own message.
+  login. pi takes a prompt it has no credentials for and goes idle without
+  starting a turn, so leo's extension closes a dispatch turn in that state
+  with ``pi is not logged in: run `pi` and /login``; a failed delivery into a
+  pane showing pi's "No API key found" error reports the same. A headless run
+  with no key exits 1 with pi's own message.
 - **Model** is pi's `provider/id` form, e.g. `anthropic/claude-sonnet-5`;
   leo checks only that it has no whitespace. An unset `model:` does not
   inherit a claude `defaults.model` (see

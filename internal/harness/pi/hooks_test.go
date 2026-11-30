@@ -79,6 +79,7 @@ func payloads(t *testing.T, run extRun) []map[string]any {
 }
 
 func TestExtensionReportsDispatchTurns(t *testing.T) {
+	notLoggedIn := ErrNotLoggedIn.Error()
 	const failed = `500: {"message":"fake upstream exploded","type":"server_error"}`
 	tests := []struct {
 		fixture string
@@ -115,6 +116,34 @@ func TestExtensionReportsDispatchTurns(t *testing.T) {
 				{"hook_event_name": "PreToolUse", "session_id": s, "tool_name": "bash", "tool_use_id": "call_1796003207543"},
 				{"hook_event_name": "PostToolUse", "session_id": s, "tool_name": "bash", "tool_use_id": "call_1796003207543"},
 				{"hook_event_name": "Stop", "session_id": s, "last_assistant_message": "pi turn failed: " + failed + "\n\nChecking first.", "error": failed},
+				{"hook_event_name": "SessionEnd", "session_id": s, "reason": "quit"},
+			}
+		}},
+		// pi 1.7.0 with no credentials takes the prompt (input fires), prints
+		// "No API key found for …" and goes idle without starting a turn, so
+		// nothing would ever close it: the extension closes it as failed.
+		{"no_auth", func(s string) []map[string]any {
+			return []map[string]any{
+				{"hook_event_name": "SessionStart", "session_id": s, "source": "startup"},
+				{"hook_event_name": "UserPromptSubmit", "session_id": s, "prompt": "hello there"},
+				{"hook_event_name": "Stop", "session_id": s, "last_assistant_message": notLoggedIn, "error": notLoggedIn},
+				{"hook_event_name": "SessionEnd", "session_id": s, "reason": "quit"},
+			}
+		}},
+		{"no_auth_error", func(s string) []map[string]any {
+			return []map[string]any{
+				{"hook_event_name": "SessionStart", "session_id": s, "source": "startup"},
+				{"hook_event_name": "UserPromptSubmit", "session_id": s, "prompt": "hello there"},
+				{"hook_event_name": "Stop", "session_id": s, "last_assistant_message": notLoggedIn, "error": notLoggedIn},
+				{"hook_event_name": "SessionEnd", "session_id": s, "reason": "quit"},
+			}
+		}},
+		// A stale auth snapshot with a key that resolves live is logged in.
+		{"auth_live", func(s string) []map[string]any {
+			return []map[string]any{
+				{"hook_event_name": "SessionStart", "session_id": s, "source": "startup"},
+				{"hook_event_name": "UserPromptSubmit", "session_id": s, "prompt": "hello there"},
+				{"hook_event_name": "Stop", "session_id": s, "last_assistant_message": "ECHO n=1 last=hello there"},
 				{"hook_event_name": "SessionEnd", "session_id": s, "reason": "quit"},
 			}
 		}},

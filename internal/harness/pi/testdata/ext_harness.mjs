@@ -31,6 +31,19 @@ await mod.default(pi)
 
 let sessionId = ""
 const ctx = { sessionManager: { getSessionId: () => sessionId } }
+
+// A recorded {"ev":"_model", model, has, live} line sets the model and the
+// auth answers pi's model registry gives: has for hasConfiguredAuth(model),
+// live for getApiKeyAndHeaders(model) ({ok, hasKey, hasHeaders} or {ok:false,
+// error}). Fixtures without one leave ctx.model unset.
+const setModel = ({ model, has, live }) => {
+  ctx.model = model
+  ctx.modelRegistry = {
+    hasConfiguredAuth: () => has,
+    getApiKeyAndHeaders: async () =>
+      live.ok ? { ok: true, ...(live.hasKey ? { apiKey: "k" } : {}), ...(live.hasHeaders ? { headers: { h: "v" } } : {}) } : live,
+  }
+}
 const commands = []
 
 // toEvent rebuilds the event object pi would pass from a recorded line.
@@ -48,6 +61,10 @@ const toEvent = (line) => {
 const lines = readFileSync(eventsPath, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))
 for (const line of lines) {
   if (line.ev === "session_start") sessionId = line.id
+  if (line.ev === "_model") {
+    setModel(line)
+    continue
+  }
   const event = toEvent(line)
   for (const fn of handlers[line.ev] ?? []) await fn(event, ctx)
   if (line.ev === "tool_call" && event.toolName === "bash") commands.push(event.input.command)

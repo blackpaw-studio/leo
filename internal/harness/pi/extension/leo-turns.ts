@@ -19,6 +19,10 @@ const turnAttempts = 3
 const turnTimeoutMs = 3000
 const toolTimeoutMs = 1500
 
+// notLoggedIn closes a dispatch turn pi will never start for want of
+// credentials. It matches the Go side's pi.ErrNotLoggedIn.
+const notLoggedIn = "pi is not logged in: run `pi` and /login"
+
 export default function leoTurns(pi) {
   pi.on("tool_call", async (event) => {
     if (event.toolName !== "bash" || typeof event.input?.command !== "string") return
@@ -60,7 +64,14 @@ export default function leoTurns(pi) {
     lastText = ""
     lastError = ""
     lastOutcome = ""
-    await report.turn({ hook_event_name: "UserPromptSubmit", session_id: sessionId(ctx), prompt: event.text })
+    const id = sessionId(ctx)
+    await report.turn({ hook_event_name: "UserPromptSubmit", session_id: id, prompt: event.text })
+    // pi checks credentials after the input handlers and, finding none,
+    // prints an error and goes idle without starting a turn (1.7.0): no
+    // event would close this one.
+    if (report.active && (await lacksCredentials(ctx))) {
+      await report.turn({ hook_event_name: "Stop", session_id: id, last_assistant_message: notLoggedIn, error: notLoggedIn })
+    }
     return { action: "continue" }
   })
 
@@ -110,6 +121,25 @@ export default function leoTurns(pi) {
   })
 }
 
+// lacksCredentials mirrors pi's own gate: its cached auth snapshot misses the
+// model's provider and resolving auth live yields no key and no headers
+// (pi's request path then throws "No API key found for …"). Anything it
+// cannot tell counts as having credentials, leaving the turn to pi.
+async function lacksCredentials(ctx) {
+  const model = ctx?.model
+  const registry = ctx?.modelRegistry
+  if (!model || typeof registry?.hasConfiguredAuth !== "function" || typeof registry.getApiKeyAndHeaders !== "function") return false
+  try {
+    if (registry.hasConfiguredAuth(model)) return false
+    const auth = await registry.getApiKeyAndHeaders(model)
+    if (!auth) return false
+    if (!auth.ok) return typeof auth.error === "string" && auth.error.startsWith("No API key found for")
+    return !auth.apiKey && !auth.headers
+  } catch {
+    return false
+  }
+}
+
 // textOf joins an assistant message's text parts.
 function textOf(message) {
   const content = message?.content
@@ -128,7 +158,7 @@ function textOf(message) {
 function dispatchReporter() {
   const id = process.env.LEO_DISPATCH_ID
   const port = process.env.LEO_WEB_PORT ?? ""
-  if (!id || !/^[0-9]+$/.test(port)) return { turn: async () => {}, tool: async () => {} }
+  if (!id || !/^[0-9]+$/.test(port)) return { active: false, turn: async () => {}, tool: async () => {} }
 
   const url = `http://127.0.0.1:${port}/api/dispatch/${encodeURIComponent(id)}/report`
   const headers = { "Content-Type": "application/json" }
@@ -146,6 +176,7 @@ function dispatchReporter() {
   }
 
   return {
+    active: true,
     turn: (payload) => post(payload, turnAttempts, turnTimeoutMs),
     tool: (payload) => post(payload, 1, toolTimeoutMs),
   }

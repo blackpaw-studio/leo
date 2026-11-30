@@ -14,7 +14,9 @@ import (
 )
 
 // ErrNotLoggedIn diagnoses a failed delivery to a pi with no credentials for
-// its provider. Leo never answers pi's /login on the user's behalf.
+// its provider. The leo-turns extension closes a dispatch turn with the same
+// text when pi takes a prompt it has no credentials for. Leo never answers
+// pi's /login on the user's behalf.
 var ErrNotLoggedIn = errors.New("pi is not logged in: run `pi` and /login")
 
 // notLoggedInMarker is the line pi prints when a prompt finds no API key

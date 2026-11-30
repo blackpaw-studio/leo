@@ -1,0 +1,4 @@
+{"ev":"session_start","reason":"startup","id":"01a22a5a-64d0-7126-acb8-80254c18eb23"}
+{"ev":"_model","model":{"provider":"anthropic","id":"claude-sonnet-4-5"},"has":false,"live":{"ok":false,"error":"No API key found for \"anthropic\""}}
+{"ev":"input","source":"interactive","text":"hello there"}
+{"ev":"session_shutdown","reason":"quit"}

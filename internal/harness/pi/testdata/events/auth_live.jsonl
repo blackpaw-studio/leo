@@ -1,0 +1,10 @@
+{"ev":"session_start","reason":"startup","id":"01a22a5b-0f31-7d40-a1c2-3e9b7d6f2a10"}
+{"ev":"_model","model":{"provider":"anthropic","id":"claude-sonnet-4-5"},"has":false,"live":{"ok":true,"hasKey":true,"hasHeaders":false}}
+{"ev":"input","source":"interactive","text":"hello there"}
+{"ev":"agent_start"}
+{"ev":"turn_start","turnIndex":0}
+{"ev":"message_end","role":"assistant","text":"ECHO n=1 last=hello there","stopReason":"stop"}
+{"ev":"turn_end","turnIndex":0,"outcome":"completed","continue":false,"stopReason":"stop"}
+{"ev":"agent_end","n":3}
+{"ev":"agent_settled","aborted":false}
+{"ev":"session_shutdown","reason":"quit"}
