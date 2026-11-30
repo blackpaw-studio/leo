@@ -63,10 +63,25 @@ func runAntigravityHook(stdin io.Reader, stderr io.Writer, event string, getenv 
 	if err != nil {
 		return reply
 	}
+	if event == "SessionStart" && process != "" {
+		recordAgyConversation(stderr, payload, process, getenv("HOME"))
+	}
 	if configPath := getenv("LEO_CONFIG"); dispatchID != "" && configPath != "" {
 		reportAgyDispatch(stderr, payload, dispatchID, configPath)
 	}
 	return reply
+}
+
+// recordAgyConversation stores the conversation id for the driver's
+// session-id discovery (agy cannot take a pinned id at launch).
+func recordAgyConversation(stderr io.Writer, payload []byte, process, home string) {
+	in, err := antigravity.ParseHookInput(payload)
+	if err == nil {
+		err = antigravity.RecordConversation(map[string]string{"HOME": home}, process, in.ConversationID)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "leo: agy SessionStart hook: %v\n", err)
+	}
 }
 
 // reportAgyDispatch relays one agy hook to the daemon's dispatch report route

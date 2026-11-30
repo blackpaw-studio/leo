@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/blackpaw-studio/leo/internal/harness/antigravity"
 )
 
 func agyFixture(t *testing.T, name string) string {
@@ -140,5 +142,24 @@ func TestAgyHookPreToolUsePolicy(t *testing.T) {
 	t.Setenv("LEO_READONLY", "1")
 	if out := runAgyHook(t, "PreToolUse", shell); !strings.HasPrefix(out, `{"decision":"deny"`) {
 		t.Errorf("read-only: %s", out)
+	}
+}
+
+func TestAgyHookSessionStartRecordsTheConversationForDiscovery(t *testing.T) {
+	clearAgyHookEnv(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("LEO_PROCESS_NAME", "agy-agent")
+	payload := agyFixture(t, "session_start.json")
+	in, err := antigravity.ParseHookInput([]byte(payload))
+	if err != nil || in.ConversationID == "" {
+		t.Fatalf("fixture: %+v %v", in, err)
+	}
+
+	runAgyHook(t, "SessionStart", payload)
+
+	env := map[string]string{"HOME": home}
+	if got := antigravity.RecordedConversation(env, "agy-agent", time.Time{}); got != in.ConversationID {
+		t.Fatalf("recorded conversation = %q, want %q", got, in.ConversationID)
 	}
 }

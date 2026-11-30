@@ -7,6 +7,7 @@ package tmuxtui
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -16,8 +17,10 @@ import (
 
 // Seams tests replace; production uses the real tmux helpers.
 var (
-	injectPromptFn = tmux.InjectPromptTUI
-	locateTmuxFn   = tmux.Locate
+	injectPromptFn  = tmux.InjectPromptTUI
+	locateTmuxFn    = tmux.Locate
+	capturePaneFn   = tmux.CapturePane
+	diagnoseTimeout = 5 * time.Second
 )
 
 // discoverPoll/discoverBudget bound the post-launch session-id discovery
@@ -43,6 +46,10 @@ type Config struct {
 	// AttentionFn backs harness.AttentionHooker; nil means no attention
 	// hooks for this harness.
 	AttentionFn func(h harness.SessionHandle, args, reportCmd []string) ([]string, error)
+	// DiagnoseFn explains a failed delivery from the pane it left behind
+	// (e.g. a sign-in screen leo must not answer); nil, or a nil return,
+	// keeps the delivery error as is.
+	DiagnoseFn func(pane string) error
 }
 
 type Driver struct{ cfg Config }
@@ -80,10 +87,29 @@ func (d Driver) Inject(ctx context.Context, h harness.SessionHandle, msg string)
 		return nil, err
 	}
 	if err := injectPromptFn(ctx, tmuxPath, h.TmuxSession, msg, d.cfg.Probe); err != nil {
-		return nil, err
+		return nil, d.diagnose(tmuxPath, h.TmuxSession, err)
 	}
 	d.maybeDiscover(ctx, h, time.Now().Add(-2*time.Minute))
 	return nil, nil
+}
+
+// diagnose wraps a delivery failure with DiagnoseFn's reading of the pane.
+// Capture uses its own short deadline: the delivery ctx may be the reason it
+// failed.
+func (d Driver) diagnose(tmuxPath, session string, err error) error {
+	if d.cfg.DiagnoseFn == nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), diagnoseTimeout)
+	defer cancel()
+	pane, cerr := capturePaneFn(ctx, tmuxPath, session)
+	if cerr != nil {
+		return err
+	}
+	if diag := d.cfg.DiagnoseFn(pane); diag != nil {
+		return fmt.Errorf("%w (%w)", diag, err)
+	}
+	return err
 }
 
 // maybeDiscover starts one background discovery loop when the harness needs
@@ -182,4 +208,10 @@ func SetLocateTmuxForTest(fn func() (string, error)) func() {
 	prev := locateTmuxFn
 	locateTmuxFn = fn
 	return func() { locateTmuxFn = prev }
+}
+
+func SetCapturePaneForTest(fn func(ctx context.Context, tmuxPath, session string) (string, error)) func() {
+	prev := capturePaneFn
+	capturePaneFn = fn
+	return func() { capturePaneFn = prev }
 }

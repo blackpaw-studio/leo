@@ -9,4 +9,3 @@ import (
 var errNotYet = errors.New("antigravity: not implemented yet")
 
 func (Antigravity) Env(harness.LaunchSpec) (map[string]string, error) { return nil, nil }
-func (Antigravity) Driver() harness.SessionDriver                     { return nil }
