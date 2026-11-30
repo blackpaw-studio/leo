@@ -3,6 +3,7 @@ package tmuxtui
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -437,5 +438,35 @@ func TestInject_FailureWithoutDiagnosisIsUnchanged(t *testing.T) {
 		if err != probeErr {
 			t.Fatalf("%s: Inject() error = %v, want the probe error as is", name, err)
 		}
+	}
+}
+
+func TestAbortTurn_KeysAndBusyGate(t *testing.T) {
+	busyOnly := func(string) tmux.ComposerState { return tmux.ComposerBusy }
+	for _, tt := range []struct {
+		name     string
+		cfg      Config
+		wantKeys []string
+		wantGate bool
+	}{
+		{"default: Escape then Ctrl-C, ungated", Config{}, []string{"Escape", "C-c"}, false},
+		{"configured keys behind a busy gate", Config{AbortKeys: []string{"Escape"}, AbortOnlyIfBusy: busyOnly}, []string{"Escape"}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var gotKeys []string
+			var gotGate tmux.ComposerClassifier
+			var gotTmux, gotSession string
+			restore := SetAbortPromptForTest(func(_ context.Context, tmuxPath, session string, keys []string, gate tmux.ComposerClassifier) error {
+				gotTmux, gotSession, gotKeys, gotGate = tmuxPath, session, keys, gate
+				return nil
+			})
+			defer restore()
+			if err := New(tt.cfg).AbortTurn(harness.SessionHandle{TmuxSession: "leo-x", TmuxPath: "/t/tmux"}); err != nil {
+				t.Fatal(err)
+			}
+			if gotTmux != "/t/tmux" || gotSession != "leo-x" || !slices.Equal(gotKeys, tt.wantKeys) || (gotGate != nil) != tt.wantGate {
+				t.Fatalf("got tmux=%q session=%q keys=%q gate=%v", gotTmux, gotSession, gotKeys, gotGate != nil)
+			}
+		})
 	}
 }
