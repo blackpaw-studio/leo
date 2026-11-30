@@ -253,3 +253,4 @@ agyi() { env HOME=$H "$@"; }
 - Workspace trust rides in argv (`--settings`), so `PreLaunch` writes nothing into the user's agy config.
 - Onboarding (theme, ToS) and sign-in screens are launch failures with "run `agy` once and finish setup/sign-in", never dismissed by leo.
 - procown matches `antigravity`.
+- (Found in Step 11) First-run onboarding completion is stored in `~/.gemini/antigravity-cli/cache/onboarding.json` (`{"consumerOnboardingComplete":true,"enterpriseOnboardingComplete":false,"onboardingComplete":true}`). The e2e seeds it in its throwaway HOME, together with `antigravity-cli/settings.json` `{"modelProvider":"gemini"}`, so the real agy boots straight to the composer with no screens to answer. With text in the composer, agy replaces the footer with a right-aligned model badge.

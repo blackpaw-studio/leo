@@ -80,3 +80,30 @@ func TestAntigravityProbeClassifier(t *testing.T) {
 		})
 	}
 }
+
+// A paste into agy's composer must be confirmable: the scope is the rows
+// between agy's rules, glyph stripped, and the history above never counts.
+func TestComposerScopeTextReadsAgysComposer(t *testing.T) {
+	capture := strings.Join([]string{
+		"> earlier prompt MARK-old",
+		"",
+		"  AGY-REPLY",
+		"────────────────────────────────────────",
+		"> You are a leo dispatch.",
+		"  Line three here.",
+		"  first MARK-d1",
+		"────────────────────────────────────────",
+		"                         Gemini 3.1 Pro · low",
+	}, "\n")
+	scope, ok := composerScopeText(capture)
+	if !ok {
+		t.Fatal("agy's composer was not found")
+	}
+	want := "You are a leo dispatch.\nLine three here.\nfirst MARK-d1"
+	if scope != want {
+		t.Fatalf("scope = %q, want %q", scope, want)
+	}
+	if isMatch, _ := composerPasteConfirmed(capture, composerConfirmNeedle("You are a leo dispatch.\nLine three here.\n\nfirst MARK-d1"), 0, 0); !isMatch {
+		t.Fatal("the landed paste was not confirmed")
+	}
+}

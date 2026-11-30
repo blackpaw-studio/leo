@@ -286,6 +286,8 @@ func composerScopeText(capture string) (string, bool) {
 		scope = lines[composerLine:bottom]
 	} else if composer, ok := openCodeComposerLines(lines); ok {
 		scope = composer
+	} else if rows, _, ok := agyComposer(capture); ok {
+		scope = agyScopeRows(rows)
 	} else {
 		for i := len(lines) - 1; i >= 0; i-- {
 			if strings.HasPrefix(strings.TrimLeft(lines[i], " \t"), "›") {

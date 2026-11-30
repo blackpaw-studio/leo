@@ -73,6 +73,14 @@ func agyComposerText(rows []string) string {
 	return strings.TrimSpace(strings.Join(parts, "\n"))
 }
 
+// agyScopeRows is the composer rows with agy's prompt glyph removed, for
+// paste confirmation (composerScopeText).
+func agyScopeRows(rows []string) []string {
+	out := append([]string(nil), rows...)
+	out[0] = strings.TrimPrefix(strings.TrimLeft(out[0], " \t"), agyPromptGlyph)
+	return out
+}
+
 // AntigravityComposerClassifier classifies one passive capture of agy's TUI.
 func AntigravityComposerClassifier(capture string) ComposerState {
 	rows, footer, ok := agyComposer(capture)

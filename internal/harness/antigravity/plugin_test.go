@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"errors"
+	"github.com/blackpaw-studio/leo/internal/harness"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -163,5 +164,19 @@ func TestPrepareHeadlessInstallsThePlugin(t *testing.T) {
 	}
 	if len(*calls) != 1 || (*calls)[0].home != home {
 		t.Fatalf("install calls = %+v, want one under %s", *calls, home)
+	}
+}
+
+// Interactive dispatch requires a TurnHooker; agy's turn reports come from
+// the leo plugin, so it adds nothing to the launch argv.
+func TestTurnHooksAddNoArgv(t *testing.T) {
+	var h harness.Harness = Antigravity{}
+	hooker, ok := h.(harness.TurnHooker)
+	if !ok {
+		t.Fatal("antigravity must support interactive dispatch turn hooks")
+	}
+	args, err := hooker.TurnHooks([]string{"/opt/leo", "dispatch", "report"})
+	if err != nil || len(args) != 0 {
+		t.Fatalf("TurnHooks = %q, %v; want no argv", args, err)
 	}
 }
