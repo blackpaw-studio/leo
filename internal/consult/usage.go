@@ -43,8 +43,14 @@ func (d *Dispatcher) ApplyBridgeUsage(id string, raw json.RawMessage) {
 	d.applyBridgedUsageLocked(s)
 }
 
+// beginUsageInvocationLocked starts the run's next invocation at now; the
+// first one starts with the run itself.
 func (d *Dispatcher) beginUsageInvocationLocked(state *runState) {
-	state.record.UsageInvocations = append(state.record.UsageInvocations, InvocationUsage{})
+	start := d.now()
+	if len(state.record.UsageInvocations) == 0 && !state.record.StartedAt.IsZero() {
+		start = state.record.StartedAt
+	}
+	state.record.UsageInvocations = append(state.record.UsageInvocations, InvocationUsage{StartedAt: start})
 }
 
 // applyUsageLocked replaces this invocation's provisional values with the
@@ -55,10 +61,10 @@ func (d *Dispatcher) applyUsageLocked(state *runState, usage *harness.Usage, com
 		return
 	}
 	if len(state.record.UsageInvocations) == 0 {
-		state.record.UsageInvocations = append(state.record.UsageInvocations, InvocationUsage{})
+		d.beginUsageInvocationLocked(state)
 	}
 	i := len(state.record.UsageInvocations) - 1
-	state.record.UsageInvocations[i] = InvocationUsage{InputTokens: clonePtr(usage.InputTokens), OutputTokens: clonePtr(usage.OutputTokens), CostUSD: clonePtr(usage.CostUSD), UsageTurns: clonePtr(usage.Turns), ToolCalls: clonePtr(usage.ToolCalls), Incomplete: usage.Incomplete, Completed: completed}
+	state.record.UsageInvocations[i] = InvocationUsage{StartedAt: state.record.UsageInvocations[i].StartedAt, InputTokens: clonePtr(usage.InputTokens), OutputTokens: clonePtr(usage.OutputTokens), CostUSD: clonePtr(usage.CostUSD), UsageTurns: clonePtr(usage.Turns), ToolCalls: clonePtr(usage.ToolCalls), Incomplete: usage.Incomplete, Completed: completed}
 	var bad bool
 	state.record.InputTokens, bad = sumInt64(state.record.UsageInvocations, func(u InvocationUsage) *int64 { return u.InputTokens })
 	state.record.UsageIncomplete = bad

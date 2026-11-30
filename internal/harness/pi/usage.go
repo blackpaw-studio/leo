@@ -14,6 +14,7 @@ type assistantMessage struct {
 	Role         string          `json:"role"`
 	Timestamp    json.RawMessage `json:"timestamp"`
 	ResponseID   string          `json:"responseId"`
+	Model        string          `json:"model"`
 	StopReason   string          `json:"stopReason"`
 	ErrorMessage string          `json:"errorMessage"`
 	Content      json.RawMessage `json:"content"`

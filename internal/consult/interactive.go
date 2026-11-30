@@ -905,6 +905,7 @@ func (d *Dispatcher) Report(id string, r HookReport) error {
 		fmt.Fprintf(os.Stderr, "dispatch %s: ignoring report for unknown run\n", id)
 		return nil
 	}
+	usage := d.readSessionUsage(s, r)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if s.record.Mode != ModeInteractive || s.record.Status.Terminal() || s.releasing {
@@ -939,6 +940,9 @@ func (d *Dispatcher) Report(id string, r HookReport) error {
 			s.eventIDs = s.eventIDs[1:]
 		}
 	}
+	// Only a report that is accepted (not from a retired pane, not a repeat)
+	// says anything about the current invocation's session.
+	defer d.applySessionUsageLocked(s, usage)
 	s.lastHook = d.now()
 	s.record.HookActivity = s.lastHook
 	// A report is the run's own word on where it is: an adopted run is

@@ -156,11 +156,11 @@ one omits it, and every value is raw (no formatting, no thresholds).
 
 | Field | Meaning | Source | Harness |
 |---|---|---|---|
-| `session_id`, `session`, `incarnation` | token and cost totals (`cost_usd` is omitted when the harness reports no cost) | bridge turn reports; codex: the rollout's token counts | claude, codex |
+| `session_id`, `session`, `incarnation` | token and cost totals (`cost_usd` is omitted when the harness reports no cost) | bridge turn reports; codex: the rollout's token counts; pi, antigravity, opencode: the session's own record (see below) | claude, codex, pi, antigravity, opencode |
 | `context {tokens, window, percent}` | context window fill | host `usage()`; codex: the last request's `total_tokens` over `model_context_window` (the codex TUI's own figure, no baseline) | claude, codex |
 | `context.breakdown {system, tools, mcp, memory, messages}` | token estimate per category (`used` rows of the host's `/context` summary) | host `usage({breakdown:'summary'})` | claude |
 | `context.compact_at` | auto-compact threshold as a fraction of the window; omitted when auto-compact is off | same summary, threshold ÷ window | claude |
-| `model` | model the session observed (the `Agent.model` field stays the configured one) | host `session.model()`; codex: the rollout's `turn_context` | claude, codex |
+| `model` | model the session observed (the `Agent.model` field stays the configured one) | host `session.model()`; codex: the rollout's `turn_context`; pi: the last assistant message's `model`; antigravity: the last response's `model`; opencode: the last finished step's `modelID` | claude, codex, pi, antigravity, opencode |
 | `effort` | thinking effort of the main loop | bridge `effort` reports; codex: the rollout's `turn_context` | claude, codex |
 | `rate_limits [{kind: five_hour\|seven_day, percent_used, resets_at}]` | the account's limit windows (`resets_at` RFC3339 UTC, omitted when the host gave none); omitted for API-key or gateway sessions | host `usage().rateLimits`; codex: the rollout's `rate_limits`, windows mapped by length (300 min → `five_hour`, 10080 min → `seven_day`; any other window is dropped) | claude, codex |
 | `git {added, removed}` | `git diff HEAD --shortstat` of the agent's workspace, polled every 10 s | daemon | claude/codex agents with usage |
@@ -180,6 +180,27 @@ already reads it; it is re-checked every minute). A codex agent shows
 nothing until its first turn. `incarnation.tokens` counts the rollout's token
 deltas stamped since the agent's current process started. `/new` typed inside
 codex leaves the stored id on the old rollout until leo next stores one.
+
+Pi, antigravity and opencode agents report no bridge either, and no `context`,
+`effort` or `rate_limits`: the daemon reads each agent's own session record every
+10 s and fills `session_id`, `session`, `incarnation` and `model`. Tokens are
+input plus output (pi and opencode count cache reads and writes as input, and
+opencode counts reasoning as output; antigravity reports its cache reads apart,
+so they are not counted).
+
+| Harness | Record read |
+|---|---|
+| pi | `<agent dir>/sessions/<cwd>/<time>_<session id>.jsonl`; `cost_usd` is pi's own |
+| antigravity | `~/.gemini/antigravity-cli/brain/<conversation id>/.system_generated/logs/transcript_full.jsonl`; no cost |
+| opencode | `step-finish` parts in opencode's SQLite database (`~/.local/share/opencode/opencode.db`), opened read-only; `cost_usd` is omitted, since opencode records 0 for models it cannot price |
+
+`incarnation` counts the record's entries stamped since the agent's current
+process started (with a 2 s clock-skew allowance); `session` counts the whole
+session. An agent shows no usage until leo has stored its session id and the
+record exists. A record that cannot be read keeps the last reading of the same
+session; a new session id starts the totals over. opencode's database schema is
+opencode's own, so a change there makes its agents show no usage rather than a
+wrong figure.
 
 ## Agent brief
 

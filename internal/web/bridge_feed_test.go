@@ -311,7 +311,7 @@ func TestAgentGitListerSkipsAgentsWithoutALiveWorkspace(t *testing.T) {
 // real feed: usage present, no cost, and no bridge field.
 func TestBuildSnapshotCodexUsageFromHarness(t *testing.T) {
 	feed := observe.NewBridgeFeed(observe.KeyResolverFunc(func(string) (string, bool) { return "", false }), nil)
-	feed.SetHarnessUsage(map[string]observe.AgentUsage{"agent-c": {
+	feed.SetHarnessUsage("codex", map[string]observe.AgentUsage{"agent-c": {
 		SessionID:   "sid",
 		Session:     observe.UsageTotals{Tokens: 42, CostUnknown: true},
 		Incarnation: observe.UsageTotals{Tokens: 42, CostUnknown: true},

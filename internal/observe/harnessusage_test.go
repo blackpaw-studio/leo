@@ -22,7 +22,7 @@ func codexUsage(tokens int64) AgentUsage {
 func TestBridgeFeedHarnessUsage(t *testing.T) {
 	t.Run("publishes once, and an identical repeat publishes nothing", func(t *testing.T) {
 		h := newFeedHarness(t, nil)
-		h.feed.SetHarnessUsage(map[string]AgentUsage{"bob": codexUsage(100)})
+		h.feed.SetHarnessUsage("codex", map[string]AgentUsage{"bob": codexUsage(100)})
 		evs := h.ofType(EventAgentUsage)
 		if len(evs) != 1 {
 			t.Fatalf("events = %d", len(evs))
@@ -31,21 +31,42 @@ func TestBridgeFeedHarnessUsage(t *testing.T) {
 			t.Fatalf("payload = %+v", p)
 		}
 		h.pub.reset()
-		h.feed.SetHarnessUsage(map[string]AgentUsage{"bob": codexUsage(100)}) // equal, but freshly built pointers and slices
+		h.feed.SetHarnessUsage("codex", map[string]AgentUsage{"bob": codexUsage(100)}) // equal, but freshly built pointers and slices
 		if n := len(h.pub.snapshot()); n != 0 {
 			t.Fatalf("published %d events for an unchanged map", n)
 		}
-		h.feed.SetHarnessUsage(map[string]AgentUsage{"bob": codexUsage(150)})
+		h.feed.SetHarnessUsage("codex", map[string]AgentUsage{"bob": codexUsage(150)})
 		if n := len(h.ofType(EventAgentUsage)); n != 1 {
 			t.Fatalf("changed usage events = %d", n)
 		}
 	})
 
+	t.Run("a second source does not erase another source's agents", func(t *testing.T) {
+		h := newFeedHarness(t, nil)
+		h.feed.SetHarnessUsage("codex", map[string]AgentUsage{"bob": codexUsage(100)})
+		h.feed.SetHarnessUsage("pi", map[string]AgentUsage{"pia": codexUsage(7)})
+		agents := h.feed.BridgeAgents()
+		if bs, ok := agents["bob"]; !ok || bs.Usage == nil || bs.Usage.Session.Tokens != 100 {
+			t.Fatalf("codex agent lost after another source set: %+v", agents)
+		}
+		if bs, ok := agents["pia"]; !ok || bs.Usage == nil || bs.Usage.Session.Tokens != 7 {
+			t.Fatalf("pi agent missing: %+v", agents)
+		}
+		h.pub.reset()
+		h.feed.SetHarnessUsage("pi", nil) // clearing one source leaves the other
+		if _, ok := h.feed.BridgeAgents()["bob"]; !ok {
+			t.Fatal("clearing pi removed codex's agent")
+		}
+		if _, ok := h.feed.BridgeAgents()["pia"]; ok {
+			t.Fatal("cleared source's agent still read")
+		}
+	})
+
 	t.Run("a removed agent is dropped silently", func(t *testing.T) {
 		h := newFeedHarness(t, nil)
-		h.feed.SetHarnessUsage(map[string]AgentUsage{"bob": codexUsage(100)})
+		h.feed.SetHarnessUsage("codex", map[string]AgentUsage{"bob": codexUsage(100)})
 		h.pub.reset()
-		h.feed.SetHarnessUsage(nil)
+		h.feed.SetHarnessUsage("codex", nil)
 		if n := len(h.pub.snapshot()); n != 0 {
 			t.Fatalf("published %d events on removal", n)
 		}
@@ -60,7 +81,7 @@ func TestBridgeFeedHarnessUsage(t *testing.T) {
 		if n := len(h.pub.snapshot()); n != 0 {
 			t.Fatalf("git for an agent with no usage published %d events", n)
 		}
-		h.feed.SetHarnessUsage(map[string]AgentUsage{"bob": codexUsage(100)})
+		h.feed.SetHarnessUsage("codex", map[string]AgentUsage{"bob": codexUsage(100)})
 		evs := h.ofType(EventAgentUsage)
 		if len(evs) != 1 || gitOf(evs[0]) == nil || *gitOf(evs[0]) != (GitStats{Added: 2, Removed: 1}) {
 			t.Fatalf("first publish = %v", evs)
@@ -75,7 +96,7 @@ func TestBridgeFeedHarnessUsage(t *testing.T) {
 
 	t.Run("the state omits bridge and carries the usage without cost", func(t *testing.T) {
 		h := newFeedHarness(t, nil)
-		h.feed.SetHarnessUsage(map[string]AgentUsage{"bob": codexUsage(100)})
+		h.feed.SetHarnessUsage("codex", map[string]AgentUsage{"bob": codexUsage(100)})
 		bs, ok := h.feed.BridgeAgents()["bob"]
 		if !ok || bs.Bridge != "" || bs.Usage == nil || bs.Usage.Session.Tokens != 100 {
 			t.Fatalf("state = %+v ok=%v", bs, ok)
@@ -90,7 +111,7 @@ func TestBridgeFeedHarnessUsage(t *testing.T) {
 		h := newFeedHarness(t, nil)
 		h.send(bridge.Event{Name: bridge.EventTurnComplete, EventID: "a", Usage: hostUsage(t, nil)})
 		h.pub.reset()
-		h.feed.SetHarnessUsage(map[string]AgentUsage{"alice": codexUsage(999)})
+		h.feed.SetHarnessUsage("codex", map[string]AgentUsage{"alice": codexUsage(999)})
 		if n := len(h.pub.snapshot()); n != 0 {
 			t.Fatalf("harness usage published over bridged usage: %d events", n)
 		}

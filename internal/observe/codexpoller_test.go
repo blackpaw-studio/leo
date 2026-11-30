@@ -20,9 +20,15 @@ func (l *fakeCodexLister) CodexAgents() []CodexAgent {
 	return append([]CodexAgent(nil), l.agents...)
 }
 
-type harnessSink struct{ sets []map[string]AgentUsage }
+type harnessSink struct {
+	sources []string
+	sets    []map[string]AgentUsage
+}
 
-func (s *harnessSink) SetHarnessUsage(m map[string]AgentUsage) { s.sets = append(s.sets, m) }
+func (s *harnessSink) SetHarnessUsage(source string, m map[string]AgentUsage) {
+	s.sources = append(s.sources, source)
+	s.sets = append(s.sets, m)
+}
 
 func (s *harnessSink) last(t *testing.T) map[string]AgentUsage {
 	t.Helper()

@@ -537,8 +537,14 @@ completed-turn usage without double-counting cached input, and OpenCode only
 reports tokens from completed steps (reasoning output is included). Leo never
 estimates Codex or OpenCode cost. Interactive runs leave usage unknown because
 their hooks do not provide a complete native event stream, except bridged claude
-runs: their leo-bridge mod reports each turn's tokens (input including cache
-reads and writes) and the session's running cost.
+runs (their leo-bridge mod reports each turn's tokens, input including cache
+reads and writes, and the session's running cost) and interactive pi,
+antigravity and opencode runs. For those, each Stop, interrupt and SessionEnd
+report makes leo read the session's own record (the same files as an agent's
+`usage`, see [API clients](api-clients.md#agent-usage-fields)) from the run's
+start and replace the run's current `usage_invocations` entry with it; the
+SessionEnd reading is marked completed. Pi reports cost, antigravity and
+opencode do not. A record that cannot be read leaves the usage as it was.
 
 ## Interactive mode
 

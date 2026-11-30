@@ -116,13 +116,17 @@ type Turn struct {
 // separate. This lets continuation add an invocation while final provider
 // totals replace only that invocation's live snapshot.
 type InvocationUsage struct {
-	InputTokens  *int64   `json:"input_tokens,omitempty"`
-	OutputTokens *int64   `json:"output_tokens,omitempty"`
-	CostUSD      *float64 `json:"cost_usd,omitempty"`
-	UsageTurns   *int     `json:"usage_turns,omitempty"`
-	ToolCalls    *int     `json:"tool_calls,omitempty"`
-	Incomplete   bool     `json:"incomplete,omitempty"`
-	Completed    bool     `json:"completed,omitempty"`
+	// StartedAt is when this invocation's pane began counting: a harness that
+	// keeps one session record across reopens is read from here, so an
+	// invocation never takes the earlier panes' history. Zero when unknown.
+	StartedAt    time.Time `json:"started_at,omitzero"`
+	InputTokens  *int64    `json:"input_tokens,omitempty"`
+	OutputTokens *int64    `json:"output_tokens,omitempty"`
+	CostUSD      *float64  `json:"cost_usd,omitempty"`
+	UsageTurns   *int      `json:"usage_turns,omitempty"`
+	ToolCalls    *int      `json:"tool_calls,omitempty"`
+	Incomplete   bool      `json:"incomplete,omitempty"`
+	Completed    bool      `json:"completed,omitempty"`
 }
 
 type WorktreeState string
