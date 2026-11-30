@@ -139,12 +139,16 @@ func TestAdoptPaneRestoresClassifierAndPlacement(t *testing.T) {
 	r := NewInteractiveRuntime("", nil, nil, "tmux", "leo")
 	r.AdoptPane("%9", "codex", "window")
 	r.AdoptPane("%8", "claude", "split")
+	r.AdoptPane("%7", "antigravity", "window")
 	if r.ViewerKind("%9") != "window" || r.ViewerKind("%8") != "split" {
 		t.Fatalf("placements = %q, %q", r.ViewerKind("%9"), r.ViewerKind("%8"))
 	}
 	pointer := func(c tmux.ComposerClassifier) uintptr { return reflect.ValueOf(c).Pointer() }
 	if pointer(r.classifier("%9")) != pointer(tmux.CodexComposerClassifier) || pointer(r.classifier("%8")) != pointer(tmux.ClaudeComposerClassifier) {
 		t.Fatal("adopted panes lost their harness's composer classifier")
+	}
+	if pointer(r.classifier("%7")) != pointer(tmux.AntigravityComposerClassifier) {
+		t.Fatal("an adopted agy pane must read agy's composer")
 	}
 }
 

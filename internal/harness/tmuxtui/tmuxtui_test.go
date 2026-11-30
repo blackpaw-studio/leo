@@ -391,3 +391,51 @@ func TestAbortTurn_UsesHandleTmuxPathWithoutLocating(t *testing.T) {
 		t.Fatalf("AbortTurn located tmux instead of using the handle's path: %v", err)
 	}
 }
+
+func TestInject_FailureIsExplainedByDiagnoseFn(t *testing.T) {
+	probeErr := errors.New("TUI never started accepting input")
+	diagErr := errors.New("agy is not signed in")
+	restoreInject := SetInjectPromptForTest(func(context.Context, string, string, string, tmux.Profile) error { return probeErr })
+	defer restoreInject()
+	restoreLocate := SetLocateTmuxForTest(func() (string, error) { return "/usr/bin/tmux", nil })
+	defer restoreLocate()
+	var captured string
+	restoreCapture := SetCapturePaneForTest(func(_ context.Context, _ string, session string) (string, error) {
+		captured = session
+		return "SIGN-IN SCREEN", nil
+	})
+	defer restoreCapture()
+
+	var seenPane string
+	d := New(Config{Probe: testProfile(), DiagnoseFn: func(pane string) error {
+		seenPane = pane
+		return diagErr
+	}})
+	_, err := d.Inject(context.Background(), harness.SessionHandle{TmuxSession: "leo-agy", IDs: &fakeIDStore{}}, "hi")
+	if !errors.Is(err, diagErr) || !errors.Is(err, probeErr) {
+		t.Fatalf("Inject() error = %v, want it to carry both the diagnosis and the probe failure", err)
+	}
+	if captured != "leo-agy" || seenPane != "SIGN-IN SCREEN" {
+		t.Fatalf("captured session %q, diagnosed pane %q", captured, seenPane)
+	}
+}
+
+func TestInject_FailureWithoutDiagnosisIsUnchanged(t *testing.T) {
+	probeErr := errors.New("TUI never started accepting input")
+	restoreInject := SetInjectPromptForTest(func(context.Context, string, string, string, tmux.Profile) error { return probeErr })
+	defer restoreInject()
+	restoreLocate := SetLocateTmuxForTest(func() (string, error) { return "/usr/bin/tmux", nil })
+	defer restoreLocate()
+	restoreCapture := SetCapturePaneForTest(func(context.Context, string, string) (string, error) { return "idle", nil })
+	defer restoreCapture()
+
+	for name, d := range map[string]Driver{
+		"no DiagnoseFn":     New(Config{Probe: testProfile()}),
+		"nothing diagnosed": New(Config{Probe: testProfile(), DiagnoseFn: func(string) error { return nil }}),
+	} {
+		_, err := d.Inject(context.Background(), harness.SessionHandle{TmuxSession: "leo-agy", IDs: &fakeIDStore{}}, "hi")
+		if err != probeErr {
+			t.Fatalf("%s: Inject() error = %v, want the probe error as is", name, err)
+		}
+	}
+}

@@ -2,6 +2,63 @@
   "body": {
     "data": {
       "harnesses": {
+        "antigravity": {
+          "fields": [
+            {
+              "advanced": false,
+              "constraints": {},
+              "default": null,
+              "group": "Harness options",
+              "help": "agy execution mode (--mode). Read-only dispatches always run in plan mode",
+              "key": "mode",
+              "label": "Mode",
+              "nullable": true,
+              "options": [
+                {
+                  "label": "accept-edits",
+                  "value": "accept-edits"
+                },
+                {
+                  "label": "auto",
+                  "value": "auto"
+                },
+                {
+                  "label": "plan",
+                  "value": "plan"
+                }
+              ],
+              "restart": "none",
+              "type": "enum",
+              "warning": ""
+            },
+            {
+              "advanced": false,
+              "constraints": {},
+              "default": null,
+              "group": "Harness options",
+              "help": "auto-approve every tool permission request (--dangerously-skip-permissions). agy has no approval cards in leo, so unattended agents need this",
+              "key": "skip_permissions",
+              "label": "Skip permissions",
+              "nullable": true,
+              "restart": "none",
+              "type": "bool",
+              "warning": ""
+            },
+            {
+              "advanced": false,
+              "constraints": {},
+              "default": null,
+              "group": "Harness options",
+              "help": "extra directories added to the agy workspace (--add-dir)",
+              "key": "add_dirs",
+              "label": "Extra directories",
+              "nullable": true,
+              "restart": "none",
+              "type": "list",
+              "warning": ""
+            }
+          ]
+        },
         "claude": {
           "fields": [
             {
@@ -255,6 +312,10 @@
                   "value": ""
                 },
                 {
+                  "label": "antigravity",
+                  "value": "antigravity"
+                },
+                {
                   "label": "claude",
                   "value": "claude"
                 },
@@ -278,6 +339,9 @@
               "group": "Model",
               "help": "",
               "hints_by_harness": {
+                "antigravity": {
+                  "placeholder": "e.g. gemini-3.1-pro-low"
+                },
                 "claude": {
                   "suggestions": [
                     "fable",
@@ -543,6 +607,10 @@
                   "value": ""
                 },
                 {
+                  "label": "antigravity",
+                  "value": "antigravity"
+                },
+                {
                   "label": "claude",
                   "value": "claude"
                 },
@@ -566,6 +634,9 @@
               "group": "Model",
               "help": "",
               "hints_by_harness": {
+                "antigravity": {
+                  "placeholder": "e.g. gemini-3.1-pro-low"
+                },
                 "claude": {
                   "suggestions": [
                     "fable",
@@ -922,6 +993,10 @@
                   "value": ""
                 },
                 {
+                  "label": "antigravity",
+                  "value": "antigravity"
+                },
+                {
                   "label": "claude",
                   "value": "claude"
                 },
@@ -945,6 +1020,9 @@
               "group": "Model",
               "help": "",
               "hints_by_harness": {
+                "antigravity": {
+                  "placeholder": "e.g. gemini-3.1-pro-low"
+                },
                 "claude": {
                   "suggestions": [
                     "fable",

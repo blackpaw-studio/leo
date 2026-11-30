@@ -9,6 +9,7 @@ import (
 
 	"github.com/blackpaw-studio/leo/internal/config"
 	"github.com/blackpaw-studio/leo/internal/harness"
+	antigravityharness "github.com/blackpaw-studio/leo/internal/harness/antigravity"
 	claudeharness "github.com/blackpaw-studio/leo/internal/harness/claude"
 	codexharness "github.com/blackpaw-studio/leo/internal/harness/codex"
 	opencodeharness "github.com/blackpaw-studio/leo/internal/harness/opencode"
@@ -80,8 +81,9 @@ func resolveTemplateLaunch(cfg *config.Config, tmpl config.TemplateConfig, agent
 		SystemContext: leomcp.LeoNudge(cfg),
 	}
 
-	if h.Name() == "codex" && cfg.Web.Enabled {
-		// Codex may not surface MCP `instructions`, so say it here too.
+	if (h.Name() == "codex" || h.Name() == "antigravity") && cfg.Web.Enabled {
+		// Codex may not surface MCP `instructions` and agy never does, so
+		// say it here too.
 		spec.SystemContext = strings.TrimSpace(spec.SystemContext + "\n\n" + leomcp.ProgressGuidance)
 	}
 
@@ -97,6 +99,9 @@ func resolveTemplateLaunch(cfg *config.Config, tmpl config.TemplateConfig, agent
 		spec.Options = opts
 	case codexharness.Options:
 		opts.LeoMCP = mcp.CodexBridge(!tmpl.Permissions.IsZero())
+		spec.Options = opts
+	case antigravityharness.Options:
+		// The leo MCP server rides in agy's plugin, installed by PreLaunch.
 		spec.Options = opts
 	case opencodeharness.Options:
 		opts.LeoMCP = mcp.OpencodeBridge(mergeEnv(map[string]string{

@@ -104,6 +104,8 @@ func ModelPlaceholder(harnessName string) string {
 		return "e.g. gpt-5.3-codex"
 	case "opencode":
 		return "provider/model, e.g. anthropic/claude-sonnet-5"
+	case "antigravity":
+		return "e.g. gemini-3.1-pro-low"
 	}
 	return ""
 }

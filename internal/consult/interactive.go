@@ -974,6 +974,7 @@ func (d *Dispatcher) Report(id string, r HookReport) error {
 		if s.record.Status == StatusSettling {
 			return nil
 		}
+		s.agyInterrupted = false
 		// The prune lands once the handler has placed the prompt: a wake
 		// carries its waiting turn on rather than finding it closed.
 		before := pendingSnapshot(s)
@@ -1039,6 +1040,9 @@ func (d *Dispatcher) Report(id string, r HookReport) error {
 		}
 	case "stop", "interrupt":
 		s.record.OpenTools = nil
+		if d.dropLateAgyStopLocked(s, event) {
+			break
+		}
 		out := TurnFinished
 		if event == "interrupt" {
 			out = TurnInterrupted
@@ -1377,6 +1381,7 @@ func (d *Dispatcher) Sweep(now time.Time) {
 		pane          string
 		callerSession string
 		idle          bool
+		agyTurn       string
 	}
 	d.mu.Lock()
 	var cleanups []*runState
@@ -1403,7 +1408,7 @@ func (d *Dispatcher) Sweep(now time.Time) {
 			if s.record.Timeout > 0 && now.Sub(timeoutStart(s)) >= s.record.Timeout {
 				d.beginSettlementLocked(s, StatusTimeout, 0)
 			} else if s.record.PaneID != "" && rt != nil {
-				probes = append(probes, probe{state: s, pane: s.record.PaneID, callerSession: s.record.CallerSessionID, idle: s.record.Status == StatusIdle && !s.idleSince.IsZero() && now.Sub(s.idleSince) >= idleCloseAfter})
+				probes = append(probes, probe{state: s, pane: s.record.PaneID, callerSession: s.record.CallerSessionID, idle: s.record.Status == StatusIdle && !s.idleSince.IsZero() && now.Sub(s.idleSince) >= idleCloseAfter, agyTurn: agyWorkingTurnLocked(s)})
 			}
 			if s.record.Status == StatusSettling && !now.Before(s.settleDeadline) {
 				d.finishInteractiveLocked(s, s.settleStatus)
@@ -1447,8 +1452,12 @@ func (d *Dispatcher) Sweep(now time.Time) {
 			if p.idle {
 				empty = rt.ComposerEmpty(p.pane)
 			}
+			interrupted := alive && p.agyTurn != "" && agyPaneInterrupted(rt, p.pane)
 			d.mu.Lock()
 			if p.state.record.PaneID == p.pane && !p.state.record.Status.Terminal() {
+				if interrupted {
+					d.closeAgyInterruptedLocked(p.state, p.agyTurn)
+				}
 				if !alive {
 					d.beginCloseLocked(p.state, closeReasonPaneGone, finalReportGrace)
 				} else if p.idle && p.state.record.Status == StatusIdle && !p.state.idleSince.IsZero() && now.Sub(p.state.idleSince) >= idleCloseAfter && empty {

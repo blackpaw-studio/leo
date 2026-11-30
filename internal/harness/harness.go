@@ -172,6 +172,26 @@ type InteractivePreparer interface {
 	PrepareInteractive(env map[string]string, cwd, leoBin string) error
 }
 
+// HeadlessPreparer is an optional adapter capability for harness-global
+// setup a headless launch (a scheduled task or a headless dispatch) needs
+// before it starts, e.g. installing leo's plugin. env and leoBin are as for
+// InteractivePreparer.
+type HeadlessPreparer interface {
+	PrepareHeadless(env map[string]string, leoBin string) error
+}
+
+// PrepareHeadless runs h's headless setup when it has any.
+func PrepareHeadless(h Harness, env map[string]string, leoBin string) error {
+	p, ok := h.(HeadlessPreparer)
+	if !ok {
+		return nil
+	}
+	if err := p.PrepareHeadless(env, leoBin); err != nil {
+		return fmt.Errorf("preparing %s: %w", h.Name(), err)
+	}
+	return nil
+}
+
 // InteractiveResumer is an optional adapter capability for relaunching an
 // interactive (KindAgent) TUI on an existing session: it rewrites the launch
 // argv to resume sessionID rather than start fresh. A harness without it

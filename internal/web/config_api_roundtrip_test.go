@@ -61,6 +61,12 @@ func sampleFor(doc schema.FieldDoc) any {
 	if v, ok := roundTripOverrides[doc.Key]; ok {
 		return v
 	}
+	if doc.Key == "harness" {
+		// claude, not the alphabetically first registered harness: the
+		// fixture carries claude-only harness_options that other adapters'
+		// strict decoders would reject.
+		return "claude"
+	}
 	switch doc.Type {
 	case "enum", "reference":
 		for i := 0; i < len(doc.Options); i++ {
@@ -233,7 +239,7 @@ func roundTrip(t *testing.T, res resourceDoc, sub string, f schema.FieldDoc, sec
 
 // harnessModels are valid models per harness: validation is the harness's, so
 // a switch must come with a model it accepts.
-var harnessModels = map[string]string{"claude": "opus", "codex": "gpt-5", "opencode": "anthropic/claude-sonnet-5"}
+var harnessModels = map[string]string{"antigravity": "gemini-3.1-pro-low", "claude": "opus", "codex": "gpt-5", "opencode": "anthropic/claude-sonnet-5"}
 
 // TestConfigAPIRoundTripHarnessOptions does the same for every option of
 // every registered harness, on a template and on a task.

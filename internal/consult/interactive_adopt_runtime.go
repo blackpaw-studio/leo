@@ -77,9 +77,12 @@ func (r *TmuxInteractiveRuntime) AdoptPane(pane, harnessName, placement string) 
 	if r.classifiers == nil {
 		r.classifiers = make(map[string]tmux.ComposerClassifier)
 	}
-	if harnessName == "codex" {
+	switch harnessName {
+	case "codex":
 		r.classifiers[pane] = tmux.CodexComposerClassifier
-	} else {
+	case "antigravity":
+		r.classifiers[pane] = tmux.AntigravityComposerClassifier
+	default:
 		r.classifiers[pane] = tmux.ClaudeComposerClassifier
 	}
 	if r.placements == nil {

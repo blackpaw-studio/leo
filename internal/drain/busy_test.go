@@ -101,6 +101,7 @@ func TestComposerClassifierByHarness(t *testing.T) {
 		{"", claudeEmptyCapture},
 		{"claude", claudeEmptyCapture},
 		{"codex", codexEmptyCapture},
+		{"antigravity", agyEmptyCapture},
 	} {
 		classify, err := composerClassifier(tc.harness)
 		if err != nil {
@@ -111,3 +112,6 @@ func TestComposerClassifierByHarness(t *testing.T) {
 		}
 	}
 }
+
+// agyEmptyCapture is agy 1.5.20's idle composer (fixture in internal/tmux).
+const agyEmptyCapture = "\n──────────────────────────\n>\n──────────────────────────\n? for shortcuts\n"

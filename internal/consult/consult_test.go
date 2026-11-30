@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/blackpaw-studio/leo/internal/config"
+	"github.com/blackpaw-studio/leo/internal/harness"
+	"github.com/blackpaw-studio/leo/internal/leomcp"
 )
 
 func TestEntryJSONUsesElapsedAndActiveSeconds(t *testing.T) {
@@ -55,9 +57,10 @@ func TestEntryFromRecordIncludesLiveActiveTime(t *testing.T) {
 
 func testConfig() *config.Config {
 	return &config.Config{Templates: map[string]config.TemplateConfig{
-		"claude":   {Harness: "claude", Model: "opus"},
-		"codex":    {Harness: "codex", Model: "gpt-5.3-codex"},
-		"opencode": {Harness: "opencode", Model: "anthropic/claude-sonnet-4-5"},
+		"claude":      {Harness: "claude", Model: "opus"},
+		"codex":       {Harness: "codex", Model: "gpt-5.3-codex"},
+		"opencode":    {Harness: "opencode", Model: "anthropic/claude-sonnet-4-5"},
+		"antigravity": {Harness: "antigravity", Model: "gemini-3.1-pro-low"},
 	}}
 }
 
@@ -98,10 +101,13 @@ func TestConsultAllHarnessesReturnSynchronousResult(t *testing.T) {
 		{"codex", `{"type":"thread.started","thread_id":"t1"}
 {"type":"item.completed","item":{"type":"agent_message","text":"codex opinion"}}`, "codex", []string{"exec", "--json", "--skip-git-repo-check"}},
 		{"opencode", `{"type":"text","sessionID":"s1","part":{"text":"opencode opinion"}}`, "opencode", []string{"run", "--format", "json"}},
+		{"antigravity", `{"conversation_id":"c1","status":"SUCCESS","response":"antigravity opinion","num_turns":1}`, "agy", []string{"--output-format", "json", "--print="}},
 	}
+	defer stubPrepareHeadless(func(harness.Harness, map[string]string, string) error { return nil })()
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			d := NewDispatcher(nil)
+			d.LeoMCP = leomcp.Server{Bin: "/opt/leo/bin/leo"}
 			var gotBinary string
 			var gotArgs []string
 			d.ExecCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
@@ -130,6 +136,41 @@ func TestConsultAllHarnessesReturnSynchronousResult(t *testing.T) {
 				t.Errorf("prompt missing from args: %v", gotArgs)
 			}
 		})
+	}
+}
+
+func stubPrepareHeadless(fn func(harness.Harness, map[string]string, string) error) func() {
+	prev := prepareHeadlessFn
+	prepareHeadlessFn = fn
+	return func() { prepareHeadlessFn = prev }
+}
+
+// Every headless run gets its harness's setup (agy: the leo plugin carrying
+// the MCP server, system context and read-only guard) before it starts.
+func TestConsultPreparesTheHarnessBeforeAHeadlessRun(t *testing.T) {
+	var prepared []string
+	defer stubPrepareHeadless(func(h harness.Harness, _ map[string]string, leoBin string) error {
+		prepared = append(prepared, h.Name()+" "+leoBin)
+		return nil
+	})()
+	d := NewDispatcher(nil)
+	d.LeoMCP = leomcp.Server{Bin: "/opt/leo/bin/leo"}
+	d.ExecCommandContext = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "echo", `{"conversation_id":"c1","status":"SUCCESS","response":"ok","num_turns":1}`)
+	}
+	if _, err := d.Consult(context.Background(), testConfig(), Request{Template: "antigravity", Prompt: "q", Cwd: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	if len(prepared) != 1 || prepared[0] != "antigravity /opt/leo/bin/leo" {
+		t.Fatalf("prepared = %v, want one antigravity setup with leo's binary", prepared)
+	}
+
+	defer stubPrepareHeadless(func(harness.Harness, map[string]string, string) error {
+		return errors.New("agy plugin install failed")
+	})()
+	_, err := d.Consult(context.Background(), testConfig(), Request{Template: "antigravity", Prompt: "q", Cwd: t.TempDir()})
+	if err == nil || !strings.Contains(err.Error(), "agy plugin install failed") {
+		t.Fatalf("a failed setup must fail the run, got %v", err)
 	}
 }
 

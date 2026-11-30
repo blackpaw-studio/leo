@@ -125,6 +125,23 @@ func TestResolveDispatchCallerDerivesHarnessFromExplicitPaneCommandExactArgv(t *
 	}
 }
 
+func TestResolveDispatchCallerRecognisesAgysProcessName(t *testing.T) {
+	s, _, _ := newTestServerWithAgents(t)
+	s.execCommand = func(_ string, args ...string) *exec.Cmd {
+		if args[len(args)-1] == "#{pane_current_command}" {
+			return exec.Command("printf", "antigravity\\n")
+		}
+		return exec.Command("printf", "outside $4 @4\\n")
+	}
+	got, err := s.resolveDispatchCaller("", "%8", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Harness != "antigravity" {
+		t.Fatalf("caller=%+v, want harness antigravity", got)
+	}
+}
+
 // A nested dispatch's caller is itself a dispatch: no agent name, and its pane
 // runs a TUI whose process name need not be the harness (claude reports its
 // version). The parent record is the authority on the harness, or the child's

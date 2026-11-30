@@ -1,7 +1,7 @@
 # Harnesses
 
-A **harness** is the coding-agent CLI leo drives — `claude`, `codex`, and
-`opencode` today. Every template and task picks a harness
+A **harness** is the coding-agent CLI leo drives — `claude`, `codex`,
+`opencode` and `antigravity` (Google's `agy`) today. Every template and task picks a harness
 (directly or via cascade) and configures it through a strictly validated
 `harness_options:` map instead of a flat, harness-specific field list.
 
@@ -15,12 +15,12 @@ leo's own MCP tools instead (see [Support matrix](#support-matrix) and
 
 ## Support matrix
 
-| | `claude` | `codex` | `opencode` |
-|---|---|---|---|
-| Scheduled tasks (`leo run`) | ✅ | ✅ | ✅ |
-| Ephemeral agents | ✅ | ✅ | ✅ |
-| Persistent tasks | ✅ | ✅ | ✅ |
-| Channel plugins (`channels:`/`dev_channels:`) | ✅ | ❌ (use `leo_send_message` MCP tool) | ❌ (use `leo_send_message` MCP tool) |
+| | `claude` | `codex` | `opencode` | `antigravity` |
+|---|---|---|---|---|
+| Scheduled tasks (`leo run`) | ✅ | ✅ | ✅ | ✅ |
+| Ephemeral agents | ✅ | ✅ | ✅ | ✅ |
+| Persistent tasks | ✅ | ✅ | ✅ | ✅ |
+| Channel plugins (`channels:`/`dev_channels:`) | ✅ | ❌ (use `leo_send_message` MCP tool) | ❌ (use `leo_send_message` MCP tool) | ❌ (use `leo_send_message` MCP tool) |
 
 ## Session driver semantics
 
@@ -386,6 +386,83 @@ still works. A bare `tmux` command now goes to the default server under
 `$TMUX_TMPDIR`. Agents that are already running pick this up the next time
 they launch.
 
+## Antigravity option reference
+
+`antigravity` drives Google's Antigravity CLI (`agy`, verified against
+1.5.20) for every leo primitive. Scheduled tasks run headless
+(`agy --output-format json [flags] --print=<prompt>`, one JSON result per
+run); agents, persistent-task targets and interactive dispatches drive the
+resident TUI in tmux (see [Session driver semantics](#session-driver-semantics)).
+
+| Key | Type | Meaning |
+|---|---|---|
+| `mode` | string | One of `accept-edits`, `auto`, `plan`. Passed as `--mode`. |
+| `skip_permissions` | bool | Passes `--dangerously-skip-permissions`. agy has no approval cards in leo, so an unattended agent that should act on its own needs this. |
+| `add_dirs` | list of strings | Extra directories, each passed as `--add-dir` (merged with leo's own, deduplicated). |
+
+Setup:
+
+- **Install** with `brew install --cask antigravity-cli`. `leo doctor` checks
+  the binary, its version and its sign-in whenever the config uses
+  `antigravity`.
+- **Quarantine.** A Homebrew cask binary that still carries
+  `com.apple.quarantine` can hang silently at launch. `leo doctor` reports a
+  hung `agy --version` and prints the exact fix:
+  `xattr -dr com.apple.quarantine /opt/homebrew/Caskroom/antigravity-cli/<version>`.
+- **Sign in once** by running `agy` yourself, or use API-key mode: set
+  `"modelProvider": "gemini"` in `~/.gemini/antigravity-cli/settings.json`
+  and give the template or task `env: {GEMINI_API_KEY: …}`. Leo never answers
+  agy's sign-in, theme or terms screens: a delivery into a pane showing one
+  fails with ``agy is not signed in: run `agy` once and sign in`` (or the
+  first-run equivalent).
+- **Model.** Use agy's slugs (`agy models`), e.g. `gemini-3.1-pro-low`. A
+  slug that already names an effort conflicts with `effort:`, and agy rejects
+  the launch. An unset `model:` does not inherit a claude `defaults.model`
+  (see [Cross-harness model cascade](#cross-harness-model-cascade)); set it
+  explicitly when `defaults.harness` is antigravity too.
+
+How leo hooks in:
+
+- **The leo plugin.** Before any launch leo installs (or refreshes) a plugin
+  named `leo` with `agy plugin install` under `~/.gemini/config/plugins/leo/`,
+  staged in `~/.gemini/leo/`. It carries leo's MCP server (agy lists it as
+  `leo_leo`) and the hooks (`leo hook antigravity <event>`) that report turns
+  to dispatches, record conversation ids and inject leo's system context. The plugin is global, so it also loads in your own
+  agy sessions; there, with no leo session in the environment, the hook
+  passes everything through and `leo mcp-server` serves no tools. A
+  refreshed plugin takes effect when agy next starts. leo refuses to launch
+  agy when the installed hook files differ from what it generated or when
+  the plugin is disabled (agy keeps a disablement across reinstalls); run
+  `agy plugin enable leo` to fix the latter.
+- **Workspace trust** rides in argv (`--settings {"trustedWorkspaces":[…]}`)
+  for that launch only; leo writes nothing into your agy settings.
+- **System context.** agy has no system-prompt flag and never shows MCP
+  server instructions to the model, so leo passes its nudge in
+  `LEO_AGY_SYSTEM_CONTEXT` and the plugin's SessionStart hook injects it as a
+  system message. SessionStart fires at the first prompt of a new
+  conversation, not on `--conversation` resume; a resumed conversation keeps
+  the context it got the first time.
+- **Session ids.** agy cannot take a pre-issued id. The SessionStart hook
+  records the conversation id for the leo process, and the driver reads it
+  back; restarts and reopens resume with `--conversation <id>`.
+- **No approval cards.** agy has no permission or notification hook, so an
+  agy dispatch cannot route permission prompts to the orchestrator. Use
+  `skip_permissions: true` for unattended work.
+- **No granted reads.** leo refuses read-granted (`target_agent`) dispatches
+  on agy. agy runs a workspace's own `.agents/hooks.json` and other
+  `.agents/` customizations whether or not the workspace is trusted, and
+  nothing turns that off, so a read of another agent's repo would run that
+  repo's hooks. Use a claude or codex template for granted reads.
+- **Dispatched sessions** lose agy's own subagent tools, as for the other
+  harnesses.
+- **Interrupts.** Escape cancels a running turn; Ctrl-C at idle only arms
+  agy's exit, and leo's abort (Escape, then Ctrl-C) never exits it. agy
+  fires no Stop hook for an Escape, so leo reads the interruption off an
+  interactive dispatch's pane (agy idle, its `⎿  Interrupted` line last) and
+  closes the turn as interrupted.
+- **Messaging** goes through `leo_send_message` (`SupportsChannels() ==
+  false`).
+
 ## Leo MCP tool timeouts
 
 Every harness enforces its own per-tool MCP deadline, and every one of them is
@@ -404,6 +481,7 @@ through its native knob:
 | claude   | `MCP_TOOL_TIMEOUT` env (ms)         | **process-global** — no per-server form exists, so this lifts the ceiling for every MCP server in that agent |
 | codex    | `-c mcp_servers.leo.tool_timeout_sec` | leo's server only |
 | opencode | `mcp.leo.timeout` (ms) in `OPENCODE_CONFIG_CONTENT` | leo's server only |
+| antigravity | none — agy's plugin MCP config has no timeout knob; agy's own default stands | — |
 
 Neither the ceiling nor the consult deadline is user-configurable; both are
 constants, ordered so that leo's deadline always expires first and the caller

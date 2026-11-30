@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/blackpaw-studio/leo/internal/peerinbox"
+
+	"github.com/blackpaw-studio/leo/internal/tmux"
 )
 
 func TestNotificationReadyUsesExactPaneAndSessionArgvWithoutDraftKeys(t *testing.T) {
@@ -139,5 +141,18 @@ func TestNotificationReadyRejectsStaleCallerPaneBeforeCapture(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("calls=%d", calls)
+	}
+}
+
+func TestNotificationClassifierCoversEveryTUIHarness(t *testing.T) {
+	pointer := func(c tmux.ComposerClassifier) uintptr { return reflect.ValueOf(c).Pointer() }
+	for harness, want := range map[string]tmux.ComposerClassifier{
+		"codex":       tmux.CodexComposerClassifier,
+		"opencode":    tmux.OpenCodeComposerClassifier,
+		"antigravity": tmux.AntigravityComposerClassifier,
+	} {
+		if got := notificationClassifier(harness); got == nil || pointer(got) != pointer(want) {
+			t.Errorf("notificationClassifier(%q) is not that harness's composer classifier", harness)
+		}
 	}
 }

@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "leo": {
+      "command": "/opt/leo dir/bin/leo",
+      "args": [
+        "mcp-server"
+      ]
+    }
+  }
+}

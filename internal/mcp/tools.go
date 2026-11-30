@@ -107,10 +107,18 @@ type registry struct {
 	briefReportMu sync.Mutex
 	briefReported bool
 	briefSent     bool
+	// noTools marks a server started outside any leo session; it registers
+	// nothing.
+	noTools bool
 }
 
 // registryOption adjusts a registry before its tools are registered.
 type registryOption func(*registry)
+
+// withNoTools leaves the registry empty: a server outside any leo session.
+func withNoTools() registryOption {
+	return func(r *registry) { r.noTools = true }
+}
 
 // withDispatchID marks the registry as serving a leo_dispatch subagent.
 func withDispatchID(id string) registryOption {
@@ -138,6 +146,9 @@ func newRegistry(client *daemonClient, processName string, perms leotools.Permis
 	}
 	for _, opt := range opts {
 		opt(r)
+	}
+	if r.noTools {
+		return r
 	}
 
 	objectSchema := func(props map[string]any, required ...string) map[string]any {

@@ -3,6 +3,7 @@ package config
 import (
 	// Adapters self-register in init; config validation must be able to
 	// resolve them.
+	_ "github.com/blackpaw-studio/leo/internal/harness/antigravity"
 	_ "github.com/blackpaw-studio/leo/internal/harness/claude"
 	_ "github.com/blackpaw-studio/leo/internal/harness/codex"
 	_ "github.com/blackpaw-studio/leo/internal/harness/opencode"

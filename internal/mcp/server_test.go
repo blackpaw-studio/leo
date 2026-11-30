@@ -483,7 +483,8 @@ func TestRegistryFromEnv(t *testing.T) {
 			port: "12345",
 		},
 		{
-			name: "both missing falls back to local-only",
+			name:        "both missing falls back to local-only",
+			processName: "primary",
 		},
 	}
 
@@ -503,6 +504,28 @@ func TestRegistryFromEnv(t *testing.T) {
 				t.Errorf("leo_skill should always be registered")
 			}
 		})
+	}
+}
+
+// A leo mcp-server started outside any leo session — e.g. by the leo agy
+// plugin inside the user's own agy session — must start cleanly and expose no
+// tools at all, not even leo_skill.
+func TestRegistryFromEnvWithoutLeoSessionExposesNoTools(t *testing.T) {
+	for _, k := range []string{"LEO_PROCESS_NAME", "LEO_WEB_PORT", "LEO_API_TOKEN", "LEO_DISPATCH_ID", "LEO_PERMISSIONS"} {
+		t.Setenv(k, "")
+	}
+	reg := registryFromEnv()
+	if names := toolNames(reg); len(names) != 0 {
+		t.Fatalf("tools = %v, want none", names)
+	}
+	var out bytes.Buffer
+	in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"antigravity-client"}}}` + "\n" +
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n")
+	if err := runWith(in, &out, reg); err != nil {
+		t.Fatalf("runWith: %v", err)
+	}
+	if !strings.Contains(out.String(), `"tools":[]`) {
+		t.Fatalf("tools/list response = %s", out.String())
 	}
 }
 
