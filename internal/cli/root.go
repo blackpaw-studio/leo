@@ -73,6 +73,7 @@ func newRootCmd() *cobra.Command {
 		newConfigCmd(),
 		newLogsCmd(),
 		newMCPServerCmd(),
+		newHookCmd(),
 		newChannelsCmd(),
 		newWebCmd(),
 		newInternalCmd(),
