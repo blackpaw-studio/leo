@@ -62,6 +62,7 @@ func ensureOverlay(dir string, bridge *LeoMCPBridge, readOnly bool) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("pi: creating overlay %s: %w", dir, err)
 	}
+	// #nosec G302 -- a directory needs the owner execute bit; 0700 is owner-only
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return fmt.Errorf("pi: overlay %s: %w", dir, err)
 	}
