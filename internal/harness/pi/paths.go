@@ -102,3 +102,17 @@ func LeoMCPConfigPath(args []string) (string, bool) {
 	}
 	return "", false
 }
+
+// isOverlaySessionRecord reports whether path is the session-id record of
+// one of leo's overlays (<cache>/overlays/<plain>/leo-session-id).
+func isOverlaySessionRecord(path string) bool {
+	root, err := cacheDir()
+	if err != nil {
+		return false
+	}
+	path = filepath.Clean(path)
+	dir := filepath.Dir(path)
+	return filepath.Base(path) == sessionFileName &&
+		filepath.Dir(dir) == filepath.Join(root, "overlays") &&
+		plainElement.MatchString(filepath.Base(dir))
+}

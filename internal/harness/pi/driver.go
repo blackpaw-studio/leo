@@ -3,6 +3,8 @@ package pi
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"regexp"
 	"strings"
@@ -41,6 +43,7 @@ func (Pi) Driver() harness.SessionDriver {
 		RecoverFn:       recoverQuickExitArgs,
 		RefreshArgsFn:   refreshSessionArgs,
 		DiscoverIDFn:    discoverSessionID,
+		PreLaunchFn:     clearSessionRecord,
 		DiagnoseFn:      diagnosePane,
 		AbortKeys:       abortKeys,
 		AbortOnlyIfBusy: tmux.PiComposerClassifier,
@@ -60,6 +63,26 @@ func recoverQuickExitArgs(args []string) ([]string, harness.QuickExitAction) {
 func diagnosePane(pane string) error {
 	if strings.Contains(pane, notLoggedInMarker) {
 		return ErrNotLoggedIn
+	}
+	return nil
+}
+
+// clearSessionRecord removes the previous launch's session-id record before
+// every spawn, so discovery only ever reads one this launch's session start
+// wrote: a fresh launch (reset, recreate, a restart after a cleared session)
+// would otherwise adopt the last conversation within discovery's slack. The
+// env var can come from template env, so only a record in one of leo's
+// overlays is removed.
+func clearSessionRecord(h harness.SessionHandle) error {
+	path := h.Env[EnvSessionFile]
+	if path == "" {
+		return nil
+	}
+	if !isOverlaySessionRecord(path) {
+		return fmt.Errorf("pi: %s=%s is not in one of leo's overlays; not clearing it", EnvSessionFile, path)
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("pi: clearing the session record: %w", err)
 	}
 	return nil
 }

@@ -147,3 +147,44 @@ func TestDiscoverSessionIDReadsTheExtensionsRecord(t *testing.T) {
 		t.Fatalf("no session file in env: id = %q", id)
 	}
 }
+
+// A fresh launch (reset, recreate, a restart after a cleared session) must
+// not adopt the previous launch's id: the record is cleared before every
+// spawn, so only this launch's session start can write it.
+func TestPreLaunchClearsThePreviousLaunchsRecord(t *testing.T) {
+	cache := useCacheDir(t)
+	file := filepath.Join(cache, "overlays", "agent-a", sessionFileName)
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeSessionFile(t, file, "01a22a0f-5141-76b2-bffc-6e779e1c7e71\n", time.Now())
+	h := harness.SessionHandle{Env: map[string]string{EnvSessionFile: file}}
+	pl, ok := (Pi{}).Driver().(harness.PreLauncher)
+	if !ok {
+		t.Fatal("driver has no PreLaunch")
+	}
+	if err := pl.PreLaunch(h); err != nil {
+		t.Fatal(err)
+	}
+	if id, _ := discoverSessionID(context.Background(), h, time.Now().Add(-2*time.Minute)); id != "" {
+		t.Fatalf("a fresh launch discovered the previous launch's id %q", id)
+	}
+	if err := pl.PreLaunch(h); err != nil {
+		t.Fatalf("no record to clear: %v", err)
+	}
+}
+
+// The env var can be overridden by template env, so PreLaunch deletes only
+// a record inside leo's own overlays.
+func TestPreLaunchLeavesFilesOutsideTheOverlaysAlone(t *testing.T) {
+	useCacheDir(t)
+	other := filepath.Join(t.TempDir(), sessionFileName)
+	writeSessionFile(t, other, "keep\n", time.Now())
+	h := harness.SessionHandle{Env: map[string]string{EnvSessionFile: other}}
+	if err := (Pi{}).Driver().(harness.PreLauncher).PreLaunch(h); err == nil {
+		t.Fatal("want an error for a record outside leo's overlays")
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatalf("a file outside the overlays was removed: %v", err)
+	}
+}
