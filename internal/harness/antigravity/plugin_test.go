@@ -2,13 +2,14 @@ package antigravity
 
 import (
 	"errors"
-	"github.com/blackpaw-studio/leo/internal/harness"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/blackpaw-studio/leo/internal/harness"
 )
 
 type installCall struct {

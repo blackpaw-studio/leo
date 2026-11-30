@@ -60,9 +60,10 @@ func TestDriverExplainsASignedOutOrUnfinishedAgy(t *testing.T) {
 	}
 	for fixture, want := range cases {
 		pane := tmuxFixture(t, fixture)
-		defer tmuxtui.SetCapturePaneForTest(func(context.Context, string, string) (string, error) { return pane, nil })()
+		restore := tmuxtui.SetCapturePaneForTest(func(context.Context, string, string) (string, error) { return pane, nil })
 		h := harness.SessionHandle{TmuxSession: "leo-agy", IDs: &memIDs{id: "known"}}
 		_, err := (Antigravity{}).Driver().Inject(context.Background(), h, "hi")
+		restore()
 		if err == nil || !strings.HasPrefix(err.Error(), want) || !errors.Is(err, probeErr) {
 			t.Fatalf("%s: error = %v, want prefix %q wrapping the probe error", fixture, err, want)
 		}
@@ -70,9 +71,11 @@ func TestDriverExplainsASignedOutOrUnfinishedAgy(t *testing.T) {
 
 	for _, fixture := range []string{"idle", "busy", "permission"} {
 		pane := tmuxFixture(t, fixture)
-		defer tmuxtui.SetCapturePaneForTest(func(context.Context, string, string) (string, error) { return pane, nil })()
+		restore := tmuxtui.SetCapturePaneForTest(func(context.Context, string, string) (string, error) { return pane, nil })
 		h := harness.SessionHandle{TmuxSession: "leo-agy", IDs: &memIDs{id: "known"}}
-		if _, err := (Antigravity{}).Driver().Inject(context.Background(), h, "hi"); err != probeErr {
+		_, err := (Antigravity{}).Driver().Inject(context.Background(), h, "hi")
+		restore()
+		if err != probeErr {
 			t.Fatalf("%s: error = %v, want the probe error unchanged", fixture, err)
 		}
 	}
