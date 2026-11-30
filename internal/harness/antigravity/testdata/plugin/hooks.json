@@ -1,0 +1,33 @@
+{
+  "leo": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "'/opt/leo dir/bin/leo' hook antigravity SessionStart"
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "'/opt/leo dir/bin/leo' hook antigravity PreInvocation"
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "'/opt/leo dir/bin/leo' hook antigravity Stop"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^(run_command|write_file|edit_file|invoke_subagent|define_subagent|manage_subagents|swarm|run_workflow)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'/opt/leo dir/bin/leo' hook antigravity PreToolUse"
+          }
+        ]
+      }
+    ]
+  }
+}

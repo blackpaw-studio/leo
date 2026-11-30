@@ -1,0 +1,5 @@
+{
+  "name": "leo",
+  "version": "1.0.0",
+  "description": "Leo agent supervisor integration: turn hooks and the leo MCP server. Inert outside leo-launched sessions."
+}

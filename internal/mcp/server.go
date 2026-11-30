@@ -72,6 +72,13 @@ func registryFromEnv() *registry {
 	port := os.Getenv("LEO_WEB_PORT")
 	token := os.Getenv("LEO_API_TOKEN")
 
+	if processName == "" && port == "" && token == "" && os.Getenv("LEO_DISPATCH_ID") == "" {
+		// Not launched by leo at all: e.g. the leo agy plugin loads this
+		// server into the user's own agy sessions too. Serve nothing.
+		fmt.Fprintln(os.Stderr, "leo mcp-server: no leo session in the environment; serving no tools")
+		return newRegistry(nil, "", leotools.Permissions{}, withNoTools())
+	}
+
 	perms, ok := parsePermissions(os.Getenv("LEO_PERMISSIONS"))
 	if !ok {
 		fmt.Fprintln(os.Stderr, "leo mcp-server: malformed LEO_PERMISSIONS; falling back to local-only mode")
