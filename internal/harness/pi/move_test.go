@@ -30,6 +30,16 @@ func TestForkArgs(t *testing.T) {
 	}
 }
 
+// The supervisor refreshes argv from the (still empty) id store before a
+// copy's first launch: the pending fork must survive it, or the copy starts
+// blank. Only a discovered fork id replaces it.
+func TestRefreshKeepsACopysPendingFork(t *testing.T) {
+	first := []string{"--approve", "--agent-dir", "/ov", "--fork", "src-1"}
+	if got := refreshSessionArgs(first, ""); !slices.Equal(got, first) {
+		t.Fatalf("refresh before discovery = %q, want the pending fork %q", got, first)
+	}
+}
+
 // After a copy's first launch the stored fork id takes over: a restart must
 // resume the fork, never fork the source again.
 func TestRefreshDropsTheForkOfACopysFirstLaunch(t *testing.T) {

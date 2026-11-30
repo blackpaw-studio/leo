@@ -127,8 +127,13 @@ func (Pi) InteractiveResumeArgs(args []string, sessionID string) []string {
 }
 
 // refreshSessionArgs backs the driver's SessionArgsRefresher: the stored id,
-// or no session flag once the store is cleared.
+// or no session flag once the store is cleared. A copy's pending --fork
+// stays until discovery stores the fork's own id: the supervisor refreshes
+// before the first launch too, while the store is still empty.
 func refreshSessionArgs(args []string, storedID string) []string {
+	if storedID == "" && slices.Contains(args, "--fork") {
+		return slices.Clone(args)
+	}
 	out := stripSessionArgs(args)
 	if storedID == "" {
 		return out
