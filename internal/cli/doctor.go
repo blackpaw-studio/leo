@@ -115,6 +115,9 @@ func runDoctor(probeHost string, trigger bool) error {
 		reportBridge(context.Background(), cfg.HomePath, bridgeDoctorDepsFn())
 		reportGuardSeat(cfg)
 		reportChatVoice(cfg.ChatWhisperModel(), defaultChatLookPath)
+		if cfg.UsesHarness("antigravity") {
+			reportAntigravity(context.Background(), defaultAgyDoctorDeps())
+		}
 	}
 
 	status := checkLocalNetworkFn(probeHost, trigger)
