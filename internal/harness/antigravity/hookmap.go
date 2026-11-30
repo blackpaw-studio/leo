@@ -86,13 +86,17 @@ func translateStop(in hookInput, report func(string) map[string]any) (map[string
 	}
 	// An errored turn closes as a Stop carrying the error: leo's dispatch
 	// turn tracking has no StopFailure, and a turn left open would read as
-	// still working.
+	// still working. Dispatch delivers only last_assistant_message, so the
+	// failure leads it; any partial reply follows.
 	r := report("Stop")
 	text := lastAssistantText(in.TranscriptPath)
 	if in.Error != "" {
 		r["error"] = in.Error
+		failure := "agy turn failed: " + in.Error
 		if text == "" {
-			text = "agy turn failed: " + in.Error
+			text = failure
+		} else {
+			text = failure + "\n\n" + text
 		}
 	}
 	r["last_assistant_message"] = text

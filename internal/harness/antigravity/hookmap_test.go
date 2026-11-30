@@ -75,6 +75,15 @@ func TestTranslateHookEvents(t *testing.T) {
 				"last_assistant_message": "agy turn failed: generating and executing: Error 500, Message: fake internal error, Status: INTERNAL, Details: []",
 				"error":                  "generating and executing: Error 500, Message: fake internal error, Status: INTERNAL, Details: []"},
 		},
+		{
+			// A reply the model wrote before failing must not make the
+			// failed turn read as a success.
+			name:  "error Stop after partial output still leads with the failure",
+			stdin: fixtureWithTranscript(t, "stop_error.json", "transcript.jsonl"),
+			want: map[string]any{"hook_event_name": "Stop", "session_id": "c5a3fc41-d6c1-435b-87b5-1bef1bb1ba05", "cwd": "/tmp/agyfix/nogit.pzSC",
+				"last_assistant_message": "agy turn failed: generating and executing: Error 500, Message: fake internal error, Status: INTERNAL, Details: []\n\nDONE-AFTER-TOOL",
+				"error":                  "generating and executing: Error 500, Message: fake internal error, Status: INTERNAL, Details: []"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
