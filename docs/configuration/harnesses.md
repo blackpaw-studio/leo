@@ -456,7 +456,10 @@ How leo hooks in:
 - **Dispatched sessions** lose agy's own subagent tools, as for the other
   harnesses.
 - **Interrupts.** Escape cancels a running turn; Ctrl-C at idle only arms
-  agy's exit, and leo's abort (Escape, then Ctrl-C) never exits it.
+  agy's exit, and leo's abort (Escape, then Ctrl-C) never exits it. agy
+  fires no Stop hook for an Escape, so leo reads the interruption off an
+  interactive dispatch's pane (agy idle, its `⎿  Interrupted` line last) and
+  closes the turn as interrupted.
 - **Messaging** goes through `leo_send_message` (`SupportsChannels() ==
   false`).
 

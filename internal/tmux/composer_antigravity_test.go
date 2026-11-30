@@ -107,3 +107,38 @@ func TestComposerScopeTextReadsAgysComposer(t *testing.T) {
 		t.Fatal("the landed paste was not confirmed")
 	}
 }
+
+// agy fires no Stop hook for an Escape, so leo reads the interruption from
+// the screen: agy idle again with its "Interrupted" marker as the last
+// thing above the composer.
+func TestAntigravityTurnInterrupted(t *testing.T) {
+	tests := []struct {
+		fixture string
+		want    bool
+	}{
+		{"after_escape", true},
+		{"after_escape_tool", true},
+		// Both were captured after an Escape: the last turn shown was cut.
+		{"resumed", true},
+		{"ctrlc_idle", true},
+		{"idle", false},
+		{"after_turn", false},
+		{"typed", false},
+		{"busy", false},
+		{"busy_tool", false},
+		{"permission", false},
+		{"trust", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.fixture, func(t *testing.T) {
+			if got := AntigravityTurnInterrupted(agyCapture(t, tt.fixture)); got != tt.want {
+				t.Fatalf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+	// A new prompt running after the interruption is busy, not interrupted.
+	busyAgain := strings.Replace(agyCapture(t, "after_escape"), "? for shortcuts", agyBusyFooter, 1)
+	if AntigravityTurnInterrupted(busyAgain) {
+		t.Fatal("a busy composer read as interrupted")
+	}
+}

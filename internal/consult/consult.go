@@ -229,6 +229,9 @@ type runState struct {
 	// awaitingSlot marks an interactive run accepted while the limiter was
 	// full: it has no pane until launchWhenSlotFree claims a slot.
 	awaitingSlot bool
+	// agyInterrupted is set when the sweep closed an agy turn from its
+	// screen, until agy submits again (see dropLateAgyStopLocked).
+	agyInterrupted bool
 	// paneOps are the run's queued pane-affecting steps, run in order by a
 	// single worker while paneWorker is set (see enqueuePaneOpLocked).
 	paneOps    []paneOp

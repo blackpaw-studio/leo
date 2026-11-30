@@ -22,6 +22,13 @@ const (
 // opening with the prompt glyph, with at most one status line under the
 // bottom rule. Dialogs (permission, trust, onboarding, sign-in) never match.
 func agyComposer(capture string) (rows []string, footer string, ok bool) {
+	rows, footer, _, ok = agyComposerAt(capture)
+	return rows, footer, ok
+}
+
+// agyComposerAt is agyComposer plus the non-blank lines above the
+// composer's top rule.
+func agyComposerAt(capture string) (rows []string, footer string, above []string, ok bool) {
 	lines := strings.Split(strings.TrimRight(capture, "\n "), "\n")
 	bottom, top := -1, -1
 	for i := len(lines) - 1; i >= 0; i-- {
@@ -36,11 +43,16 @@ func agyComposer(capture string) (rows []string, footer string, ok bool) {
 		break
 	}
 	if top < 0 {
-		return nil, "", false
+		return nil, "", nil, false
+	}
+	for _, l := range lines[:top] {
+		if strings.TrimSpace(l) != "" {
+			above = append(above, strings.TrimSpace(l))
+		}
 	}
 	rows = lines[top+1 : bottom]
 	if len(rows) == 0 || !strings.HasPrefix(strings.TrimLeft(rows[0], " \t"), agyPromptGlyph) {
-		return nil, "", false
+		return nil, "", nil, false
 	}
 	var rest []string
 	for _, l := range lines[bottom+1:] {
@@ -52,12 +64,28 @@ func agyComposer(capture string) (rows []string, footer string, ok bool) {
 	// agy shows instead of it while the composer holds a draft. Dialogs put
 	// their own body under the last rule and fail here.
 	if len(rest) > 1 {
-		return nil, "", false
+		return nil, "", nil, false
 	}
 	if len(rest) == 1 {
 		footer = rest[0]
 	}
-	return rows, footer, true
+	return rows, footer, above, true
+}
+
+// agyInterruptedMarker opens the line agy prints where an Escape cut a turn
+// short ("⎿  Interrupted · What should Antigravity CLI do instead?").
+const agyInterruptedMarker = "⎿  Interrupted"
+
+// AntigravityTurnInterrupted reports whether agy's screen shows a turn cut
+// short by Escape: the live composer is not busy and the last line above it
+// is agy's interrupted marker. agy fires no Stop hook for an Escape
+// (agy 1.5.20), so this screen is the only sign the turn ended.
+func AntigravityTurnInterrupted(capture string) bool {
+	_, footer, above, ok := agyComposerAt(capture)
+	if !ok || strings.HasPrefix(footer, agyBusyFooter) || len(above) == 0 {
+		return false
+	}
+	return strings.HasPrefix(above[len(above)-1], agyInterruptedMarker)
 }
 
 // agyComposerText is the composer's content with the glyph removed and rows
