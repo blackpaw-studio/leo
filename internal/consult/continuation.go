@@ -200,7 +200,7 @@ func (d *Dispatcher) continueHeadless(cfg *config.Config, rec Record, message st
 	if prospective.WorktreeState == WorktreeRemoved {
 		prospective.WorktreeState = WorktreePresent
 	}
-	prospective.UsageInvocations = append(prospective.UsageInvocations, InvocationUsage{})
+	prospective.UsageInvocations = append(prospective.UsageInvocations, InvocationUsage{StartedAt: now})
 	done := make(chan struct{})
 	runCtx, cancel := context.WithCancel(d.daemonCtx)
 	handle, openErr := d.recorder.Resume(cloneRecord(prospective))

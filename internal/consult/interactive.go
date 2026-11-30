@@ -912,7 +912,6 @@ func (d *Dispatcher) Report(id string, r HookReport) error {
 		fmt.Fprintf(os.Stderr, "dispatch %s: ignoring report for settled run\n", id)
 		return nil
 	}
-	defer d.applySessionUsageLocked(s, usage)
 	var p map[string]any
 	if json.Unmarshal(r.Payload, &p) != nil {
 		return nil
@@ -941,6 +940,9 @@ func (d *Dispatcher) Report(id string, r HookReport) error {
 			s.eventIDs = s.eventIDs[1:]
 		}
 	}
+	// Only a report that is accepted (not from a retired pane, not a repeat)
+	// says anything about the current invocation's session.
+	defer d.applySessionUsageLocked(s, usage)
 	s.lastHook = d.now()
 	s.record.HookActivity = s.lastHook
 	// A report is the run's own word on where it is: an adopted run is

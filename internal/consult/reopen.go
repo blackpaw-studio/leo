@@ -168,7 +168,7 @@ func (d *Dispatcher) reopenState(rec Record, plan reopenPlan, exempt bool, cance
 	// Each pane counts its own usage from zero: the parked invocation keeps
 	// the earlier panes' totals.
 	if d.recordsUsage(rec.Harness) {
-		prospective.UsageInvocations = append(prospective.UsageInvocations, InvocationUsage{})
+		prospective.UsageInvocations = append(prospective.UsageInvocations, InvocationUsage{StartedAt: d.now()})
 	}
 	handle, err := d.recorder.Resume(cloneRecord(prospective))
 	if err != nil {

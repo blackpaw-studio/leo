@@ -15,17 +15,23 @@ import (
 // fakeSessionUsage is a harness's native session record: it answers each
 // read from a script and remembers what it was asked.
 type fakeSessionUsage struct {
-	mu    sync.Mutex
-	out   harness.InteractiveUsage
-	err   error
-	refs  []harness.UsageRef
-	since []time.Time
+	mu  sync.Mutex
+	out harness.InteractiveUsage
+	err error
+	// bySince, when set, answers each read from the time it is asked for, as
+	// a real session record does.
+	bySince func(since time.Time) harness.InteractiveUsage
+	refs    []harness.UsageRef
+	since   []time.Time
 }
 
 func (f *fakeSessionUsage) InteractiveUsage(_ context.Context, ref harness.UsageRef, since time.Time) (harness.InteractiveUsage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.refs, f.since = append(f.refs, ref), append(f.since, since)
+	if f.bySince != nil {
+		return f.bySince(since), f.err
+	}
 	return f.out, f.err
 }
 
@@ -168,6 +174,74 @@ func TestInteractiveReaderUsage(t *testing.T) {
 			t.Fatalf("refs = %+v", src.refs)
 		}
 	})
+}
+
+// A reopened run continues the same session record, so each pane's
+// invocation reads from its own start: the record total is the session's, not
+// the earlier panes' history added again.
+func TestReopenedRunReadsItsInvocationFromItsOwnStart(t *testing.T) {
+	reopenedAt := usageRunStart.Add(time.Hour)
+	// The session spent 1000 input before the reopen and 500 after it.
+	src := &fakeSessionUsage{bySince: func(since time.Time) harness.InteractiveUsage {
+		in := int64(1500)
+		if !since.Before(reopenedAt.Add(-time.Second)) {
+			in = 500
+		}
+		return harness.InteractiveUsage{Usage: &harness.Usage{InputTokens: harness.Int64(in), OutputTokens: harness.Int64(0)}}
+	}}
+	d := NewDispatcher(newFakeRecorder())
+	d.usageReader = func(string) harness.InteractiveUsageReader { return src }
+	d.now = func() time.Time { return reopenedAt }
+	parked := Record{
+		ID: "d-re", Kind: "dispatch", Mode: ModeInteractive, Harness: "pi", Status: StatusClosed, SessionID: "sess-1", StartedAt: usageRunStart,
+		InputTokens: harness.Int64(1000), OutputTokens: harness.Int64(0),
+		UsageInvocations: []InvocationUsage{{StartedAt: usageRunStart, InputTokens: harness.Int64(1000), OutputTokens: harness.Int64(0), Completed: true}},
+	}
+	state, err := d.reopenState(parked, reopenPlan{}, false, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.mu.Lock()
+	d.runs[parked.ID] = state
+	d.mu.Unlock()
+
+	mustReport(t, d, parked.ID, hook(t, "Stop", "one"))
+
+	rec := recordOf(t, d, parked.ID)
+	if *rec.InputTokens != 1500 || len(rec.UsageInvocations) != 2 || *rec.UsageInvocations[1].InputTokens != 500 {
+		t.Fatalf("total = %v, invocations = %+v; want the session's 1500 (1000 + 500)", *rec.InputTokens, rec.UsageInvocations)
+	}
+	if got := src.since[len(src.since)-1]; !got.Equal(reopenedAt) {
+		t.Fatalf("read since %v, want the reopen's start %v", got, reopenedAt)
+	}
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back Record
+	if err := json.Unmarshal(raw, &back); err != nil || !back.UsageInvocations[1].StartedAt.Equal(reopenedAt) {
+		t.Fatalf("the invocation's start must survive persistence: %+v err %v", back.UsageInvocations, err)
+	}
+}
+
+// A late report from the pane a reopen replaced says nothing about the new
+// invocation: its usage is not applied.
+func TestRetiredSessionReportDoesNotWriteUsage(t *testing.T) {
+	src := &fakeSessionUsage{}
+	d, id := interactiveUsageRun(t, "pi", src)
+	d.mu.Lock()
+	d.runs[id].liveSession = "new-sess"
+	d.mu.Unlock()
+	src.set(9000, 900, nil)
+
+	b, _ := json.Marshal(map[string]string{"hook_event_name": "Stop", "turn_id": "one", "session_id": "old-sess"})
+	mustReport(t, d, id, HookReport{EventID: "late-stop", Payload: b})
+	b, _ = json.Marshal(map[string]string{"hook_event_name": "SessionEnd", "session_id": "old-sess"})
+	mustReport(t, d, id, HookReport{EventID: "late-end", Payload: b})
+
+	if rec := recordOf(t, d, id); len(rec.UsageInvocations) != 0 || rec.InputTokens != nil {
+		t.Fatalf("record = %+v", rec)
+	}
 }
 
 func TestReopenUsageInvocation(t *testing.T) {

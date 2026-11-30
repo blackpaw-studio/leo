@@ -154,10 +154,17 @@ func (d *Dispatcher) parkRestartedReopen(rec Record) int {
 // that reported something (the harness ran before the reopen failed) stays.
 func withoutUnreportedReopen(invocations []InvocationUsage) []InvocationUsage {
 	n := len(invocations)
-	if n == 0 || invocations[n-1] != (InvocationUsage{}) {
+	if n == 0 || withoutStart(invocations[n-1]) != (InvocationUsage{}) {
 		return invocations
 	}
 	return slices.Clone(invocations[:n-1])
+}
+
+// withoutStart is u less its start time, which every invocation has: whether
+// it reported anything is what the rest of it says.
+func withoutStart(u InvocationUsage) InvocationUsage {
+	u.StartedAt = time.Time{}
+	return u
 }
 
 // timeoutStart is when a run's timeout counts from: its start, or its

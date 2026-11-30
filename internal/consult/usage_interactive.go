@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"time"
 
 	"github.com/blackpaw-studio/leo/internal/harness"
 )
@@ -69,7 +70,7 @@ func (d *Dispatcher) readSessionUsage(s *runState, r HookReport) *sessionUsage {
 	if rec.Worktree != "" {
 		cwd = rec.Worktree
 	}
-	got, err := reader.InteractiveUsage(d.daemonCtx, harness.UsageRef{SessionID: sessionID, Workspace: cwd}, rec.StartedAt)
+	got, err := reader.InteractiveUsage(d.daemonCtx, harness.UsageRef{SessionID: sessionID, Workspace: cwd}, invocationStart(rec))
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			fmt.Fprintf(os.Stderr, "dispatch %s: reading %s usage: %v\n", rec.ID, rec.Harness, err)
@@ -80,6 +81,16 @@ func (d *Dispatcher) readSessionUsage(s *runState, r HookReport) *sessionUsage {
 		return nil
 	}
 	return &sessionUsage{usage: got.Usage, final: event == "sessionend"}
+}
+
+// invocationStart is when the run's current invocation began: the session
+// record outlives a pane, so each invocation reads only from its own start.
+// A record from before starts were kept falls back to the run's.
+func invocationStart(rec Record) time.Time {
+	if n := len(rec.UsageInvocations); n > 0 && !rec.UsageInvocations[n-1].StartedAt.IsZero() {
+		return rec.UsageInvocations[n-1].StartedAt
+	}
+	return rec.StartedAt
 }
 
 // applySessionUsageLocked records a session reading as the run's current
