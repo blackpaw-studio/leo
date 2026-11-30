@@ -45,7 +45,7 @@ func newOpencodeDB(t *testing.T, steps ...step) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	if _, err := db.Exec(string(ddl)); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestInteractiveUsage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer db.Close()
+		defer func() { _ = db.Close() }()
 		if _, err := db.Exec(`INSERT INTO part VALUES ('prt_x','msg_1',?,?,?,'{"type":"step-finish","reason":"stop"}')`, testSession, t0.UnixMilli(), t0.UnixMilli()); err != nil {
 			t.Fatal(err)
 		}
@@ -155,7 +155,7 @@ func TestInteractiveUsage(t *testing.T) {
 		if _, err := db.Exec("CREATE TABLE unrelated (x)"); err != nil {
 			t.Fatal(err)
 		}
-		db.Close()
+		_ = db.Close()
 		got, err := readOpencode(t, dir, testSession, time.Time{})
 		if err == nil || got.Usage != nil {
 			t.Fatalf("got %+v err %v", got, err)

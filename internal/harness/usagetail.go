@@ -64,7 +64,7 @@ func (j *JSONLUsage) Read(name string, since time.Time, newFold func() Interacti
 	if err != nil {
 		return InteractiveUsage{}, fmt.Errorf("opening usage record: %w", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil {
 		return InteractiveUsage{}, fmt.Errorf("statting usage record: %w", err)

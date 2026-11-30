@@ -41,7 +41,7 @@ func (Opencode) InteractiveUsage(ctx context.Context, ref harness.UsageRef, sinc
 	if err != nil {
 		return harness.InteractiveUsage{}, fmt.Errorf("opencode: opening usage database: %w", err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	var cutoff int64
 	if !since.IsZero() {
 		cutoff = since.Add(-harness.UsageSinceSkew).UnixMilli()
@@ -50,7 +50,7 @@ func (Opencode) InteractiveUsage(ctx context.Context, ref harness.UsageRef, sinc
 	if err != nil {
 		return harness.InteractiveUsage{}, fmt.Errorf("opencode: reading steps: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	fold := &stepFold{}
 	for rows.Next() {
 		var data, model string
