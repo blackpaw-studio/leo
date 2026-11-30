@@ -106,6 +106,8 @@ func ModelPlaceholder(harnessName string) string {
 		return "provider/model, e.g. anthropic/claude-sonnet-5"
 	case "antigravity":
 		return "e.g. gemini-3.1-pro-low"
+	case "pi":
+		return "provider/model, e.g. anthropic/claude-sonnet-5"
 	}
 	return ""
 }

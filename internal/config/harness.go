@@ -7,6 +7,7 @@ import (
 	_ "github.com/blackpaw-studio/leo/internal/harness/claude"
 	_ "github.com/blackpaw-studio/leo/internal/harness/codex"
 	_ "github.com/blackpaw-studio/leo/internal/harness/opencode"
+	_ "github.com/blackpaw-studio/leo/internal/harness/pi"
 )
 
 // DefaultHarnessName is the harness assumed when config specifies none.

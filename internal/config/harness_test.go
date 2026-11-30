@@ -494,6 +494,24 @@ func TestValidateKindSupportHappyPath(t *testing.T) {
 		}
 	})
 
+	t.Run("pi template and task validate clean", func(t *testing.T) {
+		cfg := &Config{
+			Defaults: DefaultsConfig{Model: "sonnet", MaxTurns: 15},
+			HomePath: "/tmp/leo",
+			Templates: map[string]TemplateConfig{"helper": {
+				Harness: "pi",
+				Model:   "anthropic/claude-sonnet-4-5",
+			}},
+			Tasks: map[string]TaskConfig{"nightly": {
+				Schedule: "0 * * * *", PromptFile: "p.md",
+				Harness: "pi",
+			}},
+		}
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("Validate() = %v, want nil", err)
+		}
+	})
+
 	t.Run("opencode template validates clean (Plan 4 Task 6 ServerDriver)", func(t *testing.T) {
 		cfg := &Config{
 			Defaults: DefaultsConfig{Model: "sonnet", MaxTurns: 15},

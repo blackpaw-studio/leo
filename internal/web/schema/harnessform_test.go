@@ -106,8 +106,8 @@ func TestModelSuggestionsAndPlaceholder(t *testing.T) {
 	if got := ModelSuggestions("codex"); got != nil {
 		t.Errorf("codex suggestions = %v, want nil", got)
 	}
-	if ModelPlaceholder("codex") == "" || ModelPlaceholder("opencode") == "" || ModelPlaceholder("antigravity") == "" {
-		t.Error("codex/opencode/antigravity placeholders must hint the model format")
+	if ModelPlaceholder("codex") == "" || ModelPlaceholder("opencode") == "" || ModelPlaceholder("antigravity") == "" || ModelPlaceholder("pi") == "" {
+		t.Error("codex/opencode/antigravity/pi placeholders must hint the model format")
 	}
 	if ModelPlaceholder("claude") != "" {
 		t.Error("claude placeholder must be empty (Inherited placeholder wins)")
