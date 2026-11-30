@@ -165,6 +165,13 @@ func TestPreToolUseReply(t *testing.T) {
 		b, _ := json.Marshal(p)
 		return b
 	}
+	mcp := func(server, name string) []byte {
+		var p map[string]any
+		_ = json.Unmarshal(shell, &p)
+		p["toolCall"] = map[string]any{"id": "x", "name": "call_mcp_tool", "args": map[string]any{"ServerName": server, "ToolName": name, "Arguments": map[string]any{}}}
+		b, _ := json.Marshal(p)
+		return b
+	}
 	ask := `{"decision":"ask"}`
 	tests := []struct {
 		name   string
@@ -182,6 +189,15 @@ func TestPreToolUseReply(t *testing.T) {
 		{"strip tmux leaves other tools alone", tool("write_file"), ToolPolicy{StripTmux: true}, ask},
 		{"unreadable payload passes through", []byte("junk"), ToolPolicy{ReadOnly: true}, `{"decision":"deny","reason":"leo: unreadable tool call in a read-only session"}`},
 		{"unreadable payload without policy", []byte("junk"), ToolPolicy{}, ask},
+		{"read-only allows file reads", tool("read_file"), ToolPolicy{ReadOnly: true}, ask},
+		{"read-only denies agy's send_message", tool("send_message"), ToolPolicy{ReadOnly: true}, `{"decision":"deny","reason":"leo: this is a read-only session; send_message is not allowed"}`},
+		{"read-only denies an unknown tool", tool("brand_new_tool"), ToolPolicy{ReadOnly: true}, `{"decision":"deny","reason":"leo: this is a read-only session; brand_new_tool is not allowed"}`},
+		{"read-only allows a read-only leo MCP tool", mcp("leo", "leo_skill"), ToolPolicy{ReadOnly: true}, ask},
+		{"read-only allows a plugin-namespaced leo MCP tool", mcp("leo_leo", "leo_list_agents"), ToolPolicy{ReadOnly: true}, ask},
+		{"read-only denies an acting leo MCP tool", mcp("leo", "leo_send_message"), ToolPolicy{ReadOnly: true}, `{"decision":"deny","reason":"leo: this is a read-only session; leo MCP tool leo_send_message is not allowed"}`},
+		{"read-only denies another MCP server", mcp("github", "leo_skill"), ToolPolicy{ReadOnly: true}, `{"decision":"deny","reason":"leo: this is a read-only session; MCP server github is not allowed"}`},
+		{"read-only denies MCP resources", tool("read_resource"), ToolPolicy{ReadOnly: true}, `{"decision":"deny","reason":"leo: this is a read-only session; read_resource is not allowed"}`},
+		{"dispatched passes MCP calls through", mcp("github", "create_issue"), ToolPolicy{NoSubagents: true, StripTmux: true}, ask},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

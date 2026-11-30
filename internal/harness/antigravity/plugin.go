@@ -28,10 +28,10 @@ const pluginName = "leo"
 // pluginFiles are the files leo generates, in a stable order.
 var pluginFiles = []string{"plugin.json", "hooks.json", "mcp_config.json"}
 
-// guardedTools are the tools the PreToolUse hook sees: shell, file writes,
-// and the delegation tools that could act outside the hook's reach. Read-only
-// launches deny them; everything else gets agy's normal permission flow.
-var guardedTools = []string{"run_command", "write_file", "edit_file", "invoke_subagent", "define_subagent", "manage_subagents", "swarm", "run_workflow"}
+// allToolsMatcher sends every tool call through the PreToolUse hook, so a
+// read-only launch can deny by default (tools agy adds later included).
+// Outside a read-only launch the hook answers "ask", agy's normal flow.
+const allToolsMatcher = ".*"
 
 // installTimeout bounds `agy plugin install`: a quarantined agy cask hangs
 // silently in _dyld_start, which must not wedge a launch.
@@ -194,7 +194,7 @@ func pluginContents(leoBin string) (map[string][]byte, error) {
 		SessionStart:  []handler{hook(eventSessionStart)},
 		PreInvocation: []handler{hook(eventPreInvocation)},
 		Stop:          []handler{hook(eventStop)},
-		PreToolUse:    []group{{Matcher: guardedToolMatcher(), Hooks: []handler{hook(eventPreToolUse)}}},
+		PreToolUse:    []group{{Matcher: allToolsMatcher, Hooks: []handler{hook(eventPreToolUse)}}},
 	}}
 	manifest := struct {
 		Name        string `json:"name"`
@@ -215,17 +215,6 @@ func pluginContents(leoBin string) (map[string][]byte, error) {
 		files[name] = append(b, '\n')
 	}
 	return files, nil
-}
-
-func guardedToolMatcher() string {
-	m := "^("
-	for i, t := range guardedTools {
-		if i > 0 {
-			m += "|"
-		}
-		m += t
-	}
-	return m + ")$"
 }
 
 // agy hook event names leo subscribes to.

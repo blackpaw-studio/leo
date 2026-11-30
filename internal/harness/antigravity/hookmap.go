@@ -154,9 +154,24 @@ type ToolPolicy struct {
 	StripTmux   bool // keep the leo tmux server out of shell commands
 }
 
+var subagentTools = map[string]bool{"invoke_subagent": true, "define_subagent": true, "manage_subagents": true, "swarm": true, "run_workflow": true}
+
+// A read-only session denies every tool except these. agy routes every MCP
+// call through call_mcp_tool, so leo's own read-only MCP tools are allowed by
+// server and tool name; any other server, and every tool agy adds later, is
+// denied.
+const mcpCallTool = "call_mcp_tool"
+
 var (
-	shellAndWriteTools = map[string]bool{"run_command": true, "write_file": true, "edit_file": true}
-	subagentTools      = map[string]bool{"invoke_subagent": true, "define_subagent": true, "manage_subagents": true, "swarm": true, "run_workflow": true}
+	readOnlyNativeTools = map[string]bool{"read_file": true}
+	// leoMCPServers are the names agy accepts for the leo plugin's server:
+	// bare, or namespaced by the plugin (verified with agy 1.5.20).
+	leoMCPServers       = map[string]bool{pluginName: true, pluginName + "_" + pluginName: true}
+	readOnlyLeoMCPTools = map[string]bool{
+		"leo_skill": true, "leo_list_agents": true, "leo_list_tasks": true, "leo_list_templates": true,
+		"leo_delegation": true, "leo_wait": true, "leo_dispatch_output": true,
+		"leo_chat_history": true, "leo_chat_schedule_list": true,
+	}
 )
 
 // askReply leaves the call to agy's own permission flow. Never answer {}:
@@ -172,7 +187,8 @@ func PassThroughReply(event string) []byte {
 	return []byte(`{}`)
 }
 
-// PreToolUseReply decides one guarded tool call.
+// PreToolUseReply decides one tool call. The plugin's matcher sends every
+// tool here.
 func PreToolUseReply(stdin []byte, p ToolPolicy) []byte {
 	in, err := ParseHookInput(stdin)
 	if err != nil || in.ToolCall == nil {
@@ -181,10 +197,13 @@ func PreToolUseReply(stdin []byte, p ToolPolicy) []byte {
 		}
 		return append([]byte(nil), askReply...)
 	}
+	if p.ReadOnly {
+		if reason := readOnlyRefusal(in.ToolCall.Name, in.ToolCall.Args); reason != "" {
+			return deny("leo: this is a read-only session; " + reason + " is not allowed")
+		}
+	}
 	name := in.ToolCall.Name
 	switch {
-	case p.ReadOnly && (shellAndWriteTools[name] || subagentTools[name]):
-		return deny(fmt.Sprintf("leo: this is a read-only session; %s is not allowed", name))
 	case p.NoSubagents && subagentTools[name]:
 		return deny("leo: dispatched sessions cannot start subagents; use leo_dispatch")
 	case p.StripTmux && name == "run_command":
@@ -193,6 +212,26 @@ func PreToolUseReply(stdin []byte, p ToolPolicy) []byte {
 		}
 	}
 	return append([]byte(nil), askReply...)
+}
+
+// readOnlyRefusal names what a read-only session refuses in this call, or
+// returns "" when the call is on the allowlist.
+func readOnlyRefusal(name string, args map[string]any) string {
+	if readOnlyNativeTools[name] {
+		return ""
+	}
+	if name != mcpCallTool {
+		return name
+	}
+	server, _ := args["ServerName"].(string)
+	if !leoMCPServers[server] {
+		return "MCP server " + server
+	}
+	tool, _ := args["ToolName"].(string)
+	if !readOnlyLeoMCPTools[tool] {
+		return "leo MCP tool " + tool
+	}
+	return ""
 }
 
 func deny(reason string) []byte {
