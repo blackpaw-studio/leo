@@ -204,8 +204,9 @@ func modelHints() map[string]ModelHint {
 // source yields more than its empty entry, else the field stays a plain
 // control.
 func HarnessDocs(h harness.Harness, src OptionSources) []FieldDoc {
-	var docs []FieldDoc
-	for _, f := range h.OptionsSchema() {
+	fields := h.OptionsSchema()
+	docs := make([]FieldDoc, 0, len(fields)) // [] not null for a harness with no options
+	for _, f := range fields {
 		info, ok := optionJSONType(f.Type)
 		if !ok {
 			panic(fmt.Sprintf("schema: option type %d of %s.%s has no JSON type", f.Type, h.Name(), f.Key))

@@ -1,0 +1,17 @@
+{"ev":"session_start","reason":"startup","id":"01a22a0f-b101-7168-9a02-ca2ec1b1503c"}
+{"ev":"input","source":"interactive","text":"retry me"}
+{"ev":"agent_start"}
+{"ev":"turn_start","turnIndex":0}
+{"ev":"message_end","role":"system","text":""}
+{"ev":"message_end","role":"user","text":"retry me"}
+{"ev":"message_end","role":"assistant","text":"","stopReason":"error","errorMessage":"500: {\"message\":\"fake upstream exploded\",\"type\":\"server_error\"}","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}
+{"ev":"turn_end","turnIndex":0,"outcome":"error","continue":false,"stopReason":"error"}
+{"ev":"agent_end","n":3}
+{"ev":"agent_start"}
+{"ev":"turn_start","turnIndex":0}
+{"ev":"message_end","role":"assistant","text":"ECHO n=1 last=retry me","stopReason":"stop","usage":{"input":11,"output":7,"cacheRead":0,"cacheWrite":0,"reasoning":0,"totalTokens":18,"cost":{"input":1.1e-05,"output":1.4e-05,"cacheRead":0,"cacheWrite":0,"total":2.4999999999999998e-05,"totalFromProvider":false}}}
+{"ev":"turn_end","turnIndex":0,"outcome":"completed","continue":false,"stopReason":"stop"}
+{"ev":"agent_end","n":1}
+{"ev":"agent_before_settle","outcome":"completed","continue":false}
+{"ev":"agent_settled","aborted":false}
+{"ev":"session_shutdown","reason":"quit"}

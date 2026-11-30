@@ -10,6 +10,7 @@ import (
 
 	"github.com/blackpaw-studio/leo/internal/config"
 	codexharness "github.com/blackpaw-studio/leo/internal/harness/codex"
+	piharness "github.com/blackpaw-studio/leo/internal/harness/pi"
 )
 
 // openCodeConfigEnv carries opencode's per-spawn config overlay.
@@ -27,6 +28,8 @@ const openCodeConfigEnv = "OPENCODE_CONFIG_CONTENT"
 //     on disk.
 //   - codex: the exact `mcp_servers.leo.command=...` -c value.
 //   - opencode: the leo server's command in OPENCODE_CONFIG_CONTENT.
+//   - pi: the leo server's command in the overlay mcp.json its --agent-dir
+//     names, rewritten on disk.
 //
 // The zero Server is a no-op: with no resolved binary there is nothing
 // better to point at.
@@ -96,8 +99,41 @@ func (s Server) planLaunch(cfg *config.Config, harnessName string, args []string
 			return nil, nil, nil, fmt.Errorf("migrate %s: %w", openCodeConfigEnv, err)
 		}
 		outEnv[openCodeConfigEnv] = string(migrated)
+	case "pi":
+		write, err := s.planPiOverlay(outArgs)
+		return outArgs, outEnv, write, err
 	}
 	return outArgs, outEnv, nil, nil
+}
+
+// planPiOverlay plans the rewrite of the leo server's command in the overlay
+// mcp.json a pi launch's --agent-dir names, keeping its mode. Nothing when
+// the agent dir is not one of leo's overlays, the file is gone (the next
+// fresh spawn writes it), or it is already current.
+func (s Server) planPiOverlay(args []string) (*fileWrite, error) {
+	path, ok := piharness.LeoMCPConfigPath(args)
+	if !ok {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(path) // #nosec G304 -- leo's own overlay file
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("stat %s: %w", path, err)
+	}
+	migrated, err := setLeoServer(raw, "mcpServers", s.setCommandString)
+	if err != nil {
+		return nil, fmt.Errorf("migrate %s: %w", path, err)
+	}
+	if bytes.Equal(migrated, raw) {
+		return nil, nil
+	}
+	return &fileWrite{path: path, data: migrated, perm: info.Mode().Perm()}, nil
 }
 
 // planClaudeArgs rewrites, in place, every inline --mcp-config value and

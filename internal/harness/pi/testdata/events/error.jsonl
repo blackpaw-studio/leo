@@ -1,0 +1,27 @@
+{"ev":"session_start","reason":"startup","id":"01a22a0f-530a-755d-b857-047b9c2213f5"}
+{"ev":"input","source":"interactive","text":"please fail"}
+{"ev":"agent_start"}
+{"ev":"turn_start","turnIndex":0}
+{"ev":"message_end","role":"system","text":""}
+{"ev":"message_end","role":"user","text":"please fail"}
+{"ev":"message_end","role":"assistant","text":"","stopReason":"error","errorMessage":"500: {\"message\":\"fake upstream exploded\",\"type\":\"server_error\"}","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}
+{"ev":"turn_end","turnIndex":0,"outcome":"error","continue":false,"stopReason":"error"}
+{"ev":"agent_end","n":3}
+{"ev":"agent_start"}
+{"ev":"turn_start","turnIndex":0}
+{"ev":"message_end","role":"assistant","text":"","stopReason":"error","errorMessage":"500: {\"message\":\"fake upstream exploded\",\"type\":\"server_error\"}","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}
+{"ev":"turn_end","turnIndex":0,"outcome":"error","continue":false,"stopReason":"error"}
+{"ev":"agent_end","n":1}
+{"ev":"agent_start"}
+{"ev":"turn_start","turnIndex":0}
+{"ev":"message_end","role":"assistant","text":"","stopReason":"error","errorMessage":"500: {\"message\":\"fake upstream exploded\",\"type\":\"server_error\"}","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}
+{"ev":"turn_end","turnIndex":0,"outcome":"error","continue":false,"stopReason":"error"}
+{"ev":"agent_end","n":1}
+{"ev":"agent_start"}
+{"ev":"turn_start","turnIndex":0}
+{"ev":"message_end","role":"assistant","text":"","stopReason":"error","errorMessage":"500: {\"message\":\"fake upstream exploded\",\"type\":\"server_error\"}","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}
+{"ev":"turn_end","turnIndex":0,"outcome":"error","continue":false,"stopReason":"error"}
+{"ev":"agent_end","n":1}
+{"ev":"agent_before_settle","outcome":"error","continue":false}
+{"ev":"agent_settled","aborted":false}
+{"ev":"session_shutdown","reason":"quit"}

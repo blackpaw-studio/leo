@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/blackpaw-studio/leo/internal/agent"
@@ -74,13 +75,7 @@ func (s *Server) resolveDispatchCaller(caller, pane, parentDispatchID string) (d
 		harness = s.parentDispatchHarness(parentDispatchID, pane)
 	}
 	if harness == "" {
-		command, err := s.execCommand(s.tmuxPath(), tmux.Args("display-message", "-p", "-t", pane, "#{pane_current_command}")...).Output()
-		if err == nil {
-			switch strings.ToLower(filepath.Base(strings.TrimSpace(string(command)))) {
-			case "claude", "codex", "opencode", "antigravity":
-				harness = strings.ToLower(filepath.Base(strings.TrimSpace(string(command))))
-			}
-		}
+		harness = s.paneHarness(pane)
 	}
 	windowID := ""
 	if len(fields) == 3 {
@@ -115,4 +110,41 @@ func (s *Server) parentDispatchHarness(parentDispatchID, pane string) string {
 		return ""
 	}
 	return parent.Harness
+}
+
+// paneHarness names the harness a pane runs from its foreground process, or
+// "" when that is no harness leo knows.
+func (s *Server) paneHarness(pane string) string {
+	command, err := s.execCommand(s.tmuxPath(), tmux.Args("display-message", "-p", "-t", pane, "#{pane_current_command}")...).Output()
+	if err != nil {
+		return ""
+	}
+	switch name := strings.ToLower(filepath.Base(strings.TrimSpace(string(command)))); name {
+	case "claude", "codex", "opencode", "antigravity":
+		return name
+	case "node":
+		// pi runs as node: tmux reports the executable, while the process
+		// title pi sets shows in ps comm. Any other node program is no harness.
+		if s.paneProcessComm(pane) == "pi" {
+			return "pi"
+		}
+	}
+	return ""
+}
+
+// paneProcessComm is the ps comm of pane's process, or "".
+func (s *Server) paneProcessComm(pane string) string {
+	pid, err := s.execCommand(s.tmuxPath(), tmux.Args("display-message", "-p", "-t", pane, "#{pane_pid}")...).Output()
+	if err != nil {
+		return ""
+	}
+	p := strings.TrimSpace(string(pid))
+	if _, err := strconv.Atoi(p); err != nil {
+		return ""
+	}
+	comm, err := s.execCommand("ps", "-o", "comm=", "-p", p).Output()
+	if err != nil {
+		return ""
+	}
+	return filepath.Base(strings.TrimSpace(string(comm)))
 }

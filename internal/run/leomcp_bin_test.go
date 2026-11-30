@@ -22,7 +22,7 @@ func TestBuildArgsLaunchesInjectedLeoMCPBin(t *testing.T) {
 
 	t.Run("claude", func(t *testing.T) {
 		cfg := &config.Config{HomePath: t.TempDir()}
-		args, _ := buildArgs(cfg, task, "mytask", "do it", "", nil, mcp)
+		args, _ := buildArgs(cfg, task, "mytask", "do it", "", nil, nil, mcp)
 		var path string
 		for i := 0; i < len(args)-1; i++ {
 			if args[i] == "--mcp-config" && strings.HasSuffix(args[i+1], "leo-mcp.json") {
@@ -53,7 +53,7 @@ func TestBuildArgsLaunchesInjectedLeoMCPBin(t *testing.T) {
 
 	t.Run("codex", func(t *testing.T) {
 		cfg := &config.Config{HomePath: t.TempDir(), Defaults: config.DefaultsConfig{Harness: "codex"}}
-		args, _ := buildArgs(cfg, task, "mytask", "do it", "", nil, mcp)
+		args, _ := buildArgs(cfg, task, "mytask", "do it", "", nil, nil, mcp)
 		joined := strings.Join(args, "\x00")
 		for _, want := range []string{
 			"\x00" + `mcp_servers.leo.command="/opt/my \"dev\" leo/bin/leo"` + "\x00",
@@ -67,7 +67,7 @@ func TestBuildArgsLaunchesInjectedLeoMCPBin(t *testing.T) {
 
 	t.Run("opencode", func(t *testing.T) {
 		cfg := &config.Config{HomePath: t.TempDir(), Defaults: config.DefaultsConfig{Harness: "opencode"}}
-		_, env := buildArgs(cfg, task, "mytask", "do it", "", nil, mcp)
+		_, env := buildArgs(cfg, task, "mytask", "do it", "", nil, nil, mcp)
 		var parsed struct {
 			MCP struct {
 				Leo struct {

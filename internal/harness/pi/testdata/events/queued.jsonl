@@ -1,0 +1,17 @@
+{"ev":"session_start","reason":"startup","id":"01a22a11-4b44-7050-8dff-2aeb147f9a2a"}
+{"ev":"input","source":"interactive","text":"first prompt"}
+{"ev":"agent_start"}
+{"ev":"turn_start","turnIndex":0}
+{"ev":"message_end","role":"system","text":""}
+{"ev":"message_end","role":"user","text":"first prompt"}
+{"ev":"input","source":"interactive","text":"second prompt","streamingBehavior":"steer"}
+{"ev":"message_end","role":"assistant","text":"tick0 tick1 tick2 tick3 tick4 tick5 tick6 tick7 ","stopReason":"stop","usage":{"input":11,"output":7,"cacheRead":0,"cacheWrite":0,"reasoning":0,"totalTokens":18,"cost":{"input":1.1e-05,"output":1.4e-05,"cacheRead":0,"cacheWrite":0,"total":2.4999999999999998e-05,"totalFromProvider":false}}}
+{"ev":"turn_end","turnIndex":0,"outcome":"completed","continue":false,"stopReason":"stop"}
+{"ev":"turn_start","turnIndex":1}
+{"ev":"message_end","role":"user","text":"second prompt"}
+{"ev":"message_end","role":"assistant","text":"tick0 tick1 tick2 tick3 tick4 tick5 tick6 tick7 ","stopReason":"stop","usage":{"input":11,"output":7,"cacheRead":0,"cacheWrite":0,"reasoning":0,"totalTokens":18,"cost":{"input":1.1e-05,"output":1.4e-05,"cacheRead":0,"cacheWrite":0,"total":2.4999999999999998e-05,"totalFromProvider":false}}}
+{"ev":"turn_end","turnIndex":1,"outcome":"completed","continue":false,"stopReason":"stop"}
+{"ev":"agent_end","n":5}
+{"ev":"agent_before_settle","outcome":"completed","continue":false}
+{"ev":"agent_settled","aborted":false}
+{"ev":"session_shutdown","reason":"quit"}

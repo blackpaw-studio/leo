@@ -1,0 +1,49 @@
+
+ ▀▀█  v1.7.0
+ █▀ █ escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more
+ Press ctrl+o to show full startup help and loaded resources.
+
+ Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.
+
+[Skills]
+  example-skill, another-skill
+
+
+ Warning: fd not found. Offline mode enabled, skipping download.
+
+ Error: No API key found for anthropic.
+
+ Use /login to log into a provider via OAuth or API key. See:
+   /opt/homebrew/lib/node_modules/@earendil-works/pi-coding-agent/docs/providers.md
+   /opt/homebrew/lib/node_modules/@earendil-works/pi-coding-agent/docs/models.md
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/work/project
+0.0%/200k (auto)                                                                                                                                                              claude-sonnet-4-5 • medium

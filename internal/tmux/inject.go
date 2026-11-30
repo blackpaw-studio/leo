@@ -591,8 +591,25 @@ func classifyInput(pane string) InputState {
 // AbortPrompt cancels a mid-turn claude by sending Escape then Ctrl-C.
 // Best-effort; records the first error but continues with both keys.
 func AbortPrompt(ctx context.Context, tmuxPath, session string) error {
+	return AbortPromptWith(ctx, tmuxPath, session, []string{"Escape", "C-c"}, nil)
+}
+
+// AbortPromptWith cancels a mid-turn TUI by sending keys to session's pane.
+// With onlyIfBusy set, it first captures the pane and sends nothing unless
+// the classifier reads it busy: for TUIs where the abort keys do something
+// else on an idle editor (pi opens /tree on a second Escape). Best-effort;
+// records the first error but continues with every key.
+func AbortPromptWith(ctx context.Context, tmuxPath, session string, keys []string, onlyIfBusy ComposerClassifier) error {
 	pane := ResolvePaneOrFallback(ctx, tmuxPath, session)
-	keys := []string{"Escape", "C-c"}
+	if onlyIfBusy != nil {
+		out, err := execCommand(ctx, tmuxPath, Args("capture-pane", "-p", "-t", pane)...).Output()
+		if err != nil {
+			return fmt.Errorf("tmux capture-pane %s: %w", session, err)
+		}
+		if onlyIfBusy(string(out)) != ComposerBusy {
+			return nil
+		}
+	}
 	var firstErr error
 	for _, k := range keys {
 		cmd := execCommand(ctx, tmuxPath, Args("send-keys", "-t", pane, k)...)

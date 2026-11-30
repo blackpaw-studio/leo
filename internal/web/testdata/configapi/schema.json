@@ -291,6 +291,9 @@
               "warning": ""
             }
           ]
+        },
+        "pi": {
+          "fields": []
         }
       },
       "name_pattern": "^[A-Za-z0-9._-]+$",
@@ -326,6 +329,10 @@
                 {
                   "label": "opencode",
                   "value": "opencode"
+                },
+                {
+                  "label": "pi",
+                  "value": "pi"
                 }
               ],
               "restart": "agents",
@@ -356,6 +363,9 @@
                   "placeholder": "e.g. gpt-5.3-codex"
                 },
                 "opencode": {
+                  "placeholder": "provider/model, e.g. anthropic/claude-sonnet-5"
+                },
+                "pi": {
                   "placeholder": "provider/model, e.g. anthropic/claude-sonnet-5"
                 }
               },
@@ -621,6 +631,10 @@
                 {
                   "label": "opencode",
                   "value": "opencode"
+                },
+                {
+                  "label": "pi",
+                  "value": "pi"
                 }
               ],
               "restart": "agents",
@@ -651,6 +665,9 @@
                   "placeholder": "e.g. gpt-5.3-codex"
                 },
                 "opencode": {
+                  "placeholder": "provider/model, e.g. anthropic/claude-sonnet-5"
+                },
+                "pi": {
                   "placeholder": "provider/model, e.g. anthropic/claude-sonnet-5"
                 }
               },
@@ -1007,6 +1024,10 @@
                 {
                   "label": "opencode",
                   "value": "opencode"
+                },
+                {
+                  "label": "pi",
+                  "value": "pi"
                 }
               ],
               "restart": "none",
@@ -1037,6 +1058,9 @@
                   "placeholder": "e.g. gpt-5.3-codex"
                 },
                 "opencode": {
+                  "placeholder": "provider/model, e.g. anthropic/claude-sonnet-5"
+                },
+                "pi": {
                   "placeholder": "provider/model, e.g. anthropic/claude-sonnet-5"
                 }
               },

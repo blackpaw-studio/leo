@@ -1,0 +1,20 @@
+{"ev":"session_start","reason":"startup","id":"01a22a22-166c-761d-873d-784a91f56391"}
+{"ev":"input","source":"interactive","text":"CALL bash {\"command\":\"echo hello\"}"}
+{"ev":"agent_start"}
+{"ev":"turn_start","turnIndex":0}
+{"ev":"message_end","role":"system","text":""}
+{"ev":"message_end","role":"user","text":"CALL bash {\"command\":\"echo hello\"}"}
+{"ev":"message_end","role":"assistant","text":"","stopReason":"toolUse","usage":{"input":11,"output":7,"cacheRead":0,"cacheWrite":0,"reasoning":0,"totalTokens":18,"cost":{"input":1.1e-05,"output":1.4e-05,"cacheRead":0,"cacheWrite":0,"total":2.4999999999999998e-05,"totalFromProvider":false}}}
+{"ev":"tool_execution_start","toolCallId":"call_1796003207543","toolName":"bash"}
+{"ev":"tool_call","toolCallId":"call_1796003207543","toolName":"bash","input":{"command":"echo hello"}}
+{"ev":"tool_result","toolName":"bash","text":"hello\n","isError":false}
+{"ev":"tool_execution_end","toolCallId":"call_1796003207543","toolName":"bash","isError":false}
+{"ev":"message_end","role":"toolResult","text":"hello\n"}
+{"ev":"turn_end","turnIndex":0,"outcome":"completed","continue":false,"stopReason":"toolUse"}
+{"ev":"turn_start","turnIndex":1}
+{"ev":"message_end","role":"assistant","text":"TOOL-RESULT: hello\n","stopReason":"stop","usage":{"input":11,"output":7,"cacheRead":0,"cacheWrite":0,"reasoning":0,"totalTokens":18,"cost":{"input":1.1e-05,"output":1.4e-05,"cacheRead":0,"cacheWrite":0,"total":2.4999999999999998e-05,"totalFromProvider":false}}}
+{"ev":"turn_end","turnIndex":1,"outcome":"completed","continue":false,"stopReason":"stop"}
+{"ev":"agent_end","n":5}
+{"ev":"agent_before_settle","outcome":"completed","continue":false}
+{"ev":"agent_settled","aborted":false}
+{"ev":"session_shutdown","reason":"quit"}

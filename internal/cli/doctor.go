@@ -118,6 +118,9 @@ func runDoctor(probeHost string, trigger bool) error {
 		if cfg.UsesHarness("antigravity") {
 			reportAntigravity(context.Background(), defaultAgyDoctorDeps())
 		}
+		if cfg.UsesHarness("pi") {
+			reportPi(context.Background(), defaultPiDoctorDeps())
+		}
 	}
 
 	status := checkLocalNetworkFn(probeHost, trigger)

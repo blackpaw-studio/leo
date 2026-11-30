@@ -27,6 +27,7 @@ import (
 	claudeharness "github.com/blackpaw-studio/leo/internal/harness/claude"
 	codexharness "github.com/blackpaw-studio/leo/internal/harness/codex"
 	opencodeharness "github.com/blackpaw-studio/leo/internal/harness/opencode"
+	piharness "github.com/blackpaw-studio/leo/internal/harness/pi"
 	"github.com/blackpaw-studio/leo/internal/history"
 	"github.com/blackpaw-studio/leo/internal/leomcp"
 	"github.com/blackpaw-studio/leo/internal/redact"
@@ -162,7 +163,7 @@ func Preview(cfg *config.Config, taskName string, sessions *session.Store, mcp l
 
 	leoEnv := leoMCPEnv(cfg, taskName, "")
 
-	args, _ := buildArgs(cfg, task, taskName, prompt, sessionID, leoEnv, mcp)
+	args, _ := buildArgs(cfg, task, taskName, prompt, sessionID, leoEnv, nil, mcp)
 	return prompt, args, nil
 }
 
@@ -445,7 +446,7 @@ type attemptResult struct {
 // CLAUDE_CODE_ENTRYPOINT), and leoEnv wins on collision last so a task can
 // never shadow the leo MCP wiring.
 func runTaskAttempt(cfg *config.Config, task config.TaskConfig, taskName, prompt, sessionID, taskWorkspace string, timeout time.Duration, taskEnv, leoEnv map[string]string, channelPrefixes []string, sessions *session.Store, h harness.Harness, mcp leomcp.Server) attemptResult {
-	args, harnessEnv := buildArgs(cfg, task, taskName, prompt, sessionID, leoEnv, mcp)
+	args, harnessEnv := buildArgs(cfg, task, taskName, prompt, sessionID, leoEnv, taskEnv, mcp)
 	spawnEnv := mergeEnvMaps(harnessEnv, taskEnv, leoEnv)
 	if err := harness.PrepareHeadless(h, spawnEnv, mcp.Executable()); err != nil {
 		return attemptResult{execErr: err}
@@ -469,7 +470,7 @@ func runTaskAttempt(cfg *config.Config, task config.TaskConfig, taskName, prompt
 		}
 
 		resumed = false
-		args, harnessEnv = buildArgs(cfg, task, taskName, prompt, "", leoEnv, mcp)
+		args, harnessEnv = buildArgs(cfg, task, taskName, prompt, "", leoEnv, taskEnv, mcp)
 		spawnEnv = mergeEnvMaps(harnessEnv, taskEnv, leoEnv)
 		output, execErr = executeCommand(ctx, h.Binary(), taskWorkspace, args, task.Channels, task.DevChannels, spawnEnv, channelPrefixes)
 		result, _ = h.ParseEvents(bytes.NewReader(output))
@@ -1098,7 +1099,10 @@ func mergeEnvMaps(maps ...map[string]string) map[string]string {
 // LEO_* vars from leoMCPEnv, always non-nil now — the leo MCP server is
 // always wired in for every harness, with LEO_WEB_PORT/LEO_API_TOKEN simply
 // absent/empty when web is disabled or no token is available.
-func buildArgs(cfg *config.Config, task config.TaskConfig, taskName, prompt, sessionID string, leoEnv map[string]string, mcp leomcp.Server) ([]string, map[string]string) {
+//
+// taskEnv is the task's own env (harness.LaunchSpec.Env); nil when the caller
+// has not resolved it.
+func buildArgs(cfg *config.Config, task config.TaskConfig, taskName, prompt, sessionID string, leoEnv, taskEnv map[string]string, mcp leomcp.Server) ([]string, map[string]string) {
 	h, err := harness.Get(cfg.TaskHarness(task))
 	if err != nil {
 		log.Printf("[task:%s] resolving harness: %v", taskName, err)
@@ -1117,6 +1121,7 @@ func buildArgs(cfg *config.Config, task config.TaskConfig, taskName, prompt, ses
 	spec := harness.LaunchSpec{
 		Kind:          harness.KindTask,
 		Name:          taskName,
+		Env:           taskEnv,
 		Model:         cfg.TaskModel(task),
 		MaxTurns:      cfg.TaskMaxTurns(task),
 		Workspace:     cfg.TaskWorkspace(task),
@@ -1157,6 +1162,10 @@ func buildArgs(cfg *config.Config, task config.TaskConfig, taskName, prompt, ses
 			Env:         leoEnv,
 			ToolTimeout: leomcp.ToolTimeout,
 		}
+		spec.Options = opts
+	case piharness.Options:
+		// The server inherits leoEnv from pi's process env (spawnEnv).
+		opts.LeoMCP = mcp.PiBridge()
 		spec.Options = opts
 	default:
 		log.Printf("[task:%s] harness %q returned unsupported options type %T", taskName, h.Name(), decoded)

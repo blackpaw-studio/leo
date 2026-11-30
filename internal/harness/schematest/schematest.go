@@ -4,7 +4,7 @@
 package schematest
 
 import (
-	"reflect"
+	"slices"
 	"sort"
 	"testing"
 
@@ -27,7 +27,7 @@ func Run(t *testing.T, h harness.Harness, optionKeys []string, samples map[strin
 	sort.Strings(got)
 	want := append([]string(nil), optionKeys...)
 	sort.Strings(want)
-	if !reflect.DeepEqual(got, want) {
+	if !slices.Equal(got, want) { // nil and empty agree: a harness may take no options
 		t.Fatalf("OptionsSchema keys = %v, want %v", got, want)
 	}
 

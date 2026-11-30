@@ -358,6 +358,16 @@ func composeEnv(l envLayers, tmpl config.TemplateConfig, x config.Expander) (env
 	)
 }
 
+// launchEnvOf is the plain values of an agent's own env layers (named
+// environments < template env < inherited < spawn), the harness layer
+// excluded: what the harness reads to locate the user's files
+// (harness.LaunchSpec.Env). Secrets stay unresolved and absent, so this
+// never reaches a secret backend; the harness layer cannot feed it since the
+// harness computes that layer from it.
+func launchEnvOf(l envLayers) map[string]string {
+	return config.MergeLayers(l.named, l.literal, l.inherited, config.ValuesLayer(l.spawn)).Values
+}
+
 // pruneLayer is l without the keys fresh defines, values and secrets alike.
 func pruneLayer(l config.EnvLayer, fresh map[string]string) config.EnvLayer {
 	out := config.EnvLayer{Values: pruneEnv(l.Values, fresh)}
@@ -756,7 +766,8 @@ func (m *Manager) spawnShared(cfg *config.Config, tmpl config.TemplateConfig, sp
 	}
 
 	sessionID := session.NewID()
-	claudeArgs, harnessEnv := BuildTemplateArgs(cfg, tmpl, agentName, workspace, promptForArgs, m.webToken, m.leoMCP)
+	layers := envLayers{named: named, literal: literal, spawn: spec.Env}
+	claudeArgs, harnessEnv := BuildTemplateArgs(cfg, tmpl, agentName, workspace, promptForArgs, m.webToken, m.leoMCP, launchEnvOf(layers))
 	openingPrompt := ""
 	// storedSessionID seeds agentstore.Record.SessionID, which the tmux-TUI
 	// driver's SessionIDStore (agent.NewAgentIDs) reads back via IDs.Get() to
@@ -777,7 +788,8 @@ func (m *Manager) spawnShared(cfg *config.Config, tmpl config.TemplateConfig, sp
 		openingPrompt = spec.Prompt
 	}
 	webPort := strconv.Itoa(cfg.WebPort())
-	env, secrets, err := composeEnv(envLayers{harness: harnessEnv, named: named, literal: literal, spawn: spec.Env}, tmpl, m.env)
+	layers.harness = harnessEnv
+	env, secrets, err := composeEnv(layers, tmpl, m.env)
 	if err != nil {
 		return Record{}, err
 	}
@@ -1090,7 +1102,8 @@ func (m *Manager) spawnWorktreeCore(ctx context.Context, cfg *config.Config, tmp
 	}
 
 	sessionID := session.NewID()
-	claudeArgs, harnessEnv := BuildTemplateArgs(cfg, tmpl, layout.AgentName, layout.WorktreePath, promptForArgs, m.webToken, m.leoMCP)
+	layers := envLayers{named: named, literal: literal, inherited: p.inheritEnv, spawn: spec.Env}
+	claudeArgs, harnessEnv := BuildTemplateArgs(cfg, tmpl, layout.AgentName, layout.WorktreePath, promptForArgs, m.webToken, m.leoMCP, launchEnvOf(layers))
 	openingPrompt := ""
 	// See the identical storedSessionID comment in spawnShared: a non-claude
 	// harness must NOT have its agentstore SessionID pre-seeded, or its
@@ -1112,7 +1125,8 @@ func (m *Manager) spawnWorktreeCore(ctx context.Context, cfg *config.Config, tmp
 	// --env overrides always win, including over harness env, matching
 	// spawnShared's layering (mergeEnv(harnessEnv, tmpl.Env) as the base,
 	// caller env as the top overlay).
-	env, secrets, err := composeEnv(envLayers{harness: harnessEnv, named: named, literal: literal, inherited: p.inheritEnv, spawn: spec.Env}, tmpl, m.env)
+	layers.harness = harnessEnv
+	env, secrets, err := composeEnv(layers, tmpl, m.env)
 	if err != nil {
 		rollbackWorktree()
 		return Record{}, err
@@ -1840,7 +1854,8 @@ func resolveTemplateWiring(cfg *config.Config, rec agentstore.Record, tmpl confi
 	}
 	// Empty prompt: these paths rejoin or restart an existing agent, they
 	// never re-send an opening prompt.
-	newArgs, newHarnessEnv := BuildTemplateArgs(cfg, tmpl, rec.Name, rec.Workspace, "", webToken, mcp)
+	layers := envLayers{named: named, literal: literal, inherited: storedInherited(rec), spawn: rec.SpawnEnv}
+	newArgs, newHarnessEnv := BuildTemplateArgs(cfg, tmpl, rec.Name, rec.Workspace, "", webToken, mcp, launchEnvOf(layers))
 	if newArgs == nil {
 		return nil, nil, nil, errWiringNotBuilt
 	}
@@ -1850,7 +1865,8 @@ func resolveTemplateWiring(cfg *config.Config, rec agentstore.Record, tmpl confi
 		secrets map[string]secretenv.Ref
 	)
 	if policy == rebuildEnvFromTemplate || rec.EnvLayered || rec.SpawnEnv != nil || rec.InheritedEnv != nil || rec.InheritedSecrets != nil || rec.Env == nil {
-		newEnv, secrets, err = composeEnv(envLayers{harness: newHarnessEnv, named: named, literal: literal, inherited: storedInherited(rec), spawn: rec.SpawnEnv}, tmpl, x)
+		layers.harness = newHarnessEnv
+		newEnv, secrets, err = composeEnv(layers, tmpl, x)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("agent %q: %w", rec.Name, err)
 		}

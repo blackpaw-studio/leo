@@ -36,7 +36,7 @@ func TestBuildTemplateArgsExportsPermissions(t *testing.T) {
 				Web:      config.WebConfig{Enabled: true},
 				Defaults: config.DefaultsConfig{Harness: harness},
 			}
-			_, env := BuildTemplateArgs(cfg, restrictedTemplate(harness), "agent-x", "/tmp/ws", "", "tok", leomcp.Server{})
+			_, env := BuildTemplateArgs(cfg, restrictedTemplate(harness), "agent-x", "/tmp/ws", "", "tok", leomcp.Server{}, nil)
 
 			raw, ok := env[permissionsEnvVar]
 			if !ok {
@@ -75,7 +75,7 @@ func TestBuildTemplateArgsOmitsPermissionsWhenUnrestricted(t *testing.T) {
 				Web:      config.WebConfig{Enabled: true},
 				Defaults: config.DefaultsConfig{Harness: harness},
 			}
-			_, env := BuildTemplateArgs(cfg, config.TemplateConfig{Harness: harness}, "agent-x", "/tmp/ws", "", "tok", leomcp.Server{})
+			_, env := BuildTemplateArgs(cfg, config.TemplateConfig{Harness: harness}, "agent-x", "/tmp/ws", "", "tok", leomcp.Server{}, nil)
 			if _, ok := env[permissionsEnvVar]; ok {
 				t.Errorf("%s exported %s for an unrestricted template", harness, permissionsEnvVar)
 			}
@@ -91,7 +91,7 @@ func TestBuildTemplateArgsOmitsPermissionsWhenEmpty(t *testing.T) {
 		DenyTools:  []string{},
 		CanMessage: []string{},
 	}}
-	_, env := BuildTemplateArgs(cfg, tmpl, "agent-x", "/tmp/ws", "", "tok", leomcp.Server{})
+	_, env := BuildTemplateArgs(cfg, tmpl, "agent-x", "/tmp/ws", "", "tok", leomcp.Server{}, nil)
 	if _, ok := env[permissionsEnvVar]; ok {
 		t.Errorf("an empty permissions block must not export %s", permissionsEnvVar)
 	}
@@ -105,7 +105,7 @@ func TestCodexBridgeForwardsPermissionsEnvVar(t *testing.T) {
 		Web:      config.WebConfig{Enabled: true},
 		Defaults: config.DefaultsConfig{Harness: "codex"},
 	}
-	_, spec, err := resolveTemplateLaunch(cfg, restrictedTemplate("codex"), "agent-x", "/tmp/ws", "", "tok", leomcp.Server{})
+	_, spec, err := resolveTemplateLaunch(cfg, restrictedTemplate("codex"), "agent-x", "/tmp/ws", "", "tok", leomcp.Server{}, nil)
 	if err != nil {
 		t.Fatalf("resolveTemplateLaunch: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestOpencodeBridgeCarriesPermissionsValue(t *testing.T) {
 		Web:      config.WebConfig{Enabled: true},
 		Defaults: config.DefaultsConfig{Harness: "opencode"},
 	}
-	_, spec, err := resolveTemplateLaunch(cfg, restrictedTemplate("opencode"), "agent-x", "/tmp/ws", "", "tok", leomcp.Server{})
+	_, spec, err := resolveTemplateLaunch(cfg, restrictedTemplate("opencode"), "agent-x", "/tmp/ws", "", "tok", leomcp.Server{}, nil)
 	if err != nil {
 		t.Fatalf("resolveTemplateLaunch: %v", err)
 	}
@@ -147,7 +147,7 @@ func TestOpencodeBridgeCarriesPermissionsValue(t *testing.T) {
 	}
 
 	// Unrestricted templates must leave the bridge map as it was.
-	_, plain, err := resolveTemplateLaunch(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "tok", leomcp.Server{})
+	_, plain, err := resolveTemplateLaunch(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "tok", leomcp.Server{}, nil)
 	if err != nil {
 		t.Fatalf("resolveTemplateLaunch: %v", err)
 	}

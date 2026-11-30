@@ -20,6 +20,7 @@ var (
 	injectPromptFn  = tmux.InjectPromptTUI
 	locateTmuxFn    = tmux.Locate
 	capturePaneFn   = tmux.CapturePane
+	abortPromptFn   = tmux.AbortPromptWith
 	diagnoseTimeout = 5 * time.Second
 )
 
@@ -50,6 +51,12 @@ type Config struct {
 	// (e.g. a sign-in screen leo must not answer); nil, or a nil return,
 	// keeps the delivery error as is.
 	DiagnoseFn func(pane string) error
+	// AbortKeys are the keys AbortTurn sends; nil means Escape then Ctrl-C.
+	AbortKeys []string
+	// AbortOnlyIfBusy, when set, makes AbortTurn send nothing unless it
+	// reads the pane busy: for TUIs whose abort keys do something else on an
+	// idle editor.
+	AbortOnlyIfBusy tmux.ComposerClassifier
 }
 
 type Driver struct{ cfg Config }
@@ -145,14 +152,21 @@ func (d Driver) Attach(h harness.SessionHandle) (harness.AttachSpec, error) {
 	return harness.AttachSpec{TmuxSession: h.TmuxSession}, nil
 }
 
-// AbortTurn cancels a mid-turn TUI by sending Escape then Ctrl-C — the same
-// keys for every harness.
+// defaultAbortKeys cancel a mid-turn claude, codex, opencode or agy.
+var defaultAbortKeys = []string{"Escape", "C-c"}
+
+// AbortTurn cancels a mid-turn TUI by sending the configured abort keys
+// (Escape then Ctrl-C by default), gated on a busy pane when configured.
 func (d Driver) AbortTurn(h harness.SessionHandle) error {
 	tmuxPath, err := tmuxBinary(h)
 	if err != nil {
 		return err
 	}
-	return tmux.AbortPrompt(context.Background(), tmuxPath, h.TmuxSession)
+	keys := d.cfg.AbortKeys
+	if keys == nil {
+		keys = defaultAbortKeys
+	}
+	return abortPromptFn(context.Background(), tmuxPath, h.TmuxSession, keys, d.cfg.AbortOnlyIfBusy)
 }
 
 func (d Driver) PaneKey(pane string) string {
@@ -208,6 +222,12 @@ func SetLocateTmuxForTest(fn func() (string, error)) func() {
 	prev := locateTmuxFn
 	locateTmuxFn = fn
 	return func() { locateTmuxFn = prev }
+}
+
+func SetAbortPromptForTest(fn func(ctx context.Context, tmuxPath, session string, keys []string, onlyIfBusy tmux.ComposerClassifier) error) func() {
+	prev := abortPromptFn
+	abortPromptFn = fn
+	return func() { abortPromptFn = prev }
 }
 
 func SetCapturePaneForTest(fn func(ctx context.Context, tmuxPath, session string) (string, error)) func() {

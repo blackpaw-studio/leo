@@ -85,11 +85,12 @@ func (d *Dispatcher) continueHeadless(cfg *config.Config, rec Record, message st
 		logDispatchWarnings(rec.ID, rec.Template, warnings)
 	}
 	decoded, childEnv := d.headlessChildMCP(cfg, tmpl, decoded, rec.ID)
+	decoded = withRunIdentity(decoded, rec.ID)
 	cwd, recreate, err := d.resumeWorkspace(rec)
 	if err != nil {
 		return SendResult{}, err
 	}
-	spec := harness.LaunchSpec{Kind: harness.KindTask, Name: rec.Name, Model: rec.Model, Effort: rec.Effort, MaxTurns: cfg.TemplateMaxTurns(tmpl), Workspace: cwd, Prompt: message, Options: decoded, Dispatched: true, Session: harness.SessionState{Mode: harness.SessionResume, ID: rec.SessionID}, ReadOnly: readOnlyFor(rec)}
+	spec := harness.LaunchSpec{Kind: harness.KindTask, Name: rec.Name, Model: rec.Model, Effort: rec.Effort, MaxTurns: cfg.TemplateMaxTurns(tmpl), Workspace: cwd, Prompt: message, Options: decoded, Dispatched: true, Session: harness.SessionState{Mode: harness.SessionResume, ID: rec.SessionID}, ReadOnly: readOnlyFor(rec), Env: tmplEnv}
 	if spec.ReadOnly != nil && !harness.SupportsReadOnlySandbox(h) {
 		return SendResult{}, fmt.Errorf("harness %q has no enforceable read-only sandbox for this read-granted run", h.Name())
 	}

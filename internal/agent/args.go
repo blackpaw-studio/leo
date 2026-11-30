@@ -13,6 +13,7 @@ import (
 	claudeharness "github.com/blackpaw-studio/leo/internal/harness/claude"
 	codexharness "github.com/blackpaw-studio/leo/internal/harness/codex"
 	opencodeharness "github.com/blackpaw-studio/leo/internal/harness/opencode"
+	piharness "github.com/blackpaw-studio/leo/internal/harness/pi"
 	"github.com/blackpaw-studio/leo/internal/leomcp"
 )
 
@@ -27,7 +28,10 @@ import (
 // leoMCPEnv and cli's processLeoMCPEnv); webToken/cfg.WebPort() may be empty
 // or zero when web is disabled, in which case the leo MCP server self-selects
 // local-only mode at runtime (only leo_skill is served).
-func resolveTemplateLaunch(cfg *config.Config, tmpl config.TemplateConfig, agentName, workspace, prompt, webToken string, mcp leomcp.Server) (harness.Harness, harness.LaunchSpec, error) {
+//
+// launchEnv is the agent's own env layers (harness.LaunchSpec.Env); see
+// launchEnvOf.
+func resolveTemplateLaunch(cfg *config.Config, tmpl config.TemplateConfig, agentName, workspace, prompt, webToken string, mcp leomcp.Server, launchEnv map[string]string) (harness.Harness, harness.LaunchSpec, error) {
 	// Defense in depth: Config.Validate() also rejects these, but skip
 	// anything unsafe here in case spawn-time receives an unvalidated
 	// config. Log noisily so the silent drop isn't invisible.
@@ -71,6 +75,7 @@ func resolveTemplateLaunch(cfg *config.Config, tmpl config.TemplateConfig, agent
 	spec := harness.LaunchSpec{
 		Kind:          harness.KindAgent,
 		Name:          agentName,
+		Env:           launchEnv,
 		Model:         cfg.TemplateModel(tmpl),
 		MaxTurns:      maxTurns,
 		Workspace:     workspace,
@@ -81,8 +86,9 @@ func resolveTemplateLaunch(cfg *config.Config, tmpl config.TemplateConfig, agent
 		SystemContext: leomcp.LeoNudge(cfg),
 	}
 
-	if (h.Name() == "codex" || h.Name() == "antigravity") && cfg.Web.Enabled {
-		// Codex may not surface MCP `instructions` and agy never does, so
+	if (h.Name() == "codex" || h.Name() == "antigravity" || h.Name() == "pi") && cfg.Web.Enabled {
+		// Codex may not surface MCP `instructions`, agy never does, and pi
+		// only summarizes them for servers it does not expose directly, so
 		// say it here too.
 		spec.SystemContext = strings.TrimSpace(spec.SystemContext + "\n\n" + leomcp.ProgressGuidance)
 	}
@@ -102,6 +108,10 @@ func resolveTemplateLaunch(cfg *config.Config, tmpl config.TemplateConfig, agent
 		spec.Options = opts
 	case antigravityharness.Options:
 		// The leo MCP server rides in agy's plugin, installed by PreLaunch.
+		spec.Options = opts
+	case piharness.Options:
+		// The server inherits the agent's LEO_* env from pi's process env.
+		opts.LeoMCP = mcp.PiBridge()
 		spec.Options = opts
 	case opencodeharness.Options:
 		opts.LeoMCP = mcp.OpencodeBridge(mergeEnv(map[string]string{
@@ -137,8 +147,8 @@ func resolveTemplateLaunch(cfg *config.Config, tmpl config.TemplateConfig, agent
 // (mergeEnv(mergeEnv(harnessEnv, tmpl.Env), spec.Env)), so caller-provided
 // env always wins on collision. Nil for claude/codex, whose bridges ride argv
 // or env-var *names* the supervisor already exports.
-func BuildTemplateArgs(cfg *config.Config, tmpl config.TemplateConfig, agentName, workspace, prompt, webToken string, mcp leomcp.Server) ([]string, map[string]string) {
-	h, spec, err := resolveTemplateLaunch(cfg, tmpl, agentName, workspace, prompt, webToken, mcp)
+func BuildTemplateArgs(cfg *config.Config, tmpl config.TemplateConfig, agentName, workspace, prompt, webToken string, mcp leomcp.Server, launchEnv map[string]string) ([]string, map[string]string) {
+	h, spec, err := resolveTemplateLaunch(cfg, tmpl, agentName, workspace, prompt, webToken, mcp, launchEnv)
 	if err != nil {
 		log.Printf("[agent:%s] %v", agentName, err)
 		return nil, nil

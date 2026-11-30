@@ -360,6 +360,17 @@ func TestStartTargetCodexRunsReadOnly(t *testing.T) {
 	}
 }
 
+func TestStartTargetPiRunsReadOnly(t *testing.T) {
+	h := newTargetHarness(t)
+	if _, err := h.start(t, "enforce", Request{Caller: "mk-1", TargetAgent: "leo", Template: "pi"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	argv := strings.Join(h.lastArgv(t, 1), " ")
+	if !strings.Contains(argv, "--tools read,grep,find,ls,mcp__leo__* --no-approve -ne -e builtin:mcp") || strings.Contains(argv, "--approve ") {
+		t.Fatalf("pi argv = %s, want the read-only tool allowlist, no project trust and no extensions but MCP", argv)
+	}
+}
+
 func TestConsultUnderGrantInheritsTheSandbox(t *testing.T) {
 	h := newTargetHarness(t)
 	root, err := h.start(t, "enforce", Request{Caller: "mk-1", TargetAgent: "leo"})

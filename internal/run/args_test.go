@@ -3,6 +3,8 @@ package run
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -142,7 +144,7 @@ func TestBuildArgsCharacterization(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, _ := buildArgs(tt.cfg, tt.task, "mytask", tt.prompt, tt.sessionID, tt.leoEnv, leomcp.Server{})
+			got, _ := buildArgs(tt.cfg, tt.task, "mytask", tt.prompt, tt.sessionID, tt.leoEnv, nil, leomcp.Server{})
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("buildArgs argv mismatch\n got: %q\nwant: %q", got, tt.want)
 			}
@@ -167,7 +169,7 @@ func TestBuildArgsCodex(t *testing.T) {
 	}
 	task := cfg.Tasks["mytask"]
 
-	args, env := buildArgs(cfg, task, "mytask", "do it", "", nil, leomcp.Server{})
+	args, env := buildArgs(cfg, task, "mytask", "do it", "", nil, nil, leomcp.Server{})
 	joined := strings.Join(args, " ")
 	// No task/defaults model override, so TaskModel falls through to the
 	// built-in default ("sonnet") — the harness matches defaults.harness, so
@@ -203,7 +205,7 @@ func TestBuildArgsCodexWithLeoMCP(t *testing.T) {
 		"LEO_API_TOKEN":    "tok",
 	}
 
-	args, _ := buildArgs(cfg, task, "mytask", "do it", "", leoEnv, leomcp.Server{})
+	args, _ := buildArgs(cfg, task, "mytask", "do it", "", leoEnv, nil, leomcp.Server{})
 	joined := strings.Join(args, " ")
 	for _, want := range []string{
 		`-c mcp_servers.leo.command="leo"`,
@@ -243,7 +245,7 @@ func TestBuildArgsOpencode(t *testing.T) {
 		"LEO_API_TOKEN":    "tok-abc",
 	}
 
-	args, env := buildArgs(cfg, task, "mytask", "do it", "", leoEnv, leomcp.Server{})
+	args, env := buildArgs(cfg, task, "mytask", "do it", "", leoEnv, nil, leomcp.Server{})
 	// No task/defaults model override, so TaskModel falls through to the
 	// built-in default ("sonnet") — the harness matches defaults.harness, so
 	// the fall-through applies.
@@ -288,7 +290,7 @@ func TestBuildArgsNonClaudeModelCascade(t *testing.T) {
 			}
 			task := config.TaskConfig{Workspace: "/tmp/ws", Harness: h}
 
-			args, _ := buildArgs(cfg, task, "mytask", "do it", "", nil, leomcp.Server{})
+			args, _ := buildArgs(cfg, task, "mytask", "do it", "", nil, nil, leomcp.Server{})
 			for i, a := range args {
 				if a == "--model" {
 					t.Errorf("did not expect --model in argv (defaults.model is claude-shaped); got %v (at index %d)", args, i)
@@ -308,7 +310,7 @@ func TestBuildArgsAntigravity(t *testing.T) {
 	}
 	task := cfg.Tasks["mytask"]
 
-	args, env := buildArgs(cfg, task, "mytask", "do it", "", map[string]string{"LEO_PROCESS_NAME": "task:mytask"}, leomcp.Server{})
+	args, env := buildArgs(cfg, task, "mytask", "do it", "", map[string]string{"LEO_PROCESS_NAME": "task:mytask"}, nil, leomcp.Server{})
 	wantArgs := []string{"--output-format", "json", "--model", "gemini-3.1-pro-low", "--mode", "auto", "--print=do it"}
 	if !reflect.DeepEqual(args, wantArgs) {
 		t.Fatalf("argv\n got: %q\nwant: %q", args, wantArgs)
@@ -316,5 +318,40 @@ func TestBuildArgsAntigravity(t *testing.T) {
 	wantEnv := map[string]string{"LEO_AGY_SYSTEM_CONTEXT": leoSkillNudgeText}
 	if !reflect.DeepEqual(env, wantEnv) {
 		t.Fatalf("env = %v, want %v", env, wantEnv)
+	}
+}
+
+// A pi task reaches leo's MCP server through its overlay agent dir; the
+// server inherits LEO_* from the task's process env, so the overlay names no
+// secret.
+func TestBuildArgsPi(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // the overlay lives under the user cache dir
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	cfg := &config.Config{
+		HomePath: "/tmp/leo-home",
+		Defaults: config.DefaultsConfig{Harness: "pi", Model: "anthropic/claude-sonnet-4-5"},
+		Tasks:    map[string]config.TaskConfig{"mytask": {Workspace: "/tmp/ws"}},
+	}
+	leoEnv := map[string]string{"LEO_PROCESS_NAME": "task:mytask", "LEO_API_TOKEN": "tok-abc"}
+	args, _ := buildArgs(cfg, cfg.Tasks["mytask"], "mytask", "do it", "", leoEnv, nil, leomcp.Server{})
+	if len(args) < 4 || !reflect.DeepEqual(args[:5], []string{"-p", "--mode", "json", "--model", "anthropic/claude-sonnet-4-5"}) || !reflect.DeepEqual(args[len(args)-2:], []string{"--", "do it"}) {
+		t.Fatalf("argv = %q", args)
+	}
+	dir := ""
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "--agent-dir" {
+			dir = args[i+1]
+		}
+	}
+	// Overlay names are <identity>-<hash of the agent dir they link>.
+	if !strings.HasPrefix(filepath.Base(dir), "task-mytask-") {
+		t.Fatalf("--agent-dir = %q, want the task's own overlay", dir)
+	}
+	mcp, err := os.ReadFile(filepath.Join(dir, "mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(mcp), `"mcp-server"`) || strings.Contains(string(mcp), "tok-abc") {
+		t.Fatalf("overlay mcp.json = %s", mcp)
 	}
 }

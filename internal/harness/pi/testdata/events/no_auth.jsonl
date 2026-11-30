@@ -1,0 +1,4 @@
+{"ev":"session_start","reason":"startup","id":"01a22a58-b894-72ea-868d-f99686402aa9"}
+{"ev":"_model","model":{"provider":"anthropic","id":"claude-sonnet-4-5"},"has":false,"live":{"ok":true,"hasKey":false,"hasHeaders":false}}
+{"ev":"input","source":"interactive","text":"hello there"}
+{"ev":"session_shutdown","reason":"quit"}

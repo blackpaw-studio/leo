@@ -1,0 +1,11 @@
+{"ev":"session_start","reason":"startup","id":"01a22a0f-d2a4-7171-9eb8-9e5efeaac87e"}
+{"ev":"input","source":"interactive","text":"hello there"}
+{"ev":"agent_start"}
+{"ev":"turn_start","turnIndex":0}
+{"ev":"message_end","role":"system","text":""}
+{"ev":"message_end","role":"user","text":"hello there"}
+{"ev":"message_end","role":"assistant","text":"tick0 tick1 tick2 tick3 tick4 tick5 tick6 tick7 tick8 tick9 tick10 tick11 tick12 tick13 tick14 tick15 tick16 tick17 tick18 tick19 tick20 tick21 tick22 tick23 ","stopReason":"aborted","errorMessage":"Request was aborted","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}
+{"ev":"turn_end","turnIndex":0,"outcome":"aborted","continue":false,"stopReason":"aborted"}
+{"ev":"agent_end","n":3}
+{"ev":"agent_settled","aborted":true}
+{"ev":"session_shutdown","reason":"quit"}

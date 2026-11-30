@@ -156,8 +156,9 @@ func (r *TmuxInteractiveRuntime) Launch(ctx context.Context, req LaunchRequest) 
 	} else if req.Dispatched {
 		opts = withLeoMCPBridge(opts, r.LeoMCP, tmpl, childEnv)
 	}
+	opts = withRunIdentity(opts, req.ID)
 	paneLaunched := false
-	spec := harness.LaunchSpec{Kind: harness.KindAgent, Name: req.Name, Model: req.Model, Effort: req.Effort, MaxTurns: cfg.TemplateMaxTurns(tmpl), Workspace: req.Cwd, Options: opts, Dispatched: req.Dispatched, ReadOnly: req.ReadOnly}
+	spec := harness.LaunchSpec{Kind: harness.KindAgent, Name: req.Name, Model: req.Model, Effort: req.Effort, MaxTurns: cfg.TemplateMaxTurns(tmpl), Workspace: req.Cwd, Options: opts, Dispatched: req.Dispatched, ReadOnly: req.ReadOnly, Env: tmplEnv}
 	if spec.ReadOnly != nil && !harness.SupportsReadOnlySandbox(h) {
 		return "", "", fmt.Errorf("harness %q has no enforceable read-only sandbox for this read-granted run", h.Name())
 	}

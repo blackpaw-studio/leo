@@ -239,7 +239,7 @@ func roundTrip(t *testing.T, res resourceDoc, sub string, f schema.FieldDoc, sec
 
 // harnessModels are valid models per harness: validation is the harness's, so
 // a switch must come with a model it accepts.
-var harnessModels = map[string]string{"antigravity": "gemini-3.1-pro-low", "claude": "opus", "codex": "gpt-5", "opencode": "anthropic/claude-sonnet-5"}
+var harnessModels = map[string]string{"antigravity": "gemini-3.1-pro-low", "claude": "opus", "codex": "gpt-5", "opencode": "anthropic/claude-sonnet-5", "pi": "anthropic/claude-sonnet-5"}
 
 // TestConfigAPIRoundTripHarnessOptions does the same for every option of
 // every registered harness, on a template and on a task.

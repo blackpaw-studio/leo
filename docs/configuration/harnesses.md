@@ -1,7 +1,7 @@
 # Harnesses
 
 A **harness** is the coding-agent CLI leo drives — `claude`, `codex`,
-`opencode` and `antigravity` (Google's `agy`) today. Every template and task picks a harness
+`opencode`, `antigravity` (Google's `agy`) and `pi` today. Every template and task picks a harness
 (directly or via cascade) and configures it through a strictly validated
 `harness_options:` map instead of a flat, harness-specific field list.
 
@@ -15,12 +15,12 @@ leo's own MCP tools instead (see [Support matrix](#support-matrix) and
 
 ## Support matrix
 
-| | `claude` | `codex` | `opencode` | `antigravity` |
-|---|---|---|---|---|
-| Scheduled tasks (`leo run`) | ✅ | ✅ | ✅ | ✅ |
-| Ephemeral agents | ✅ | ✅ | ✅ | ✅ |
-| Persistent tasks | ✅ | ✅ | ✅ | ✅ |
-| Channel plugins (`channels:`/`dev_channels:`) | ✅ | ❌ (use `leo_send_message` MCP tool) | ❌ (use `leo_send_message` MCP tool) | ❌ (use `leo_send_message` MCP tool) |
+| | `claude` | `codex` | `opencode` | `antigravity` | `pi` |
+|---|---|---|---|---|---|
+| Scheduled tasks (`leo run`) | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Ephemeral agents | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Persistent tasks | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Channel plugins (`channels:`/`dev_channels:`) | ✅ | ❌ (use `leo_send_message` MCP tool) | ❌ (use `leo_send_message` MCP tool) | ❌ (use `leo_send_message` MCP tool) | ❌ (use `leo_send_message` MCP tool) |
 
 ## Session driver semantics
 
@@ -463,6 +463,82 @@ How leo hooks in:
 - **Messaging** goes through `leo_send_message` (`SupportsChannels() ==
   false`).
 
+## Pi reference
+
+`pi` drives [pi](https://github.com/earendil-works/pi-coding-agent)
+(`@earendil-works/pi-coding-agent`, verified against 1.7.0) for every leo
+primitive. Scheduled tasks and headless dispatches run
+`pi -p --mode json [flags] -- <prompt>`; agents, persistent-task targets and
+interactive dispatches drive the TUI in tmux (see
+[Session driver semantics](#session-driver-semantics)). pi takes no
+`harness_options`: any key is rejected at validation.
+
+Setup:
+
+- **Install** with `npm install -g @earendil-works/pi-coding-agent`.
+  `leo doctor` checks the binary and its version whenever the config uses
+  `pi`.
+- **Auth is yours.** Log in once by running `pi` and `/login`, or give the
+  template or task the provider's API key in `env:`. Leo never answers pi's
+  login. pi takes a prompt it has no credentials for and goes idle without
+  starting a turn, so leo's extension closes a dispatch turn in that state
+  with ``pi is not logged in: run `pi` and /login``; a failed delivery into a
+  pane showing pi's "No API key found" error reports the same. A headless run
+  with no key exits 1 with pi's own message.
+- **Model** is pi's `provider/id` form, e.g. `anthropic/claude-sonnet-5`;
+  leo checks only that it has no whitespace. An unset `model:` does not
+  inherit a claude `defaults.model` (see
+  [Cross-harness model cascade](#cross-harness-model-cascade)).
+- **Effort** maps to `--thinking`: `off`, `minimal`, `low`, `medium`, `high`,
+  `xhigh` or `max`.
+- **fd and rg.** pi downloads `fd` and `rg` into its agent dir's `bin/` on
+  first start when it finds them neither there nor on `PATH`. Leo launches pi
+  on a fresh overlay agent dir (below), so without them every new overlay,
+  each dispatch included, downloads them again. Install both
+  (`brew install fd ripgrep`) or run `pi` once yourself; `leo doctor` warns
+  when neither is found.
+
+How leo hooks in:
+
+- **The overlay agent dir.** Every launch runs with
+  `--agent-dir <cache>/leo/pi/overlays/<identity>-<hash>` (`agent-<name>`,
+  `task-<name>` or `dispatch-<id>`, plus a hash of the agent dir it links;
+  `<cache>` is the OS user cache dir). The overlay symlinks every entry of
+  the agent dir the launch would use on its own (`$PI_CODING_AGENT_DIR`, else
+  `$HOME/.pi/agent`, read from the template's, task's and named environments'
+  `env:` over the daemon's), so auth, models, settings, extensions and
+  sessions are that account's, and adds a generated `mcp.json`: your
+  servers plus leo's (`exposure: direct`), with leo's replacing any server of
+  yours named `leo`. Leo never edits `~/.pi/agent/mcp.json`. Leo's entry
+  carries no secrets: the server inherits its identity and token from pi's
+  environment. Leo creates `~/.pi/agent/sessions` if it is missing, and
+  nothing else in `~/.pi`.
+- **Project trust.** Launches pass `--approve`, which trusts the workspace's
+  `.pi/` for that process only (nothing is written), so pi never stops on its
+  trust dialog. Read-only dispatches pass `--no-approve` instead.
+- **The leo-turns extension.** Interactive launches load leo's extension
+  with `-e`. In a dispatch it reports turns to the daemon (the payloads
+  `leo dispatch report` sends for claude and codex). It records pi's session
+  id for the driver, and it unsets `TMUX` and `TMUX_PANE` in the agent's bash
+  commands (see [Agent shells don't see `TMUX`](#agent-shells-dont-see-tmux)).
+- **System context** rides `--append-system-prompt`. pi summarizes MCP server
+  instructions only for servers it does not expose directly, so leo adds its
+  progress guidance there too.
+- **Session ids.** pi mints its own id. The extension records it, and
+  restarts, reopens and moves resume with `--session-id <id>`. A copy's first
+  launch forks with `--fork <src>`.
+- **No approval cards.** pi has no permission prompts, so a pi dispatch has
+  nothing to route to the orchestrator: its tools run unprompted.
+- **Read-only dispatches** (granted reads) declare only `read`, `grep`,
+  `find`, `ls` and leo's MCP tools (`--tools`), load no extension except pi's
+  MCP support (`-ne -e builtin:mcp`), and get an overlay `mcp.json` with leo's
+  server alone. pi has no OS sandbox: bash, edit and write are never declared.
+- **Interrupts.** Escape aborts a running turn. A second Escape on an idle
+  editor opens pi's session tree, and two Ctrl-C exit pi, so leo's abort
+  sends Escape only while the pane reads busy.
+- **Messaging** goes through `leo_send_message` (`SupportsChannels() ==
+  false`).
+
 ## Leo MCP tool timeouts
 
 Every harness enforces its own per-tool MCP deadline, and every one of them is
@@ -482,6 +558,7 @@ through its native knob:
 | codex    | `-c mcp_servers.leo.tool_timeout_sec` | leo's server only |
 | opencode | `mcp.leo.timeout` (ms) in `OPENCODE_CONFIG_CONTENT` | leo's server only |
 | antigravity | none — agy's plugin MCP config has no timeout knob; agy's own default stands | — |
+| pi       | `timeout` (seconds) on leo's entry in the overlay `mcp.json` | leo's server only |
 
 Neither the ceiling nor the consult deadline is user-configurable; both are
 constants, ordered so that leo's deadline always expires first and the caller

@@ -55,6 +55,13 @@ type LaunchSpec struct {
 	Prompt      string // opening prompt (agents) or task prompt; empty for processes
 	Session     SessionState
 	Options     any // adapter-specific resolved options (e.g. claude.Options)
+	// Env is the launch's own env layers (named environments, template or
+	// task env, inherited and spawn env), which the harness process sees
+	// over the daemon's env. A harness that locates the user's files from
+	// env (pi's agent dir) reads them here, falling back to the daemon's
+	// env for keys it lacks. Secret-valued keys may be absent; adapters
+	// never write it anywhere. Nil when the caller has no such layers.
+	Env map[string]string
 	// Dispatched identifies a one-off subagent launched by leo_dispatch or
 	// leo_consult. Adapters use it to disable their native nested-agent tools.
 	Dispatched bool

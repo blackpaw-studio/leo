@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/blackpaw-studio/leo/internal/harness"
 	codexharness "github.com/blackpaw-studio/leo/internal/harness/codex"
 	opencodeharness "github.com/blackpaw-studio/leo/internal/harness/opencode"
+	piharness "github.com/blackpaw-studio/leo/internal/harness/pi"
 	"github.com/blackpaw-studio/leo/internal/leomcp"
 )
 
@@ -33,7 +35,7 @@ func TestBuildTemplateArgsWiresLeoMCPWhenWebEnabled(t *testing.T) {
 	cfg := &config.Config{HomePath: t.TempDir(), Web: config.WebConfig{Enabled: true}}
 	tmpl := config.TemplateConfig{}
 
-	args, env := BuildTemplateArgs(cfg, tmpl, "agent-x", "/tmp/ws", "", "", leomcp.Server{})
+	args, env := BuildTemplateArgs(cfg, tmpl, "agent-x", "/tmp/ws", "", "", leomcp.Server{}, nil)
 
 	if !hasFlagValue(args, "--mcp-config", "leo-mcp.json") {
 		t.Errorf("expected --mcp-config pointing at leo-mcp.json; got %v", args)
@@ -55,7 +57,7 @@ func TestBuildTemplateArgsLeoMCPAlwaysWiredWhenWebDisabled(t *testing.T) {
 	// and the leo_skill nudge still appear, but the messaging nudge (which
 	// requires the daemon's web listener) does not.
 	cfg := &config.Config{HomePath: t.TempDir(), Web: config.WebConfig{Enabled: false}}
-	args, _ := BuildTemplateArgs(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "", leomcp.Server{})
+	args, _ := BuildTemplateArgs(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "", leomcp.Server{}, nil)
 
 	if !hasFlagValue(args, "--mcp-config", "leo-mcp.json") {
 		t.Errorf("expected --mcp-config pointing at leo-mcp.json even when web disabled; got %v", args)
@@ -257,7 +259,7 @@ func TestBuildTemplateArgsCharacterization(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, _ := BuildTemplateArgs(tt.cfg, tt.tmpl, "myagent", "/tmp/ws", tt.prompt, "", leomcp.Server{})
+			got, _ := BuildTemplateArgs(tt.cfg, tt.tmpl, "myagent", "/tmp/ws", tt.prompt, "", leomcp.Server{}, nil)
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("BuildTemplateArgs argv mismatch\n got: %q\nwant: %q", got, tt.want)
 			}
@@ -277,7 +279,7 @@ func TestResolveTemplateLaunchCodexFillsLeoMCPBridge(t *testing.T) {
 	}
 	tmpl := config.TemplateConfig{}
 
-	h, spec, err := resolveTemplateLaunch(cfg, tmpl, "agent-x", "/tmp/ws", "", "tok", leomcp.Server{})
+	h, spec, err := resolveTemplateLaunch(cfg, tmpl, "agent-x", "/tmp/ws", "", "tok", leomcp.Server{}, nil)
 	if err != nil {
 		t.Fatalf("resolveTemplateLaunch: %v", err)
 	}
@@ -335,7 +337,7 @@ func TestResolveTemplateLaunchCodexLeoMCPWhenWebDisabled(t *testing.T) {
 		Web:      config.WebConfig{Enabled: false},
 		Defaults: config.DefaultsConfig{Harness: "codex"},
 	}
-	_, spec, err := resolveTemplateLaunch(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "tok", leomcp.Server{})
+	_, spec, err := resolveTemplateLaunch(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "tok", leomcp.Server{}, nil)
 	if err != nil {
 		t.Fatalf("resolveTemplateLaunch: %v", err)
 	}
@@ -358,7 +360,7 @@ func TestResolveTemplateLaunchCodexLeoMCPWithoutToken(t *testing.T) {
 		Web:      config.WebConfig{Enabled: true},
 		Defaults: config.DefaultsConfig{Harness: "codex"},
 	}
-	_, spec, err := resolveTemplateLaunch(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "", leomcp.Server{})
+	_, spec, err := resolveTemplateLaunch(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "", leomcp.Server{}, nil)
 	if err != nil {
 		t.Fatalf("resolveTemplateLaunch: %v", err)
 	}
@@ -382,7 +384,7 @@ func TestResolveTemplateLaunchOpencodeFillsLeoMCPBridge(t *testing.T) {
 		Web:      config.WebConfig{Enabled: true, Port: 4141},
 		Defaults: config.DefaultsConfig{Harness: "opencode"},
 	}
-	h, spec, err := resolveTemplateLaunch(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "sekrit-token", leomcp.Server{})
+	h, spec, err := resolveTemplateLaunch(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "sekrit-token", leomcp.Server{}, nil)
 	if err != nil {
 		t.Fatalf("resolveTemplateLaunch: %v", err)
 	}
@@ -431,7 +433,7 @@ func TestResolveTemplateLaunchOpencodeBridgeWithEmptyTokenWhenTokenEmpty(t *test
 		Web:      config.WebConfig{Enabled: true},
 		Defaults: config.DefaultsConfig{Harness: "opencode"},
 	}
-	_, spec, err := resolveTemplateLaunch(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "", leomcp.Server{})
+	_, spec, err := resolveTemplateLaunch(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "", leomcp.Server{}, nil)
 	if err != nil {
 		t.Fatalf("resolveTemplateLaunch: %v", err)
 	}
@@ -452,7 +454,7 @@ func TestResolveTemplateLaunchOpencodeBridgeWithEmptyTokenWhenTokenEmpty(t *test
 // keyed off this.
 func TestResolveTemplateLaunchKindIsAgent(t *testing.T) {
 	cfg := &config.Config{HomePath: t.TempDir()}
-	_, spec, err := resolveTemplateLaunch(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "", leomcp.Server{})
+	_, spec, err := resolveTemplateLaunch(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "", leomcp.Server{}, nil)
 	if err != nil {
 		t.Fatalf("resolveTemplateLaunch: %v", err)
 	}
@@ -468,11 +470,11 @@ func TestResolveTemplateLaunchAddsProgressGuidanceWhereMCPInstructionsDoNotReach
 	for _, tc := range []struct {
 		harness string
 		want    bool
-	}{{"codex", true}, {"antigravity", true}, {"claude", false}} {
+	}{{"codex", true}, {"antigravity", true}, {"pi", true}, {"claude", false}} {
 		t.Run(tc.harness, func(t *testing.T) {
 			cfg := &config.Config{HomePath: t.TempDir(), Web: config.WebConfig{Enabled: true}, Defaults: config.DefaultsConfig{Harness: tc.harness}}
 
-			h, spec, err := resolveTemplateLaunch(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "tok", leomcp.Server{})
+			h, spec, err := resolveTemplateLaunch(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "tok", leomcp.Server{}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -485,6 +487,16 @@ func TestResolveTemplateLaunchAddsProgressGuidanceWhereMCPInstructionsDoNotReach
 				env, err := h.Env(spec)
 				if err != nil || !strings.Contains(env["LEO_AGY_SYSTEM_CONTEXT"], "leo_progress") {
 					t.Fatalf("agy env lacks the guidance: %v %v", env, err)
+				}
+			}
+			if tc.harness == "pi" {
+				t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+				args, err := h.Args(spec)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if i := slices.Index(args, "--append-system-prompt"); i < 0 || !strings.Contains(args[i+1], "leo_progress") {
+					t.Fatalf("pi argv lacks the guidance: %v", args)
 				}
 			}
 			if tc.want && tc.harness == "codex" {
@@ -503,7 +515,7 @@ func TestResolveTemplateLaunchAddsProgressGuidanceWhereMCPInstructionsDoNotReach
 func TestResolveTemplateLaunchSkipsProgressGuidanceWithoutTheDaemon(t *testing.T) {
 	cfg := &config.Config{HomePath: t.TempDir(), Defaults: config.DefaultsConfig{Harness: "codex"}}
 
-	_, spec, err := resolveTemplateLaunch(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "", leomcp.Server{})
+	_, spec, err := resolveTemplateLaunch(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "", leomcp.Server{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -521,16 +533,41 @@ func TestBuildTemplateArgsMCPServersIsIgnoredWithNotice(t *testing.T) {
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 
-	want, _ := BuildTemplateArgs(cfg, plain, "agent-x", "/tmp/ws", "", "", leomcp.Server{})
+	want, _ := BuildTemplateArgs(cfg, plain, "agent-x", "/tmp/ws", "", "", leomcp.Server{}, nil)
 	if strings.Contains(logs.String(), "mcp_servers") {
 		t.Fatalf("no list, no notice: %q", logs.String())
 	}
-	got, _ := BuildTemplateArgs(cfg, withServers, "agent-x", "/tmp/ws", "", "", leomcp.Server{})
+	got, _ := BuildTemplateArgs(cfg, withServers, "agent-x", "/tmp/ws", "", "", leomcp.Server{}, nil)
 
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("mcp_servers changed agent argv:\n got %q\nwant %q", got, want)
 	}
 	if !strings.Contains(logs.String(), "[agent:agent-x] mcp_servers applies to dispatches only; ignored") {
 		t.Fatalf("log = %q", logs.String())
+	}
+}
+
+// A pi agent gets leo's MCP server in its overlay agent dir. Unlike opencode
+// it needs no token in the launch config: pi's MCP servers inherit the
+// agent's process env, which the supervisor fills.
+func TestResolveTemplateLaunchPiFillsLeoMCPBridge(t *testing.T) {
+	cfg := &config.Config{
+		HomePath: t.TempDir(),
+		Web:      config.WebConfig{Enabled: true, Port: 4141},
+		Defaults: config.DefaultsConfig{Harness: "pi"},
+	}
+	h, spec, err := resolveTemplateLaunch(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "sekrit-token", leomcp.Server{}, nil)
+	if err != nil {
+		t.Fatalf("resolveTemplateLaunch: %v", err)
+	}
+	if h.Name() != "pi" {
+		t.Fatalf("resolved harness = %q, want pi", h.Name())
+	}
+	opts, ok := spec.Options.(piharness.Options)
+	if !ok {
+		t.Fatalf("spec.Options = %T, want piharness.Options", spec.Options)
+	}
+	if opts.LeoMCP == nil || len(opts.LeoMCP.Command) == 0 || opts.LeoMCP.ToolTimeout != leomcp.ToolTimeout {
+		t.Fatalf("LeoMCP = %+v", opts.LeoMCP)
 	}
 }

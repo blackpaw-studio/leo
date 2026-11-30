@@ -1,0 +1,49 @@
+
+ ▀▀█  v1.7.0
+ █▀ █ escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more
+ Press ctrl+o to show full startup help and loaded resources.
+
+ Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.
+
+[Skills]
+  example-skill, another-skill
+
+[Extensions]
+  rec.ts
+
+
+ Warning: fd not found. Offline mode enabled, skipping download.
+
+ Warning: MCP servers need attention:
+   probe: failed: Failed to resolve MCP server "probe" env "PROBE_TOKEN" from environment variable: PROBE_TOKEN
+ Run /mcp to fix.
+
+
+ hello there
+
+
+ tick0 tick1 tick2 tick3 tick4 tick5 tick6 tick7 tick8 tick9 tick10 tick11 tick12 tick13 tick14 tick15 tick16 tick17 tick18 tick19 tick20 tick21 tick22 tick23
+
+ Operation aborted
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/work/project
+63.4%/8.0k (auto)                                                                                                                                                                                   slow

@@ -28,7 +28,7 @@ func staleFixture(t *testing.T, tmpl config.TemplateConfig, seed func(r *agentst
 	sup := &capturingSupervisor{
 		agents: map[string]ProcessState{"leo-x": {Name: "leo-x", Status: "running"}},
 	}
-	curArgs, curEnv := BuildTemplateArgs(cfg, tmpl, "leo-x", "/w", "", "tok", leomcp.Server{})
+	curArgs, curEnv := BuildTemplateArgs(cfg, tmpl, "leo-x", "/w", "", "tok", leomcp.Server{}, nil)
 	rec := agentstore.Record{
 		Name:      "leo-x",
 		Template:  "coding",
