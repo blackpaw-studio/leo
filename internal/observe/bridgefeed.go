@@ -82,9 +82,9 @@ type BridgeFeed struct {
 	// its bridge). It rides on usage once the agent has any.
 	git map[string]GitStats
 	// harness is the usage of agents whose harness reports it without the
-	// bridge (codex), as last handed to SetHarnessUsage, by agent name. An
-	// agent with bridged usage shows that instead.
-	harness map[string]AgentUsage
+	// bridge (codex, pi, ...), as last handed to SetHarnessUsage, by source
+	// and then agent name. An agent with bridged usage shows that instead.
+	harness map[string]map[string]AgentUsage
 }
 
 // feedAgent is one bridge key's projection.
@@ -197,7 +197,7 @@ func (f *BridgeFeed) BridgeAgents() map[string]BridgeAgentState {
 	for name, st := range bound {
 		out[name] = f.viewLocked(name, st)
 	}
-	for name := range f.harness {
+	for name := range f.harnessNamesLocked() {
 		if bs, ok := out[name]; ok && bs.Usage != nil {
 			continue // bridged usage wins
 		}
@@ -735,15 +735,39 @@ func (f *BridgeFeed) SetGitStats(stats map[string]GitStats) {
 	}
 }
 
+// harnessAgentLocked is name's harness-reported usage across sources. An
+// agent runs one harness, so at most one source names it; when two ever do,
+// the alphabetically first source wins so the choice is stable.
+func (f *BridgeFeed) harnessAgentLocked(name string) (AgentUsage, bool) {
+	for _, source := range slices.Sorted(maps.Keys(f.harness)) {
+		if u, ok := f.harness[source][name]; ok {
+			return u, true
+		}
+	}
+	return AgentUsage{}, false
+}
+
 func (f *BridgeFeed) hasHarnessUsageLocked(name string) bool {
-	_, ok := f.harness[name]
+	_, ok := f.harnessAgentLocked(name)
 	return ok
+}
+
+// harnessNamesLocked is every agent any source reports usage for.
+func (f *BridgeFeed) harnessNamesLocked() map[string]struct{} {
+	names := map[string]struct{}{}
+	for _, agents := range f.harness {
+		for name := range agents {
+			names[name] = struct{}{}
+		}
+	}
+	return names
 }
 
 // harnessUsageLocked is name's harness-reported usage plus its workspace git
 // stats, as its row shows it.
 func (f *BridgeFeed) harnessUsageLocked(name string) AgentUsage {
-	u := cloneUsage(f.harness[name])
+	u, _ := f.harnessAgentLocked(name)
+	u = cloneUsage(u)
 	if g, ok := f.git[name]; ok {
 		u.Git = &g
 	}
@@ -754,12 +778,13 @@ func (f *BridgeFeed) publishHarnessUsageLocked(name string) {
 	f.publish(EventAgentUsage, &AgentUsagePayload{Agent: name, Usage: f.harnessUsageLocked(name)})
 }
 
-// SetHarnessUsage replaces the usage of every agent whose harness reports it
-// without the bridge (by agent name; an agent absent from usage has none) and
-// publishes agent_usage for each agent whose usage changed. An agent that
-// also has bridged usage keeps showing that, so nothing is published for it.
-// An agent that dropped out is removed without an event, as with SetGitStats.
-func (f *BridgeFeed) SetHarnessUsage(usage map[string]AgentUsage) {
+// SetHarnessUsage replaces the usage one source (a poller: "codex", "pi", ...)
+// reports for its agents without the bridge (by agent name; an agent absent
+// from usage has none) and publishes agent_usage for each agent whose usage
+// changed. Other sources' agents are untouched. An agent that also has bridged
+// usage keeps showing that, so nothing is published for it. An agent that
+// dropped out is removed without an event, as with SetGitStats.
+func (f *BridgeFeed) SetHarnessUsage(source string, usage map[string]AgentUsage) {
 	if f == nil {
 		return
 	}
@@ -769,8 +794,15 @@ func (f *BridgeFeed) SetHarnessUsage(usage map[string]AgentUsage) {
 	for name, u := range usage {
 		next[name] = cloneUsage(u)
 	}
-	prev := f.harness
-	f.harness = next
+	prev := f.harness[source]
+	if f.harness == nil {
+		f.harness = map[string]map[string]AgentUsage{}
+	}
+	if len(next) == 0 {
+		delete(f.harness, source)
+	} else {
+		f.harness[source] = next
+	}
 	var changed []string
 	for name, u := range next {
 		if old, ok := prev[name]; !ok || !reflect.DeepEqual(old, u) {

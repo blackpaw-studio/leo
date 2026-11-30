@@ -39,9 +39,12 @@ type CodexAgentLister interface {
 	CodexAgents() []CodexAgent
 }
 
+// codexUsageSource keys the codex poller's results in the sink.
+const codexUsageSource = "codex"
+
 // HarnessUsageSink receives each poll's complete result, by agent name.
 type HarnessUsageSink interface {
-	SetHarnessUsage(usage map[string]AgentUsage)
+	SetHarnessUsage(source string, usage map[string]AgentUsage)
 }
 
 // CodexLocators finds rollout files; the daemon wires them to the codex
@@ -160,7 +163,7 @@ func (p *CodexPoller) Tick(ctx context.Context) bool {
 		return false
 	}
 	maps.DeleteFunc(p.states, func(name string, _ *codexAgentState) bool { return !live[name] })
-	p.sink.SetHarnessUsage(out)
+	p.sink.SetHarnessUsage(codexUsageSource, out)
 	return true
 }
 
