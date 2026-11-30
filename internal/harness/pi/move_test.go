@@ -1,0 +1,144 @@
+package pi
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/blackpaw-studio/leo/internal/harness"
+)
+
+func TestForkArgs(t *testing.T) {
+	base := []string{"--approve", "-e", "/x/leo-turns.ts", "--agent-dir", "/ov"}
+	for _, tc := range []struct {
+		name       string
+		args       []string
+		src, newID string
+		want       []string
+	}{
+		{"pinned fork id", base, "src-1", "new-1", append(slices.Clone(base), "--fork", "src-1", "--session-id", "new-1")},
+		{"fork id discovered later", base, "src-1", "", append(slices.Clone(base), "--fork", "src-1")},
+		{"replaces a stored session", append(slices.Clone(base), "--session-id", "old"), "src-1", "new-1", append(slices.Clone(base), "--fork", "src-1", "--session-id", "new-1")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := (Pi{}).ForkArgs(tc.args, tc.src, tc.newID); !slices.Equal(got, tc.want) {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// After a copy's first launch the stored fork id takes over: a restart must
+// resume the fork, never fork the source again.
+func TestRefreshDropsTheForkOfACopysFirstLaunch(t *testing.T) {
+	first := []string{"--approve", "--agent-dir", "/ov", "--fork", "src-1"}
+	if got := refreshSessionArgs(first, "fork-id"); !slices.Equal(got, []string{"--approve", "--agent-dir", "/ov", "--session-id", "fork-id"}) {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestSessionRoot(t *testing.T) {
+	if got := (Pi{}).SessionRoot(map[string]string{"PI_CODING_AGENT_DIR": "/custom/agent", "HOME": "/h"}); got != "/custom/agent" {
+		t.Fatalf("with PI_CODING_AGENT_DIR: %q", got)
+	}
+	if got := (Pi{}).SessionRoot(map[string]string{"HOME": "/h"}); got != "/h/.pi/agent" {
+		t.Fatalf("from HOME: %q", got)
+	}
+}
+
+func TestSessionDirName(t *testing.T) {
+	for in, want := range map[string]string{
+		"/private/tmp/pispk.AUhn/ws": "--private-tmp-pispk.AUhn-ws--",
+		`/a b/c:d\e`:                 "--a b-c-d-e--",
+	} {
+		if got := sessionDirName(in); got != want {
+			t.Errorf("sessionDirName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// writeSession places a session file the way pi names it.
+func writeSession(t *testing.T, root, cwdDir, id string) string {
+	t.Helper()
+	rel := filepath.Join("sessions", cwdDir, "2026-11-30T01-22-14-444Z_"+id+".jsonl")
+	path := filepath.Join(root, rel)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"type":"session","id":"`+id+`"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return rel
+}
+
+func TestSessionFilesAndTranscript(t *testing.T) {
+	root := t.TempDir()
+	want := writeSession(t, root, "--src-ws--", "01a22a0f-5141-76b2-bffc-6e779e1c7e71")
+	writeSession(t, root, "--src-ws--", "01a22a0f-0000-76b2-bffc-6e779e1c7e71")
+	got, err := (Pi{}).SessionFiles(root, "/src/ws", []string{"01a22a0f-5141-76b2-bffc-6e779e1c7e71", "missing"})
+	if err != nil || !slices.Equal(got, []string{want}) {
+		t.Fatalf("SessionFiles = %q, %v; want [%q]", got, err, want)
+	}
+	if searched, found := (Pi{}).Transcript(root, "/src/ws", "01a22a0f-5141-76b2-bffc-6e779e1c7e71"); !found || searched != filepath.Join(root, "sessions") {
+		t.Fatalf("Transcript = %q, %v", searched, found)
+	}
+	if _, found := (Pi{}).Transcript(root, "/src/ws", "missing"); found {
+		t.Fatal("found a session that does not exist")
+	}
+	if got, err := (Pi{}).SessionFiles(t.TempDir(), "/src/ws", []string{"x"}); err != nil || len(got) != 0 {
+		t.Fatalf("empty store: %q, %v", got, err)
+	}
+}
+
+// A moved session lands under the source cwd's directory, but pi resumes
+// --session-id only within the current cwd's (it would silently start an
+// empty session with that id), so FinishReceive re-homes it there.
+func TestFinishReceiveRehomesAMovedSession(t *testing.T) {
+	root := t.TempDir()
+	const id = "01a22a0f-5141-76b2-bffc-6e779e1c7e71"
+	sent := filepath.Join(root, writeSession(t, root, "--src-ws--", id))
+	ws := t.TempDir()
+	real, err := filepath.EvalSymlinks(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mc := harness.MoveContext{Env: map[string]string{"PI_CODING_AGENT_DIR": root}, Workspace: ws, SessionIDs: []string{id}}
+	if err := (Pi{}).FinishReceive(context.Background(), mc, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	landed := filepath.Join(root, "sessions", sessionDirName(real), filepath.Base(sent))
+	if _, err := os.Stat(landed); err != nil {
+		t.Fatalf("session not under the receiving workspace: %v", err)
+	}
+	if _, err := os.Stat(sent); !os.IsNotExist(err) {
+		t.Fatalf("a move must not leave a second copy of the session behind (stat err %v)", err)
+	}
+	// Receiving again is a no-op.
+	if err := (Pi{}).FinishReceive(context.Background(), mc, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(landed); err != nil {
+		t.Fatalf("second receive lost the session: %v", err)
+	}
+}
+
+// A copy forks with --fork <src>, which pi resolves across every project, so
+// the source's session stays where it is: re-homing would leave two
+// sessions with one id on a same-host copy.
+func TestFinishReceiveLeavesACopysSourceSessionInPlace(t *testing.T) {
+	root := t.TempDir()
+	const id = "01a22a0f-5141-76b2-bffc-6e779e1c7e71"
+	sent := filepath.Join(root, writeSession(t, root, "--src-ws--", id))
+	mc := harness.MoveContext{Env: map[string]string{"PI_CODING_AGENT_DIR": root}, Workspace: t.TempDir(), SessionIDs: []string{id}, Copy: true}
+	if err := (Pi{}).FinishReceive(context.Background(), mc, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := (Pi{}).SessionFiles(root, "", []string{id}); len(got) != 1 {
+		t.Fatalf("sessions with the source id = %q, want only the original", got)
+	}
+	if _, err := os.Stat(sent); err != nil {
+		t.Fatal(err)
+	}
+}

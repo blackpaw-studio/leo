@@ -15,7 +15,8 @@ import (
 const readOnlyTools = "read,grep,find,ls,mcp__leo__*"
 
 // sessionFlags are the argv flags that select a session; each takes a value.
-var sessionFlags = []string{"--session-id", "--session"}
+// --fork is one too: a copy's first launch forks, every later one resumes.
+var sessionFlags = []string{"--session-id", "--session", "--fork"}
 
 func (Pi) SessionArgs(s harness.SessionState) []string {
 	if s.ID == "" {
