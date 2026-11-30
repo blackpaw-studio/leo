@@ -396,7 +396,7 @@ resident TUI in tmux (see [Session driver semantics](#session-driver-semantics))
 
 | Key | Type | Meaning |
 |---|---|---|
-| `mode` | string | One of `accept-edits`, `auto`, `plan`. Passed as `--mode`. A read-granted dispatch always runs `plan`, whatever this says. |
+| `mode` | string | One of `accept-edits`, `auto`, `plan`. Passed as `--mode`. |
 | `skip_permissions` | bool | Passes `--dangerously-skip-permissions`. agy has no approval cards in leo, so an unattended agent that should act on its own needs this. |
 | `add_dirs` | list of strings | Extra directories, each passed as `--add-dir` (merged with leo's own, deduplicated). |
 
@@ -427,8 +427,7 @@ How leo hooks in:
   named `leo` with `agy plugin install` under `~/.gemini/config/plugins/leo/`,
   staged in `~/.gemini/leo/`. It carries leo's MCP server (agy lists it as
   `leo_leo`) and the hooks (`leo hook antigravity <event>`) that report turns
-  to dispatches, record conversation ids, inject leo's system context and
-  guard read-only runs. The plugin is global, so it also loads in your own
+  to dispatches, record conversation ids and inject leo's system context. The plugin is global, so it also loads in your own
   agy sessions; there, with no leo session in the environment, the hook
   passes everything through and `leo mcp-server` serves no tools. A
   refreshed plugin takes effect when agy next starts.
@@ -446,10 +445,12 @@ How leo hooks in:
 - **No approval cards.** agy has no permission or notification hook, so an
   agy dispatch cannot route permission prompts to the orchestrator. Use
   `skip_permissions: true` for unattended work.
-- **Read-only dispatches** (granted reads) run `--mode plan`, which does not
-  block writes by itself; the plugin's PreToolUse hook denies
-  `run_command`, `write_file`, `edit_file` and agy's subagent tools in them.
-  Dispatched sessions also lose agy's own subagent tools, as for the other
+- **No granted reads.** leo refuses read-granted (`target_agent`) dispatches
+  on agy. agy runs a workspace's own `.agents/hooks.json` and other
+  `.agents/` customizations whether or not the workspace is trusted, and
+  nothing turns that off, so a read of another agent's repo would run that
+  repo's hooks. Use a claude or codex template for granted reads.
+- **Dispatched sessions** lose agy's own subagent tools, as for the other
   harnesses.
 - **Interrupts.** Escape cancels a running turn; Ctrl-C at idle only arms
   agy's exit, and leo's abort (Escape, then Ctrl-C) never exits it.

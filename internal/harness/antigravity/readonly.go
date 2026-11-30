@@ -10,9 +10,10 @@ import (
 
 // Env vars the plugin's hooks read from agy's environment.
 const (
-	// EnvReadOnly marks a granted read: the PreToolUse hook denies shell,
+	// EnvReadOnly marks a read-only launch: the PreToolUse hook denies shell,
 	// write and delegation tools. agy has no OS sandbox and --mode plan does
-	// not block writes (verified 2026-11-29), so the hook is the enforcement.
+	// not block writes (verified 2026-11-29). Granted reads are refused on agy
+	// (see SupportsReadOnlySandbox); this guard is defense in depth.
 	EnvReadOnly = "LEO_READONLY"
 	// EnvSystemContext carries LaunchSpec.SystemContext to the SessionStart
 	// hook, which injects it as a system message. agy surfaces neither a
@@ -20,9 +21,15 @@ const (
 	EnvSystemContext = "LEO_AGY_SYSTEM_CONTEXT"
 )
 
-// SupportsReadOnlySandbox: read-only launches run --mode plan with the
-// PreToolUse hook denying every mutating tool.
-func (Antigravity) SupportsReadOnlySandbox() bool { return true }
+// SupportsReadOnlySandbox is false: agy cannot be kept from running the
+// target workspace's own customizations. It runs <workspace>/.agents/
+// hooks.json (and loads the rest of .agents/) whether or not the workspace is
+// trusted, in print mode, and for --add-dir roots too (verified 2026-11-29,
+// agy 1.5.20); no flag or setting turns that off. A read-granted run would
+// execute the target repo's hooks before leo's PreToolUse guard saw a single
+// tool call, so leo refuses read grants on agy. The read-only argv (--mode
+// plan) and LEO_READONLY guard below stay as defense in depth.
+func (Antigravity) SupportsReadOnlySandbox() bool { return false }
 
 // Env is the launch env overlay the plugin's hooks read; nil when there is
 // nothing to pass.

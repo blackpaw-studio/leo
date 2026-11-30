@@ -7,9 +7,14 @@ import (
 	"github.com/blackpaw-studio/leo/internal/harness"
 )
 
-func TestAgyHostsGrantedReads(t *testing.T) {
-	if !harness.SupportsReadOnlySandbox(Antigravity{}) {
-		t.Fatal("antigravity must advertise its read-only sandbox")
+// agy runs a workspace's own .agents/hooks.json (and other .agents/
+// customizations) whether or not the workspace is trusted, in print mode and
+// for --add-dir roots too (verified 2026-11-29, agy 1.5.20), and no setting
+// turns that off. A granted read would run the target repo's hooks before
+// leo's guard sees a tool call, so leo refuses read grants on agy.
+func TestAgyRefusesGrantedReads(t *testing.T) {
+	if harness.SupportsReadOnlySandbox(Antigravity{}) {
+		t.Fatal("antigravity cannot keep a target workspace's hooks from running; it must not host granted reads")
 	}
 }
 
