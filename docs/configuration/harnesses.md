@@ -430,7 +430,10 @@ How leo hooks in:
   to dispatches, record conversation ids and inject leo's system context. The plugin is global, so it also loads in your own
   agy sessions; there, with no leo session in the environment, the hook
   passes everything through and `leo mcp-server` serves no tools. A
-  refreshed plugin takes effect when agy next starts.
+  refreshed plugin takes effect when agy next starts. leo refuses to launch
+  agy when the installed hook files differ from what it generated or when
+  the plugin is disabled (agy keeps a disablement across reinstalls); run
+  `agy plugin enable leo` to fix the latter.
 - **Workspace trust** rides in argv (`--settings {"trustedWorkspaces":[…]}`)
   for that launch only; leo writes nothing into your agy settings.
 - **System context.** agy has no system-prompt flag and never shows MCP

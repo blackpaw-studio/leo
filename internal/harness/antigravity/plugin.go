@@ -113,10 +113,12 @@ func (Antigravity) PrepareInteractive(env map[string]string, _, leoBin string) e
 }
 
 // EnsurePlugin stages the leo plugin generated for leoBin and installs it with
-// `agy plugin install` when its content changed or the installed copy is
-// missing. Installs are serialized; the hash is recorded only after a
-// successful install, so a failure retries on the next launch. A reinstall
-// reaches running agy sessions only when they relaunch.
+// `agy plugin install` when its content changed or the installed files differ
+// from leo's. Installs are serialized; the hash is recorded only after a
+// verified install, so a failure retries on the next launch. Every call then
+// confirms agy lists the plugin as enabled: a disablement survives reinstalls,
+// and agy without leo's hooks would run unguarded and never report its turns.
+// A reinstall reaches running agy sessions only when they relaunch.
 func EnsurePlugin(env map[string]string, leoBin string) error {
 	files, err := pluginContents(leoBin)
 	if err != nil {
@@ -126,25 +128,73 @@ func EnsurePlugin(env map[string]string, leoBin string) error {
 	state := leoStateDir(env)
 	staged := filepath.Join(state, "plugin", pluginName)
 	hashPath := filepath.Join(state, "plugin.sha256")
-	installed := filepath.Join(geminiDir(env), "config", "plugins", pluginName, "plugin.json")
+	installed := filepath.Join(geminiDir(env), "config", "plugins", pluginName)
 
 	pluginMu.Lock()
 	defer pluginMu.Unlock()
-	if prev, err := os.ReadFile(hashPath); err == nil && string(prev) == sum { // #nosec G304 -- leo-owned path
-		if _, err := os.Stat(installed); err == nil {
-			return nil
+	prev, err := os.ReadFile(hashPath) // #nosec G304 -- leo-owned path
+	if err != nil || string(prev) != sum || installedMismatch(installed, files) != "" {
+		if err := install(env, staged, installed, files); err != nil {
+			return err
+		}
+		if err := os.WriteFile(hashPath, []byte(sum), 0o600); err != nil {
+			return fmt.Errorf("antigravity: recording plugin hash: %w", err)
 		}
 	}
+	return checkEnabled(env)
+}
+
+// install stages files and installs them, then checks agy installed exactly
+// those files.
+func install(env map[string]string, staged, installed string, files map[string][]byte) error {
 	if err := writeStaged(staged, files); err != nil {
 		return err
 	}
 	if out, err := runAgyFn(env, "plugin", "install", staged); err != nil {
 		return fmt.Errorf("antigravity: agy plugin install %s: %w: %s", staged, err, bytes.TrimSpace(out))
 	}
-	if err := os.WriteFile(hashPath, []byte(sum), 0o600); err != nil {
-		return fmt.Errorf("antigravity: recording plugin hash: %w", err)
+	if name := installedMismatch(installed, files); name != "" {
+		return fmt.Errorf("antigravity: after agy plugin install, %s does not match the file leo generated; leo will not launch agy without its own hooks (remove %s and retry)", filepath.Join(installed, name), installed)
 	}
 	return nil
+}
+
+// installedMismatch names the first plugin file whose installed copy is
+// missing or differs from files, or returns "".
+func installedMismatch(dir string, files map[string][]byte) string {
+	for _, name := range pluginFiles {
+		b, err := os.ReadFile(filepath.Join(dir, name)) // #nosec G304 -- agy's plugin dir under the launch HOME
+		if err != nil || !bytes.Equal(b, files[name]) {
+			return name
+		}
+	}
+	return ""
+}
+
+// checkEnabled fails unless `agy plugin list --json` shows the leo plugin
+// enabled.
+func checkEnabled(env map[string]string) error {
+	out, err := runAgyFn(env, "plugin", "list", "--json")
+	if err != nil {
+		return fmt.Errorf("antigravity: agy plugin list: %w: %s", err, bytes.TrimSpace(out))
+	}
+	var plugins []struct {
+		Name    string `json:"name"`
+		Enabled bool   `json:"enabled"`
+	}
+	if err := json.Unmarshal(out, &plugins); err != nil {
+		return fmt.Errorf("antigravity: reading agy plugin list --json: %w", err)
+	}
+	for _, p := range plugins {
+		if p.Name != pluginName {
+			continue
+		}
+		if !p.Enabled {
+			return fmt.Errorf("antigravity: the leo agy plugin is disabled under %s, so agy would run without leo's hooks; run `agy plugin enable leo` (with HOME=%s) and retry", geminiDir(env), filepath.Dir(geminiDir(env)))
+		}
+		return nil
+	}
+	return fmt.Errorf("antigravity: agy does not list the leo plugin after installing it into %s; leo will not launch agy without its hooks", geminiDir(env))
 }
 
 func writeStaged(dir string, files map[string][]byte) error {

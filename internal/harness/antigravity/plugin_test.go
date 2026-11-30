@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -17,37 +18,69 @@ type installCall struct {
 	args []string
 }
 
-// stubInstall replaces the agy exec seam with a recorder that mimics
-// `agy plugin install` by copying the staged dir into the plugins dir.
+// fakeAgy stands in for the agy binary's plugin commands. Like the real
+// agy (1.5.20), install copies the plugin dir and keeps an existing
+// enabled/disabled state, and list --json reports that state.
+type fakeAgy struct {
+	mu       sync.Mutex
+	installs []installCall
+	lists    []installCall
+	fail     error
+	disabled bool
+	// tamper, when set, rewrites the installed hooks.json after an install.
+	tamper []byte
+}
+
+// stubInstall replaces the agy exec seam with a fakeAgy and returns its
+// install calls.
 func stubInstall(t *testing.T, fail error) *[]installCall {
 	t.Helper()
-	var mu sync.Mutex
-	calls := &[]installCall{}
+	return &stubAgy(t, &fakeAgy{fail: fail}).installs
+}
+
+func stubAgy(t *testing.T, f *fakeAgy) *fakeAgy {
+	t.Helper()
 	prev := runAgyFn
-	runAgyFn = func(env map[string]string, args ...string) ([]byte, error) {
-		mu.Lock()
-		*calls = append(*calls, installCall{home: env["HOME"], args: append([]string(nil), args...)})
-		mu.Unlock()
-		if fail != nil {
-			return []byte("boom"), fail
+	runAgyFn = f.run
+	t.Cleanup(func() { runAgyFn = prev })
+	return f
+}
+
+func (f *fakeAgy) run(env map[string]string, args ...string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	call := installCall{home: env["HOME"], args: append([]string(nil), args...)}
+	dst := filepath.Join(env["HOME"], ".gemini", "config", "plugins", pluginName)
+	switch {
+	case reflect.DeepEqual(args, []string{"plugin", "list", "--json"}):
+		f.lists = append(f.lists, call)
+		if _, err := os.Stat(dst); err != nil {
+			return []byte("[]\n"), nil
 		}
-		dst := filepath.Join(env["HOME"], ".gemini", "config", "plugins", pluginName)
+		return []byte(fmt.Sprintf(`[{"name":"leo","enabled":%t,"version":"1.0.0","source":"antigravity","path":%q,"mcpServers":["leo"],"hooks":["leo"]}]`, !f.disabled, dst)), nil
+	case len(args) == 3 && args[0] == "plugin" && args[1] == "install":
+		f.installs = append(f.installs, call)
+		if f.fail != nil {
+			return []byte("boom"), f.fail
+		}
 		if err := os.MkdirAll(dst, 0o755); err != nil {
 			return nil, err
 		}
-		for _, f := range pluginFiles {
-			b, err := os.ReadFile(filepath.Join(args[len(args)-1], f))
+		for _, name := range pluginFiles {
+			b, err := os.ReadFile(filepath.Join(args[2], name))
 			if err != nil {
 				return nil, err
 			}
-			if err := os.WriteFile(filepath.Join(dst, f), b, 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(dst, name), b, 0o644); err != nil {
 				return nil, err
 			}
 		}
+		if f.tamper != nil {
+			return nil, os.WriteFile(filepath.Join(dst, "hooks.json"), f.tamper, 0o644)
+		}
 		return nil, nil
 	}
-	t.Cleanup(func() { runAgyFn = prev })
-	return calls
+	return nil, fmt.Errorf("fake agy: unexpected argv %q", args)
 }
 
 func TestGeneratedPluginMatchesGolden(t *testing.T) {
@@ -179,5 +212,80 @@ func TestTurnHooksAddNoArgv(t *testing.T) {
 	args, err := hooker.TurnHooks([]string{"/opt/leo", "dispatch", "report"})
 	if err != nil || len(args) != 0 {
 		t.Fatalf("TurnHooks = %q, %v; want no argv", args, err)
+	}
+}
+
+// A disabled leo plugin stays disabled across reinstalls, and agy would run
+// without leo's hooks: refuse the launch and say how to fix it.
+func TestEnsurePluginRefusesADisabledPlugin(t *testing.T) {
+	f := stubAgy(t, &fakeAgy{disabled: true})
+	home := t.TempDir()
+	err := EnsurePlugin(map[string]string{"HOME": home}, "leo")
+	if err == nil || !strings.Contains(err.Error(), "disabled") || !strings.Contains(err.Error(), "agy plugin enable leo") {
+		t.Fatalf("err = %v, want a disabled-plugin refusal naming the fix", err)
+	}
+	want := []installCall{{home: home, args: []string{"plugin", "list", "--json"}}}
+	if !reflect.DeepEqual(f.lists, want) {
+		t.Fatalf("list calls = %+v, want %+v", f.lists, want)
+	}
+	// Unchanged content skips the reinstall but still checks enablement.
+	if err := EnsurePlugin(map[string]string{"HOME": home}, "leo"); err == nil {
+		t.Fatal("second launch accepted the disabled plugin")
+	}
+	f.disabled = false
+	if err := EnsurePlugin(map[string]string{"HOME": home}, "leo"); err != nil {
+		t.Fatalf("after enabling: %v", err)
+	}
+	if len(f.installs) != 1 {
+		t.Fatalf("installs = %d, want 1", len(f.installs))
+	}
+}
+
+func TestEnsurePluginRefusesWhenAgyDoesNotListIt(t *testing.T) {
+	stubInstall(t, nil)
+	home := t.TempDir()
+	prev := runAgyFn
+	runAgyFn = func(env map[string]string, args ...string) ([]byte, error) {
+		if args[1] == "list" {
+			return []byte(`[{"name":"other","enabled":true}]`), nil
+		}
+		return prev(env, args...)
+	}
+	if err := EnsurePlugin(map[string]string{"HOME": home}, "leo"); err == nil || !strings.Contains(err.Error(), "does not list the leo plugin") {
+		t.Fatalf("err = %v", err)
+	}
+	runAgyFn = func(map[string]string, ...string) ([]byte, error) { return []byte("not json"), nil }
+	if err := EnsurePlugin(map[string]string{"HOME": home}, "leo"); err == nil || !strings.Contains(err.Error(), "agy plugin list") {
+		t.Fatalf("unparseable list err = %v", err)
+	}
+}
+
+// Installed hooks that differ from leo's (edited, or replaced by another
+// plugin of the same name) are reinstalled; if agy still installs something
+// else, the launch is refused.
+func TestEnsurePluginVerifiesInstalledHooks(t *testing.T) {
+	f := stubAgy(t, &fakeAgy{})
+	home := t.TempDir()
+	env := map[string]string{"HOME": home}
+	if err := EnsurePlugin(env, "leo"); err != nil {
+		t.Fatal(err)
+	}
+	hooks := filepath.Join(home, ".gemini", "config", "plugins", pluginName, "hooks.json")
+	if err := os.WriteFile(hooks, []byte(`{"leo":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsurePlugin(env, "leo"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.installs) != 2 {
+		t.Fatalf("installs = %d, want a reinstall over edited hooks", len(f.installs))
+	}
+
+	f.tamper = []byte(`{"leo":{}}`)
+	if err := os.WriteFile(hooks, f.tamper, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsurePlugin(env, "leo"); err == nil || !strings.Contains(err.Error(), "hooks.json") {
+		t.Fatalf("err = %v, want a refusal naming the mismatched file", err)
 	}
 }
