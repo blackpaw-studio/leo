@@ -95,6 +95,12 @@ func geminiDir(env map[string]string) string {
 // conversation-id files), outside agy's config tree.
 func leoStateDir(env map[string]string) string { return filepath.Join(geminiDir(env), "leo") }
 
+// PrepareHeadless installs or refreshes the leo agy plugin before a
+// scheduled task or headless dispatch.
+func (Antigravity) PrepareHeadless(env map[string]string, leoBin string) error {
+	return EnsurePlugin(env, leoBin)
+}
+
 // PrepareInteractive installs or refreshes the leo agy plugin before an
 // interactive dispatch launch.
 func (Antigravity) PrepareInteractive(env map[string]string, _, leoBin string) error {

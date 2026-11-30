@@ -111,7 +111,7 @@ func harnessOf(procs map[int]Proc, root int) (int, bool) {
 func isHarness(comm, own string) bool {
 	name := baseName(comm)
 	switch name {
-	case "claude", "codex", "opencode":
+	case "claude", "codex", "opencode", "antigravity": // agy's cask binary is antigravity
 		return true
 	}
 	return own != "" && name == own

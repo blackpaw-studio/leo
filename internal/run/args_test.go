@@ -297,3 +297,24 @@ func TestBuildArgsNonClaudeModelCascade(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildArgsAntigravity(t *testing.T) {
+	cfg := &config.Config{
+		HomePath: "/tmp/leo-home",
+		Defaults: config.DefaultsConfig{Harness: "antigravity", Model: "gemini-3.1-pro-low"},
+		Tasks: map[string]config.TaskConfig{
+			"mytask": {Workspace: "/tmp/ws", HarnessOptions: map[string]any{"mode": "auto"}},
+		},
+	}
+	task := cfg.Tasks["mytask"]
+
+	args, env := buildArgs(cfg, task, "mytask", "do it", "", map[string]string{"LEO_PROCESS_NAME": "task:mytask"}, leomcp.Server{})
+	wantArgs := []string{"--output-format", "json", "--model", "gemini-3.1-pro-low", "--mode", "auto", "--print=do it"}
+	if !reflect.DeepEqual(args, wantArgs) {
+		t.Fatalf("argv\n got: %q\nwant: %q", args, wantArgs)
+	}
+	wantEnv := map[string]string{"LEO_AGY_SYSTEM_CONTEXT": leoSkillNudgeText}
+	if !reflect.DeepEqual(env, wantEnv) {
+		t.Fatalf("env = %v, want %v", env, wantEnv)
+	}
+}

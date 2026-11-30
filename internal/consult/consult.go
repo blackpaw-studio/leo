@@ -634,6 +634,14 @@ func (d *Dispatcher) Start(ctx context.Context, cfg *config.Config, req Request)
 		d.cleanupWorktree(rec.ID)
 		return Started{}, invalidf("building %s env: %v", h.Name(), err)
 	}
+	if mode != ModeInteractive {
+		if err := prepareHeadlessFn(h, tmplEnv, d.LeoMCP.Executable()); err != nil {
+			d.complete(state, StatusFailed, "", err)
+			close(state.done)
+			d.cleanupWorktree(rec.ID)
+			return Started{}, err
+		}
+	}
 	if mode == ModeInteractive {
 		started, startErr := d.startInteractive(runCtx, state, req, h.Name(), model, cfg)
 		started.Warnings = warnings
@@ -670,6 +678,10 @@ func (d *Dispatcher) Start(ctx context.Context, cfg *config.Config, req Request)
 	go d.runInvocation(runCtx, state, state.done, h, model, tmplEnv, args, harnessEnv, req.Cwd, timeout, waiter, nil)
 	return Started{ID: rec.ID, Harness: h.Name(), Model: model, Cwd: req.Cwd, Warnings: warnings}, nil
 }
+
+// prepareHeadlessFn runs a harness's setup before a headless run (agy: the
+// leo plugin). A seam so tests never shell out to a harness CLI.
+var prepareHeadlessFn = harness.PrepareHeadless
 
 // materializeMCPConfig writes the run's private MCP config (claude
 // mcp_servers) and points spec at it. complete removes the file with the run;

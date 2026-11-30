@@ -51,6 +51,8 @@ func composerClassifier(harness string) (tmux.ComposerClassifier, error) {
 		return tmux.CodexComposerClassifier, nil
 	case "opencode":
 		return tmux.OpenCodeComposerClassifier, nil
+	case "antigravity":
+		return tmux.AntigravityComposerClassifier, nil
 	default:
 		return nil, fmt.Errorf("no composer classifier for harness %q", harness)
 	}

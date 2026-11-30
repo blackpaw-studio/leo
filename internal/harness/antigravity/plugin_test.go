@@ -154,3 +154,14 @@ func TestEmptyLeoBinFallsBackToPathLeo(t *testing.T) {
 		t.Fatalf("hooks=%s mcp=%s", files["hooks.json"], files["mcp_config.json"])
 	}
 }
+
+func TestPrepareHeadlessInstallsThePlugin(t *testing.T) {
+	calls := stubInstall(t, nil)
+	home := t.TempDir()
+	if err := (Antigravity{}).PrepareHeadless(map[string]string{"HOME": home}, "/opt/leo/bin/leo"); err != nil {
+		t.Fatal(err)
+	}
+	if len(*calls) != 1 || (*calls)[0].home != home {
+		t.Fatalf("install calls = %+v, want one under %s", *calls, home)
+	}
+}

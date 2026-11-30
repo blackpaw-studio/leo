@@ -23,6 +23,7 @@ import (
 	"github.com/blackpaw-studio/leo/internal/config"
 	"github.com/blackpaw-studio/leo/internal/daemon"
 	"github.com/blackpaw-studio/leo/internal/harness"
+	antigravityharness "github.com/blackpaw-studio/leo/internal/harness/antigravity"
 	claudeharness "github.com/blackpaw-studio/leo/internal/harness/claude"
 	codexharness "github.com/blackpaw-studio/leo/internal/harness/codex"
 	opencodeharness "github.com/blackpaw-studio/leo/internal/harness/opencode"
@@ -446,6 +447,9 @@ type attemptResult struct {
 func runTaskAttempt(cfg *config.Config, task config.TaskConfig, taskName, prompt, sessionID, taskWorkspace string, timeout time.Duration, taskEnv, leoEnv map[string]string, channelPrefixes []string, sessions *session.Store, h harness.Harness, mcp leomcp.Server) attemptResult {
 	args, harnessEnv := buildArgs(cfg, task, taskName, prompt, sessionID, leoEnv, mcp)
 	spawnEnv := mergeEnvMaps(harnessEnv, taskEnv, leoEnv)
+	if err := harness.PrepareHeadless(h, spawnEnv, mcp.Executable()); err != nil {
+		return attemptResult{execErr: err}
+	}
 
 	// Per-attempt timeout so each retry gets the full timeout
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -1143,6 +1147,9 @@ func buildArgs(cfg *config.Config, task config.TaskConfig, taskName, prompt, ses
 			ApprovalMode: "approve",
 			ToolTimeout:  leomcp.ToolTimeout,
 		}
+		spec.Options = opts
+	case antigravityharness.Options:
+		// The leo MCP server rides in agy's plugin (prepareHeadless).
 		spec.Options = opts
 	case opencodeharness.Options:
 		opts.LeoMCP = &opencodeharness.LeoMCPBridge{

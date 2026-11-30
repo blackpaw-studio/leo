@@ -54,6 +54,8 @@ func notificationClassifier(harness string) tmux.ComposerClassifier {
 		return tmux.CodexComposerClassifier
 	case "opencode":
 		return tmux.OpenCodeComposerClassifier
+	case "antigravity":
+		return tmux.AntigravityComposerClassifier
 	default:
 		return nil
 	}

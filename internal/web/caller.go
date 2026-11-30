@@ -77,7 +77,7 @@ func (s *Server) resolveDispatchCaller(caller, pane, parentDispatchID string) (d
 		command, err := s.execCommand(s.tmuxPath(), tmux.Args("display-message", "-p", "-t", pane, "#{pane_current_command}")...).Output()
 		if err == nil {
 			switch strings.ToLower(filepath.Base(strings.TrimSpace(string(command)))) {
-			case "claude", "codex", "opencode":
+			case "claude", "codex", "opencode", "antigravity":
 				harness = strings.ToLower(filepath.Base(strings.TrimSpace(string(command))))
 			}
 		}

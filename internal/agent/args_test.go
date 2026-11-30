@@ -464,11 +464,11 @@ func TestResolveTemplateLaunchKindIsAgent(t *testing.T) {
 // Codex may not surface MCP `instructions`, so Leo appends the progress
 // guidance to a codex agent's developer instructions itself; claude gets it
 // through the MCP server and its launch argv stays as it was.
-func TestResolveTemplateLaunchAddsProgressGuidanceForCodexOnly(t *testing.T) {
+func TestResolveTemplateLaunchAddsProgressGuidanceWhereMCPInstructionsDoNotReach(t *testing.T) {
 	for _, tc := range []struct {
 		harness string
 		want    bool
-	}{{"codex", true}, {"claude", false}} {
+	}{{"codex", true}, {"antigravity", true}, {"claude", false}} {
 		t.Run(tc.harness, func(t *testing.T) {
 			cfg := &config.Config{HomePath: t.TempDir(), Web: config.WebConfig{Enabled: true}, Defaults: config.DefaultsConfig{Harness: tc.harness}}
 
@@ -481,7 +481,13 @@ func TestResolveTemplateLaunchAddsProgressGuidanceForCodexOnly(t *testing.T) {
 			if has != tc.want {
 				t.Fatalf("SystemContext carries the guidance = %v, want %v:\n%s", has, tc.want, spec.SystemContext)
 			}
-			if tc.want {
+			if tc.harness == "antigravity" {
+				env, err := h.Env(spec)
+				if err != nil || !strings.Contains(env["LEO_AGY_SYSTEM_CONTEXT"], "leo_progress") {
+					t.Fatalf("agy env lacks the guidance: %v %v", env, err)
+				}
+			}
+			if tc.want && tc.harness == "codex" {
 				args, err := h.Args(spec)
 				if err != nil {
 					t.Fatal(err)

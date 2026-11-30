@@ -339,6 +339,9 @@
               "group": "Model",
               "help": "",
               "hints_by_harness": {
+                "antigravity": {
+                  "placeholder": "e.g. gemini-3.1-pro-low"
+                },
                 "claude": {
                   "suggestions": [
                     "fable",
@@ -631,6 +634,9 @@
               "group": "Model",
               "help": "",
               "hints_by_harness": {
+                "antigravity": {
+                  "placeholder": "e.g. gemini-3.1-pro-low"
+                },
                 "claude": {
                   "suggestions": [
                     "fable",
@@ -1014,6 +1020,9 @@
               "group": "Model",
               "help": "",
               "hints_by_harness": {
+                "antigravity": {
+                  "placeholder": "e.g. gemini-3.1-pro-low"
+                },
                 "claude": {
                   "suggestions": [
                     "fable",
