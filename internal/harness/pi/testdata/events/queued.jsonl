@@ -2,7 +2,7 @@
 {"ev":"input","source":"interactive","text":"first prompt"}
 {"ev":"agent_start"}
 {"ev":"turn_start","turnIndex":0}
-{"role":"system","content":"","sections":{"preamble":"SYSTEM PROMPT ELIDED"}}
+{"ev":"message_end","role":"system","text":""}
 {"ev":"message_end","role":"user","text":"first prompt"}
 {"ev":"input","source":"interactive","text":"second prompt","streamingBehavior":"steer"}
 {"ev":"message_end","role":"assistant","text":"tick0 tick1 tick2 tick3 tick4 tick5 tick6 tick7 ","stopReason":"stop","usage":{"input":11,"output":7,"cacheRead":0,"cacheWrite":0,"reasoning":0,"totalTokens":18,"cost":{"input":1.1e-05,"output":1.4e-05,"cacheRead":0,"cacheWrite":0,"total":2.4999999999999998e-05,"totalFromProvider":false}}}

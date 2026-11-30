@@ -2,7 +2,7 @@
 {"ev":"input","source":"interactive","text":"please fail"}
 {"ev":"agent_start"}
 {"ev":"turn_start","turnIndex":0}
-{"role":"system","content":"","sections":{"preamble":"SYSTEM PROMPT ELIDED"}}
+{"ev":"message_end","role":"system","text":""}
 {"ev":"message_end","role":"user","text":"please fail"}
 {"ev":"message_end","role":"assistant","text":"","stopReason":"error","errorMessage":"500: {\"message\":\"fake upstream exploded\",\"type\":\"server_error\"}","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}
 {"ev":"turn_end","turnIndex":0,"outcome":"error","continue":false,"stopReason":"error"}
