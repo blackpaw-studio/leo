@@ -163,3 +163,20 @@ func TestAgyHookSessionStartRecordsTheConversationForDiscovery(t *testing.T) {
 		t.Fatalf("recorded conversation = %q, want %q", got, in.ConversationID)
 	}
 }
+
+func TestAgyHookSessionStartInjectsLeosSystemContext(t *testing.T) {
+	clearAgyHookEnv(t)
+	t.Setenv("HOME", t.TempDir())
+	payload := agyFixture(t, "session_start.json")
+
+	t.Setenv("LEO_AGY_SYSTEM_CONTEXT", "use leo_send_message")
+	if got := runAgyHook(t, "SessionStart", payload); got != `{}` {
+		t.Fatalf("outside a leo session the hook must not inject, got %s", got)
+	}
+
+	t.Setenv("LEO_PROCESS_NAME", "agy-agent")
+	want := `{"injectSteps":[{"systemMessage":{"systemMessage":"use leo_send_message"}}]}`
+	if got := runAgyHook(t, "SessionStart", payload); got != want {
+		t.Fatalf("reply = %s, want %s", got, want)
+	}
+}

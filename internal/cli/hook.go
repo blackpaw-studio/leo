@@ -55,10 +55,15 @@ func runAntigravityHook(stdin io.Reader, stderr io.Writer, event string, getenv 
 	}
 	if event == "PreToolUse" {
 		return antigravity.PreToolUseReply(payload, antigravity.ToolPolicy{
-			ReadOnly:    getenv("LEO_READONLY") == "1",
+			ReadOnly:    getenv(antigravity.EnvReadOnly) == "1",
 			NoSubagents: dispatchID != "",
 			StripTmux:   getenv("TMUX") != "",
 		})
+	}
+	if event == "SessionStart" {
+		// The context does not depend on the payload: inject it even when
+		// the payload could not be read.
+		reply = antigravity.SessionStartReply(getenv(antigravity.EnvSystemContext))
 	}
 	if err != nil {
 		return reply
