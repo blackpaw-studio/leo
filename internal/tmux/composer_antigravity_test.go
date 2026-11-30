@@ -142,3 +142,58 @@ func TestAntigravityTurnInterrupted(t *testing.T) {
 		t.Fatal("a busy composer read as interrupted")
 	}
 }
+
+// Signed-in agy (1.5.20) shows a mode hint on an untouched composer row
+// ("Auto mode: … (shift+tab to cycle)") with the idle footer; it is a
+// placeholder, not a draft. Fixtures: antigravity_live_*.txt, captured
+// against the real service.
+func TestAntigravityModePlaceholderReadsEmpty(t *testing.T) {
+	tests := []struct {
+		fixture     string
+		composer    ComposerState
+		probe       InputState
+		interrupted bool
+	}{
+		{"live_idle_auto", ComposerEmpty, InputEmpty, false},
+		{"live_idle_skip", ComposerEmpty, InputEmpty, false},
+		{"live_idle_plan", ComposerEmpty, InputEmpty, false},
+		{"live_idle_accept_edits", ComposerEmpty, InputEmpty, false},
+		{"live_cleared", ComposerEmpty, InputEmpty, false},
+		{"live_typed", ComposerDraft, InputEmpty, false},
+		{"live_busy", ComposerBusy, InputEmpty, false},
+		{"live_interrupted", ComposerEmpty, InputEmpty, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.fixture, func(t *testing.T) {
+			capture := agyCapture(t, tt.fixture)
+			if got := AntigravityComposerClassifier(capture); got != tt.composer {
+				t.Fatalf("composer = %s, want %s", got, tt.composer)
+			}
+			if got := AntigravityProbeClassifier(capture); got != tt.probe {
+				t.Fatalf("probe = %v, want %v", got, tt.probe)
+			}
+			if got := AntigravityTurnInterrupted(capture); got != tt.interrupted {
+				t.Fatalf("interrupted = %v, want %v", got, tt.interrupted)
+			}
+		})
+	}
+	idle := agyCapture(t, "live_idle_auto")
+	if scope, ok := composerScopeText(idle); !ok || scope != "" {
+		t.Fatalf("placeholder scope = %q, %v, want empty", scope, ok)
+	}
+	// Text a user typed that happens to read like the hint is a draft: agy
+	// drops the idle footer while the composer holds a draft.
+	hint := "> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)"
+	typed := strings.Replace(agyCapture(t, "live_typed"), "> hello draft", hint, 1)
+	if typed == agyCapture(t, "live_typed") {
+		t.Fatal("fixture has no typed draft row")
+	}
+	if got := AntigravityComposerClassifier(typed); got != ComposerDraft {
+		t.Fatalf("hint-shaped draft = %s, want draft", got)
+	}
+	// The hint shape alone is not enough: a second row makes it a draft.
+	twoRows := strings.Replace(idle, hint, hint+"\n  more", 1)
+	if got := AntigravityComposerClassifier(twoRows); got != ComposerDraft {
+		t.Fatalf("two-row draft = %s, want draft", got)
+	}
+}
