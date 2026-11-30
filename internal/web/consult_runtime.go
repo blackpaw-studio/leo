@@ -177,6 +177,7 @@ func (s *Server) setupConsultRuntime(opts Options, resolveCallerSession func(str
 	loopCtx, cancel := context.WithCancel(opts.ParentContext)
 	gitDone := s.startGitPoller(loopCtx)
 	codexDone := s.startCodexUsagePoller(loopCtx)
+	harnessUsageDone := s.startHarnessUsagePoller(loopCtx)
 	done := make(chan struct{})
 	placementDone := make(chan struct{})
 	// reconciled closes once the restart reconcile has exited, or once
@@ -200,6 +201,7 @@ func (s *Server) setupConsultRuntime(opts Options, resolveCallerSession func(str
 		<-placementDone
 		<-gitDone
 		<-codexDone
+		<-harnessUsageDone
 		<-reconciled
 	}
 	// A placement poll waits on tmux moves, so it gets a loop of its own
