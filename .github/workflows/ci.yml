@@ -62,6 +62,15 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      # The pi e2e skips without pi; pin the version the harness was
+      # verified against.
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+
+      - name: Install pi
+        run: npm install -g @earendil-works/pi-coding-agent@1.7.0
+
       - name: Run E2E tests
         run: go test -tags=e2e -v -count=1 ./e2e/...
 
