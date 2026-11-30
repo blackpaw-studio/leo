@@ -140,6 +140,7 @@ func TestAdoptPaneRestoresClassifierAndPlacement(t *testing.T) {
 	r.AdoptPane("%9", "codex", "window")
 	r.AdoptPane("%8", "claude", "split")
 	r.AdoptPane("%7", "antigravity", "window")
+	r.AdoptPane("%6", "pi", "window")
 	if r.ViewerKind("%9") != "window" || r.ViewerKind("%8") != "split" {
 		t.Fatalf("placements = %q, %q", r.ViewerKind("%9"), r.ViewerKind("%8"))
 	}
@@ -149,6 +150,9 @@ func TestAdoptPaneRestoresClassifierAndPlacement(t *testing.T) {
 	}
 	if pointer(r.classifier("%7")) != pointer(tmux.AntigravityComposerClassifier) {
 		t.Fatal("an adopted agy pane must read agy's composer")
+	}
+	if pointer(r.classifier("%6")) != pointer(tmux.PiComposerClassifier) {
+		t.Fatal("an adopted pi pane must read pi's composer")
 	}
 }
 

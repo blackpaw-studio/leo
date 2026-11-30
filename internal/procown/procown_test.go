@@ -49,6 +49,10 @@ func TestOwnsHarness(t *testing.T) {
 		{"the harness itself (a plugin)", table(Proc{PID: root, PPID: 1, Comm: "/opt/bin/opencode"}), root, root, true},
 		{"leo run by agy's hook shell", table(Proc{PID: root, PPID: 1, Comm: "/opt/homebrew/Caskroom/antigravity-cli/1.5.20/antigravity"}, Proc{PID: 150, PPID: root, Comm: "/bin/sh"}, Proc{PID: 200, PPID: 150, Comm: "leo"}), 200, root, true},
 		{"a child agy started by a tool shell", table(Proc{PID: root, PPID: 1, Comm: "codex"}, Proc{PID: 150, PPID: root, Comm: "bash"}, Proc{PID: 160, PPID: 150, Comm: "antigravity"}, Proc{PID: 200, PPID: 160, Comm: "leo"}), 200, root, false},
+		// pi is node with process.title "pi": ps comm reads pi (pi 1.7.0).
+		{"leo run by pi's bash tool", table(Proc{PID: root, PPID: 1, Comm: "pi"}, Proc{PID: 150, PPID: root, Comm: "/bin/bash"}, Proc{PID: 200, PPID: 150, Comm: "leo"}), 200, root, true},
+		{"a child pi started by a tool shell", table(Proc{PID: root, PPID: 1, Comm: "codex"}, Proc{PID: 150, PPID: root, Comm: "bash"}, Proc{PID: 160, PPID: 150, Comm: "pi"}, Proc{PID: 200, PPID: 160, Comm: "leo"}), 200, root, false},
+		{"a bare node is no harness", table(Proc{PID: root, PPID: 1, Comm: "codex"}, Proc{PID: 150, PPID: root, Comm: "bash"}, Proc{PID: 160, PPID: 150, Comm: "node"}, Proc{PID: 200, PPID: 160, Comm: "leo"}), 200, root, true},
 		{"leo run directly by the harness", table(Proc{PID: root, PPID: 1, Comm: "codex"}, Proc{PID: 200, PPID: root, Comm: "/usr/local/bin/leo"}), 200, root, true},
 		{"leo run through sh -c", table(Proc{PID: root, PPID: 1, Comm: "codex"}, Proc{PID: 150, PPID: root, Comm: "/bin/sh"}, Proc{PID: 200, PPID: 150, Comm: "leo"}), 200, root, true},
 		{"harness under a wrapper shell root", table(Proc{PID: root, PPID: 1, Comm: "/bin/zsh"}, Proc{PID: 110, PPID: root, Comm: "codex"}, Proc{PID: 200, PPID: 110, Comm: "leo"}), 200, root, true},

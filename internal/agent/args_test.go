@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -469,7 +470,7 @@ func TestResolveTemplateLaunchAddsProgressGuidanceWhereMCPInstructionsDoNotReach
 	for _, tc := range []struct {
 		harness string
 		want    bool
-	}{{"codex", true}, {"antigravity", true}, {"claude", false}} {
+	}{{"codex", true}, {"antigravity", true}, {"pi", true}, {"claude", false}} {
 		t.Run(tc.harness, func(t *testing.T) {
 			cfg := &config.Config{HomePath: t.TempDir(), Web: config.WebConfig{Enabled: true}, Defaults: config.DefaultsConfig{Harness: tc.harness}}
 
@@ -486,6 +487,16 @@ func TestResolveTemplateLaunchAddsProgressGuidanceWhereMCPInstructionsDoNotReach
 				env, err := h.Env(spec)
 				if err != nil || !strings.Contains(env["LEO_AGY_SYSTEM_CONTEXT"], "leo_progress") {
 					t.Fatalf("agy env lacks the guidance: %v %v", env, err)
+				}
+			}
+			if tc.harness == "pi" {
+				t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+				args, err := h.Args(spec)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if i := slices.Index(args, "--append-system-prompt"); i < 0 || !strings.Contains(args[i+1], "leo_progress") {
+					t.Fatalf("pi argv lacks the guidance: %v", args)
 				}
 			}
 			if tc.want && tc.harness == "codex" {

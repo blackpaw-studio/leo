@@ -142,6 +142,45 @@ func TestResolveDispatchCallerRecognisesAgysProcessName(t *testing.T) {
 	}
 }
 
+// pi runs as node, so tmux reports "node"; the pane's process title says pi.
+func TestResolveDispatchCallerRecognisesPiBehindNode(t *testing.T) {
+	for _, tc := range []struct {
+		name, comm, want string
+	}{
+		{"pi's process title", "pi\\n", "pi"},
+		{"any other node program", "node\\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, _ := newTestServerWithAgents(t)
+			var calls [][]string
+			s.execCommand = func(name string, args ...string) *exec.Cmd {
+				calls = append(calls, append([]string{name}, args...))
+				switch args[len(args)-1] {
+				case "#{pane_current_command}":
+					return exec.Command("printf", "node\\n")
+				case "#{pane_pid}":
+					return exec.Command("printf", "4242\\n")
+				}
+				if name == "ps" {
+					return exec.Command("printf", tc.comm)
+				}
+				return exec.Command("printf", "outside $4 @4\\n")
+			}
+			got, err := s.resolveDispatchCaller("", "%8", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Harness != tc.want {
+				t.Fatalf("caller=%+v, want harness %q", got, tc.want)
+			}
+			wantPS := []string{"ps", "-o", "comm=", "-p", "4242"}
+			if !reflect.DeepEqual(calls[len(calls)-1], wantPS) {
+				t.Fatalf("last call = %q, want %q", calls[len(calls)-1], wantPS)
+			}
+		})
+	}
+}
+
 // A nested dispatch's caller is itself a dispatch: no agent name, and its pane
 // runs a TUI whose process name need not be the harness (claude reports its
 // version). The parent record is the authority on the harness, or the child's

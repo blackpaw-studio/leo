@@ -12,10 +12,12 @@ package mcp
 // tools (leo_app_tools / leo_app_call), which work either way.
 //
 // Last probed 2026-10-26: Claude Code 2.1.310, opencode 1.18.18 and
-// codex-cli 0.162.1 (codex never re-lists within a session).
+// codex-cli 0.162.1 (codex never re-lists within a session). pi 1.7.0
+// (clientInfo.name "pi") probed 2026-11-29: it re-lists on list_changed and
+// calls the new tool interactively.
 func honorsToolListChanged(clientName string) bool {
 	switch clientName {
-	case "claude-code", "opencode":
+	case "claude-code", "opencode", "pi":
 		return true
 	default: // "codex-mcp-client" and anything unknown
 		return false

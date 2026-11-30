@@ -82,6 +82,8 @@ func (r *TmuxInteractiveRuntime) AdoptPane(pane, harnessName, placement string) 
 		r.classifiers[pane] = tmux.CodexComposerClassifier
 	case "antigravity":
 		r.classifiers[pane] = tmux.AntigravityComposerClassifier
+	case "pi":
+		r.classifiers[pane] = tmux.PiComposerClassifier
 	default:
 		r.classifiers[pane] = tmux.ClaudeComposerClassifier
 	}

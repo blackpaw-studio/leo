@@ -150,6 +150,7 @@ func TestNotificationClassifierCoversEveryTUIHarness(t *testing.T) {
 		"codex":       tmux.CodexComposerClassifier,
 		"opencode":    tmux.OpenCodeComposerClassifier,
 		"antigravity": tmux.AntigravityComposerClassifier,
+		"pi":          tmux.PiComposerClassifier,
 	} {
 		if got := notificationClassifier(harness); got == nil || pointer(got) != pointer(want) {
 			t.Errorf("notificationClassifier(%q) is not that harness's composer classifier", harness)

@@ -80,3 +80,25 @@ func launchIdentity(spec harness.LaunchSpec, opts Options) (string, error) {
 
 // DispatchIdentity is the overlay identity of dispatch id.
 func DispatchIdentity(id string) string { return "dispatch-" + id }
+
+// LeoMCPConfigPath is the overlay mcp.json a pi launch's argv points at, when
+// its --agent-dir is one of leo's overlays (a direct child of
+// <cache>/overlays); false for any other agent dir, which leo never writes.
+func LeoMCPConfigPath(args []string) (string, bool) {
+	root, err := cacheDir()
+	if err != nil {
+		return "", false
+	}
+	overlays := filepath.Join(root, "overlays")
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] != "--agent-dir" {
+			continue
+		}
+		dir := filepath.Clean(args[i+1])
+		if filepath.Dir(dir) == overlays && plainElement.MatchString(filepath.Base(dir)) {
+			return filepath.Join(dir, mcpFileName), true
+		}
+		return "", false
+	}
+	return "", false
+}

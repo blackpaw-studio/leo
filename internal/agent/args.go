@@ -82,8 +82,9 @@ func resolveTemplateLaunch(cfg *config.Config, tmpl config.TemplateConfig, agent
 		SystemContext: leomcp.LeoNudge(cfg),
 	}
 
-	if (h.Name() == "codex" || h.Name() == "antigravity") && cfg.Web.Enabled {
-		// Codex may not surface MCP `instructions` and agy never does, so
+	if (h.Name() == "codex" || h.Name() == "antigravity" || h.Name() == "pi") && cfg.Web.Enabled {
+		// Codex may not surface MCP `instructions`, agy never does, and pi
+		// only summarizes them for servers it does not expose directly, so
 		// say it here too.
 		spec.SystemContext = strings.TrimSpace(spec.SystemContext + "\n\n" + leomcp.ProgressGuidance)
 	}

@@ -102,6 +102,7 @@ func TestComposerClassifierByHarness(t *testing.T) {
 		{"claude", claudeEmptyCapture},
 		{"codex", codexEmptyCapture},
 		{"antigravity", agyEmptyCapture},
+		{"pi", piEmptyCapture},
 	} {
 		classify, err := composerClassifier(tc.harness)
 		if err != nil {
@@ -112,6 +113,10 @@ func TestComposerClassifierByHarness(t *testing.T) {
 		}
 	}
 }
+
+// piEmptyCapture is pi 1.7.0's idle editor (fixture in internal/tmux): bare
+// rows between two rules, footer below.
+const piEmptyCapture = "\n──────────────────────────\n\n──────────────────────────\n/work/project\n0.0%/8.0k (auto)\n"
 
 // agyEmptyCapture is agy 1.5.20's idle composer (fixture in internal/tmux).
 const agyEmptyCapture = "\n──────────────────────────\n>\n──────────────────────────\n? for shortcuts\n"
