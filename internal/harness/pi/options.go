@@ -12,6 +12,8 @@ import (
 type Options struct {
 	// Identity keys the launch's overlay agent dir (see launchIdentity).
 	Identity string
+	// LeoMCP is leo's MCP server, added to the overlay mcp.json; nil = none.
+	LeoMCP *LeoMCPBridge
 }
 
 // DecodeOptions strictly decodes harness_options: pi accepts no keys, so any

@@ -606,6 +606,7 @@ func (d *Dispatcher) Start(ctx context.Context, cfg *config.Config, req Request)
 		decoded, childEnv = d.headlessChildMCP(cfg, tmpl, decoded, rec.ID)
 		state.mcpEnv = childEnv
 	}
+	decoded = withRunIdentity(decoded, rec.ID)
 	spec := harness.LaunchSpec{
 		Kind: harness.KindTask, Name: req.Name, Model: model, Effort: req.Effort,
 		MaxTurns: cfg.TemplateMaxTurns(tmpl), Workspace: req.Cwd,

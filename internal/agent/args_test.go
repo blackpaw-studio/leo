@@ -13,6 +13,7 @@ import (
 	"github.com/blackpaw-studio/leo/internal/harness"
 	codexharness "github.com/blackpaw-studio/leo/internal/harness/codex"
 	opencodeharness "github.com/blackpaw-studio/leo/internal/harness/opencode"
+	piharness "github.com/blackpaw-studio/leo/internal/harness/pi"
 	"github.com/blackpaw-studio/leo/internal/leomcp"
 )
 
@@ -532,5 +533,30 @@ func TestBuildTemplateArgsMCPServersIsIgnoredWithNotice(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "[agent:agent-x] mcp_servers applies to dispatches only; ignored") {
 		t.Fatalf("log = %q", logs.String())
+	}
+}
+
+// A pi agent gets leo's MCP server in its overlay agent dir. Unlike opencode
+// it needs no token in the launch config: pi's MCP servers inherit the
+// agent's process env, which the supervisor fills.
+func TestResolveTemplateLaunchPiFillsLeoMCPBridge(t *testing.T) {
+	cfg := &config.Config{
+		HomePath: t.TempDir(),
+		Web:      config.WebConfig{Enabled: true, Port: 4141},
+		Defaults: config.DefaultsConfig{Harness: "pi"},
+	}
+	h, spec, err := resolveTemplateLaunch(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "sekrit-token", leomcp.Server{})
+	if err != nil {
+		t.Fatalf("resolveTemplateLaunch: %v", err)
+	}
+	if h.Name() != "pi" {
+		t.Fatalf("resolved harness = %q, want pi", h.Name())
+	}
+	opts, ok := spec.Options.(piharness.Options)
+	if !ok {
+		t.Fatalf("spec.Options = %T, want piharness.Options", spec.Options)
+	}
+	if opts.LeoMCP == nil || len(opts.LeoMCP.Command) == 0 || opts.LeoMCP.ToolTimeout != leomcp.ToolTimeout {
+		t.Fatalf("LeoMCP = %+v", opts.LeoMCP)
 	}
 }

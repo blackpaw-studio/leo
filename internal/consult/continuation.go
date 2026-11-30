@@ -85,6 +85,7 @@ func (d *Dispatcher) continueHeadless(cfg *config.Config, rec Record, message st
 		logDispatchWarnings(rec.ID, rec.Template, warnings)
 	}
 	decoded, childEnv := d.headlessChildMCP(cfg, tmpl, decoded, rec.ID)
+	decoded = withRunIdentity(decoded, rec.ID)
 	cwd, recreate, err := d.resumeWorkspace(rec)
 	if err != nil {
 		return SendResult{}, err

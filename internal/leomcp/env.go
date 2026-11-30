@@ -10,6 +10,7 @@ import (
 	"github.com/blackpaw-studio/leo/internal/config"
 	codexharness "github.com/blackpaw-studio/leo/internal/harness/codex"
 	opencodeharness "github.com/blackpaw-studio/leo/internal/harness/opencode"
+	piharness "github.com/blackpaw-studio/leo/internal/harness/pi"
 )
 
 // Environment variables `leo mcp-server` (internal/mcp) reads to bind itself
@@ -138,4 +139,11 @@ func (s Server) CodexBridge(restricted bool) *codexharness.LeoMCPBridge {
 // of the launch env overlay, never argv.
 func (s Server) OpencodeBridge(env map[string]string) *opencodeharness.LeoMCPBridge {
 	return &opencodeharness.LeoMCPBridge{Command: s.Command(), Env: env, ToolTimeout: ToolTimeout}
+}
+
+// PiBridge is the pi harness's leo MCP bridge: the server command only. pi's
+// stdio servers inherit pi's process env, so identity and token reach the
+// server from the launch env and never land in the overlay mcp.json.
+func (s Server) PiBridge() *piharness.LeoMCPBridge {
+	return &piharness.LeoMCPBridge{Command: s.Command(), ToolTimeout: ToolTimeout}
 }

@@ -3,6 +3,8 @@ package run
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -316,5 +318,39 @@ func TestBuildArgsAntigravity(t *testing.T) {
 	wantEnv := map[string]string{"LEO_AGY_SYSTEM_CONTEXT": leoSkillNudgeText}
 	if !reflect.DeepEqual(env, wantEnv) {
 		t.Fatalf("env = %v, want %v", env, wantEnv)
+	}
+}
+
+// A pi task reaches leo's MCP server through its overlay agent dir; the
+// server inherits LEO_* from the task's process env, so the overlay names no
+// secret.
+func TestBuildArgsPi(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // the overlay lives under the user cache dir
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	cfg := &config.Config{
+		HomePath: "/tmp/leo-home",
+		Defaults: config.DefaultsConfig{Harness: "pi", Model: "anthropic/claude-sonnet-4-5"},
+		Tasks:    map[string]config.TaskConfig{"mytask": {Workspace: "/tmp/ws"}},
+	}
+	leoEnv := map[string]string{"LEO_PROCESS_NAME": "task:mytask", "LEO_API_TOKEN": "tok-abc"}
+	args, _ := buildArgs(cfg, cfg.Tasks["mytask"], "mytask", "do it", "", leoEnv, leomcp.Server{})
+	if len(args) < 4 || !reflect.DeepEqual(args[:5], []string{"-p", "--mode", "json", "--model", "anthropic/claude-sonnet-4-5"}) || !reflect.DeepEqual(args[len(args)-2:], []string{"--", "do it"}) {
+		t.Fatalf("argv = %q", args)
+	}
+	dir := ""
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "--agent-dir" {
+			dir = args[i+1]
+		}
+	}
+	if !strings.HasSuffix(dir, "/task-mytask") {
+		t.Fatalf("--agent-dir = %q, want the task's own overlay", dir)
+	}
+	mcp, err := os.ReadFile(filepath.Join(dir, "mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(mcp), `"mcp-server"`) || strings.Contains(string(mcp), "tok-abc") {
+		t.Fatalf("overlay mcp.json = %s", mcp)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	claudeharness "github.com/blackpaw-studio/leo/internal/harness/claude"
 	codexharness "github.com/blackpaw-studio/leo/internal/harness/codex"
 	opencodeharness "github.com/blackpaw-studio/leo/internal/harness/opencode"
+	piharness "github.com/blackpaw-studio/leo/internal/harness/pi"
 	"github.com/blackpaw-studio/leo/internal/leomcp"
 )
 
@@ -102,6 +103,10 @@ func resolveTemplateLaunch(cfg *config.Config, tmpl config.TemplateConfig, agent
 		spec.Options = opts
 	case antigravityharness.Options:
 		// The leo MCP server rides in agy's plugin, installed by PreLaunch.
+		spec.Options = opts
+	case piharness.Options:
+		// The server inherits the agent's LEO_* env from pi's process env.
+		opts.LeoMCP = mcp.PiBridge()
 		spec.Options = opts
 	case opencodeharness.Options:
 		opts.LeoMCP = mcp.OpencodeBridge(mergeEnv(map[string]string{

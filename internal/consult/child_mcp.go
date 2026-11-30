@@ -4,6 +4,7 @@ import (
 	"github.com/blackpaw-studio/leo/internal/config"
 	codexharness "github.com/blackpaw-studio/leo/internal/harness/codex"
 	opencodeharness "github.com/blackpaw-studio/leo/internal/harness/opencode"
+	piharness "github.com/blackpaw-studio/leo/internal/harness/pi"
 	"github.com/blackpaw-studio/leo/internal/leomcp"
 )
 
@@ -23,6 +24,20 @@ func withLeoMCPBridge(decoded any, mcp leomcp.Server, tmpl config.TemplateConfig
 			copied[k] = v
 		}
 		opts.LeoMCP = mcp.OpencodeBridge(copied)
+		return opts
+	case piharness.Options:
+		opts.LeoMCP = mcp.PiBridge()
+		return opts
+	}
+	return decoded
+}
+
+// withRunIdentity keys a run's per-launch harness files by its run id, for
+// harnesses that keep such files (pi's overlay agent dir): a dispatch or
+// consult name is not unique, so two runs would otherwise share them.
+func withRunIdentity(decoded any, id string) any {
+	if opts, ok := decoded.(piharness.Options); ok {
+		opts.Identity = piharness.DispatchIdentity(id)
 		return opts
 	}
 	return decoded

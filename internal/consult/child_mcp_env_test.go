@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -121,6 +122,50 @@ func TestHeadlessOpencodeChildGetsLeoMCPBridgeAndKeepsTaskDenied(t *testing.T) {
 	assertChildMCPEnv(t, id, cfg.MCP.Leo.Environment)
 	if cfg.Permission["task"] != "deny" {
 		t.Fatalf("task permission = %v, want deny", cfg.Permission["task"])
+	}
+}
+
+// A pi child reaches leo's MCP server through its overlay agent dir (keyed by
+// the dispatch id); the server inherits the child's identity and token from
+// the process env, so the overlay holds no secret.
+func TestHeadlessPiChildGetsLeoMCPInItsOverlay(t *testing.T) {
+	id, args, env := runHeadlessChild(t, childMCPConfig(), "pi", childToken)
+	assertChildMCPEnv(t, id, env)
+	assertTokenNotInArgv(t, args)
+	dir := ""
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "--agent-dir" {
+			dir = args[i+1]
+		}
+	}
+	if filepath.Base(dir) != "dispatch-"+id {
+		t.Fatalf("--agent-dir = %q, want one keyed by dispatch-%s", dir, id)
+	}
+	mcp, err := os.ReadFile(filepath.Join(dir, "mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(mcp), "mcp-server") || strings.Contains(string(mcp), childToken) {
+		t.Fatalf("overlay mcp.json = %s", mcp)
+	}
+}
+
+// A consult has no leo tools, but its overlay is still its own.
+func TestHeadlessPiConsultGetsItsOwnOverlay(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	var args []string
+	d := NewDispatcher(nil)
+	d.ExecCommandContext = func(ctx context.Context, _ string, a ...string) *exec.Cmd {
+		args = a
+		return exec.CommandContext(ctx, "sh", "-c", "true")
+	}
+	started, err := d.Start(context.Background(), testConfig(), Request{Template: "pi", Prompt: "q", Cwd: t.TempDir(), Kind: "consult"})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	d.Wait(context.Background(), []string{started.ID}, 3*time.Second)
+	if !strings.Contains(strings.Join(args, " "), "/dispatch-"+started.ID+" ") {
+		t.Fatalf("consult argv not keyed by its run id: %q", args)
 	}
 }
 

@@ -61,6 +61,7 @@ func testConfig() *config.Config {
 		"codex":       {Harness: "codex", Model: "gpt-5.3-codex"},
 		"opencode":    {Harness: "opencode", Model: "anthropic/claude-sonnet-4-5"},
 		"antigravity": {Harness: "antigravity", Model: "gemini-3.1-pro-low"},
+		"pi":          {Harness: "pi", Model: "anthropic/claude-sonnet-4-5"},
 	}}
 }
 

@@ -27,6 +27,7 @@ import (
 	claudeharness "github.com/blackpaw-studio/leo/internal/harness/claude"
 	codexharness "github.com/blackpaw-studio/leo/internal/harness/codex"
 	opencodeharness "github.com/blackpaw-studio/leo/internal/harness/opencode"
+	piharness "github.com/blackpaw-studio/leo/internal/harness/pi"
 	"github.com/blackpaw-studio/leo/internal/history"
 	"github.com/blackpaw-studio/leo/internal/leomcp"
 	"github.com/blackpaw-studio/leo/internal/redact"
@@ -1157,6 +1158,10 @@ func buildArgs(cfg *config.Config, task config.TaskConfig, taskName, prompt, ses
 			Env:         leoEnv,
 			ToolTimeout: leomcp.ToolTimeout,
 		}
+		spec.Options = opts
+	case piharness.Options:
+		// The server inherits leoEnv from pi's process env (spawnEnv).
+		opts.LeoMCP = mcp.PiBridge()
 		spec.Options = opts
 	default:
 		log.Printf("[task:%s] harness %q returned unsupported options type %T", taskName, h.Name(), decoded)

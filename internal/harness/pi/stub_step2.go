@@ -9,6 +9,5 @@ import (
 
 var errNotYet = errors.New("pi: not implemented yet")
 
-func (Pi) ParseEvents(io.Reader) (harness.Result, error)     { return harness.Result{}, errNotYet }
-func (Pi) Env(harness.LaunchSpec) (map[string]string, error) { return nil, nil }
-func (Pi) Driver() harness.SessionDriver                     { return nil }
+func (Pi) ParseEvents(io.Reader) (harness.Result, error) { return harness.Result{}, errNotYet }
+func (Pi) Driver() harness.SessionDriver                 { return nil }
