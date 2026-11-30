@@ -1,0 +1,194 @@
+package consult
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/blackpaw-studio/leo/internal/harness"
+)
+
+// fakeSessionUsage is a harness's native session record: it answers each
+// read from a script and remembers what it was asked.
+type fakeSessionUsage struct {
+	mu    sync.Mutex
+	out   harness.InteractiveUsage
+	err   error
+	refs  []harness.UsageRef
+	since []time.Time
+}
+
+func (f *fakeSessionUsage) InteractiveUsage(_ context.Context, ref harness.UsageRef, since time.Time) (harness.InteractiveUsage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refs, f.since = append(f.refs, ref), append(f.since, since)
+	return f.out, f.err
+}
+
+func (f *fakeSessionUsage) set(in, out int64, cost *float64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.out = harness.InteractiveUsage{Usage: &harness.Usage{InputTokens: harness.Int64(in), OutputTokens: harness.Int64(out), CostUSD: cost, Turns: harness.Int(1)}}
+}
+
+var usageRunStart = time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+
+// interactiveUsageRun registers a live interactive run of harnessName whose
+// session record is src (the only harness with a reader is pi).
+func interactiveUsageRun(t *testing.T, harnessName string, src *fakeSessionUsage) (*Dispatcher, string) {
+	t.Helper()
+	d := NewDispatcher(newFakeRecorder())
+	d.usageReader = func(name string) harness.InteractiveUsageReader {
+		if name == "pi" {
+			return src
+		}
+		return nil
+	}
+	id := "d-usage"
+	s := &runState{
+		record: Record{ID: id, Mode: ModeInteractive, Status: StatusQueued, Harness: harnessName, SessionID: "sess-1", Cwd: "/ws", StartedAt: usageRunStart},
+		handle: nopHandle{}, done: make(chan struct{}),
+		armedTurn: id + "#1", armedUntil: usageRunStart.Add(time.Hour),
+		pendingCloses: map[string]pendingClose{},
+	}
+	s.record.Turns = []Turn{{TurnID: id + "#1", Source: TurnSourceOrchestrator}}
+	d.now = func() time.Time { return usageRunStart.Add(time.Minute) }
+	d.mu.Lock()
+	d.runs[id] = s
+	d.mu.Unlock()
+	return d, id
+}
+
+func TestInteractiveReaderUsage(t *testing.T) {
+	t.Run("interactive pi turn records tokens", func(t *testing.T) {
+		src := &fakeSessionUsage{}
+		d, id := interactiveUsageRun(t, "pi", src)
+		cost := 0.25
+		src.set(1200, 80, &cost)
+		mustReport(t, d, id, hook(t, "UserPromptSubmit", "one"))
+		mustReport(t, d, id, hook(t, "Stop", "one"))
+
+		rec := recordOf(t, d, id)
+		if len(rec.UsageInvocations) != 1 {
+			t.Fatalf("invocations = %+v", rec.UsageInvocations)
+		}
+		inv := rec.UsageInvocations[0]
+		if *inv.InputTokens != 1200 || *inv.OutputTokens != 80 || *inv.CostUSD != 0.25 || *inv.UsageTurns != 1 || inv.Completed {
+			t.Fatalf("invocation = %+v", inv)
+		}
+		if *rec.InputTokens != 1200 || *rec.OutputTokens != 80 {
+			t.Fatalf("record totals = %v/%v", *rec.InputTokens, *rec.OutputTokens)
+		}
+		if got := src.refs[0]; got.SessionID != "sess-1" || got.Workspace != "/ws" {
+			t.Fatalf("ref = %+v", got)
+		}
+		if !src.since[0].Equal(usageRunStart) {
+			t.Fatalf("since = %v, want the run's start", src.since[0])
+		}
+	})
+
+	t.Run("a later turn replaces the invocation's totals instead of adding to them", func(t *testing.T) {
+		src := &fakeSessionUsage{}
+		d, id := interactiveUsageRun(t, "pi", src)
+		src.set(1200, 80, nil)
+		mustReport(t, d, id, hook(t, "UserPromptSubmit", "one"))
+		mustReport(t, d, id, hook(t, "Stop", "one"))
+		src.set(3000, 200, nil) // the session record's running total
+		mustReport(t, d, id, hook(t, "UserPromptSubmit", "two"))
+		mustReport(t, d, id, hook(t, "Stop", "two"))
+
+		rec := recordOf(t, d, id)
+		if len(rec.UsageInvocations) != 1 || *rec.InputTokens != 3000 || *rec.OutputTokens != 200 {
+			t.Fatalf("record = %+v", rec)
+		}
+	})
+
+	t.Run("the session ending completes the invocation", func(t *testing.T) {
+		src := &fakeSessionUsage{}
+		d, id := interactiveUsageRun(t, "pi", src)
+		src.set(10, 2, nil)
+		mustReport(t, d, id, hook(t, "UserPromptSubmit", "one"))
+		mustReport(t, d, id, hook(t, "Stop", "one"))
+		src.set(15, 3, nil)
+		mustReport(t, d, id, hook(t, "SessionEnd", "one"))
+		if inv := recordOf(t, d, id).UsageInvocations[0]; !inv.Completed || *inv.InputTokens != 15 {
+			t.Fatalf("invocation = %+v", inv)
+		}
+	})
+
+	t.Run("a harness without a reader records no usage and no empty invocation", func(t *testing.T) {
+		src := &fakeSessionUsage{}
+		d, id := interactiveUsageRun(t, "codex", src)
+		src.set(1, 1, nil)
+		mustReport(t, d, id, hook(t, "UserPromptSubmit", "one"))
+		mustReport(t, d, id, hook(t, "Stop", "one"))
+		if rec := recordOf(t, d, id); len(rec.UsageInvocations) != 0 || rec.InputTokens != nil || len(src.refs) != 0 {
+			t.Fatalf("record = %+v reads=%d", rec, len(src.refs))
+		}
+	})
+
+	t.Run("a record that cannot be read leaves the dispatch untouched", func(t *testing.T) {
+		for name, err := range map[string]error{"not there yet": fs.ErrNotExist, "unreadable": errors.New("database is locked")} {
+			t.Run(name, func(t *testing.T) {
+				src := &fakeSessionUsage{err: err}
+				d, id := interactiveUsageRun(t, "pi", src)
+				mustReport(t, d, id, hook(t, "UserPromptSubmit", "one"))
+				mustReport(t, d, id, hook(t, "Stop", "one"))
+				if rec := recordOf(t, d, id); len(rec.UsageInvocations) != 0 || rec.InputTokens != nil {
+					t.Fatalf("record = %+v", rec)
+				}
+			})
+		}
+	})
+
+	t.Run("a session that recorded nothing leaves the dispatch untouched", func(t *testing.T) {
+		src := &fakeSessionUsage{}
+		d, id := interactiveUsageRun(t, "pi", src)
+		mustReport(t, d, id, hook(t, "UserPromptSubmit", "one"))
+		mustReport(t, d, id, hook(t, "Stop", "one"))
+		if rec := recordOf(t, d, id); len(rec.UsageInvocations) != 0 {
+			t.Fatalf("invocations = %+v", rec.UsageInvocations)
+		}
+	})
+
+	t.Run("the payload's session id is used until the record has one", func(t *testing.T) {
+		src := &fakeSessionUsage{}
+		d, id := interactiveUsageRun(t, "pi", src)
+		d.mu.Lock()
+		d.runs[id].record.SessionID = ""
+		d.mu.Unlock()
+		src.set(5, 1, nil)
+		b, _ := json.Marshal(map[string]string{"hook_event_name": "Stop", "turn_id": "one", "session_id": "from-hook"})
+		mustReport(t, d, id, HookReport{EventID: "stop-hook", Payload: b})
+		if len(src.refs) != 1 || src.refs[0].SessionID != "from-hook" {
+			t.Fatalf("refs = %+v", src.refs)
+		}
+	})
+}
+
+func TestReopenUsageInvocation(t *testing.T) {
+	cases := map[string]int{"claude": 1, "pi": 1, "codex": 0}
+	for name, want := range cases {
+		t.Run("reopen without a source records no {}: "+name, func(t *testing.T) {
+			d := NewDispatcher(newFakeRecorder())
+			d.usageReader = func(n string) harness.InteractiveUsageReader {
+				if n == "pi" {
+					return &fakeSessionUsage{}
+				}
+				return nil
+			}
+			rec := Record{ID: "d-re", Kind: "dispatch", Mode: ModeInteractive, Harness: name, Status: StatusClosed, SessionID: "s-1"}
+			state, err := d.reopenState(rec, reopenPlan{}, false, func() {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := len(state.record.UsageInvocations); got != want {
+				t.Fatalf("invocations = %d, want %d", got, want)
+			}
+		})
+	}
+}

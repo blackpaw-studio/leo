@@ -141,6 +141,9 @@ type Dispatcher struct {
 	AgentToken string
 	// liveUsage reads running interactive claude dispatches' transcripts.
 	liveUsage liveUsageConfig
+	// usageReader finds the reader of a harness whose interactive sessions
+	// record their own usage (nil for one that has none).
+	usageReader func(harnessName string) harness.InteractiveUsageReader
 	// startupLog receives startup diagnostics (see SetStartupLog);
 	// slowRestartRecord overrides defaultSlowRestartRecord when non-zero.
 	startupLog        func(format string, args ...any)
@@ -324,6 +327,7 @@ func NewDispatcherWithOnStart(rec Recorder, parent context.Context, onStart func
 		onStart:            onStart,
 		now:                time.Now,
 		liveUsage:          defaultLiveUsageConfig(),
+		usageReader:        defaultUsageReader,
 		waits:              make(map[string]int),
 		serial:             make(map[string]*serialLock),
 		placement:          NewViewerPlacementCoordinator(),

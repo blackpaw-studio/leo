@@ -905,12 +905,14 @@ func (d *Dispatcher) Report(id string, r HookReport) error {
 		fmt.Fprintf(os.Stderr, "dispatch %s: ignoring report for unknown run\n", id)
 		return nil
 	}
+	usage := d.readSessionUsage(s, r)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if s.record.Mode != ModeInteractive || s.record.Status.Terminal() || s.releasing {
 		fmt.Fprintf(os.Stderr, "dispatch %s: ignoring report for settled run\n", id)
 		return nil
 	}
+	defer d.applySessionUsageLocked(s, usage)
 	var p map[string]any
 	if json.Unmarshal(r.Payload, &p) != nil {
 		return nil
