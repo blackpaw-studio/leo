@@ -475,6 +475,25 @@ func TestValidateKindSupportHappyPath(t *testing.T) {
 		}
 	})
 
+	t.Run("antigravity template and task validate clean", func(t *testing.T) {
+		cfg := &Config{
+			Defaults: DefaultsConfig{Model: "sonnet", MaxTurns: 15},
+			HomePath: "/tmp/leo",
+			Templates: map[string]TemplateConfig{"helper": {
+				Harness:        "antigravity",
+				Model:          "gemini-3.1-pro-low",
+				HarnessOptions: map[string]any{"mode": "accept-edits", "skip_permissions": true},
+			}},
+			Tasks: map[string]TaskConfig{"nightly": {
+				Schedule: "0 * * * *", PromptFile: "p.md",
+				Harness: "antigravity",
+			}},
+		}
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("Validate() = %v, want nil", err)
+		}
+	})
+
 	t.Run("opencode template validates clean (Plan 4 Task 6 ServerDriver)", func(t *testing.T) {
 		cfg := &Config{
 			Defaults: DefaultsConfig{Model: "sonnet", MaxTurns: 15},
