@@ -87,8 +87,11 @@ func commonArgs(spec harness.LaunchSpec) []string {
 	}
 	if spec.ReadOnly != nil {
 		// Project trust would load a workspace's own extensions, which run
-		// arbitrary code: a read-only launch ignores project config.
-		return append(args, "--tools", readOnlyTools, "--no-approve")
+		// arbitrary code: a read-only launch ignores project config. It also
+		// loads no other extension but pi's MCP support, since an extension
+		// can re-enable bash or register its own writing tools (an explicit
+		// -e, such as leo's own, still loads).
+		return append(args, "--tools", readOnlyTools, "--no-approve", "-ne", "-e", "builtin:mcp")
 	}
 	// Trusted for this process only (nothing is written), so pi never stops
 	// on its project-trust dialog in a workspace with a .pi/ folder.

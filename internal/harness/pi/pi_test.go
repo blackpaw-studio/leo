@@ -42,3 +42,9 @@ func TestValidateModelIsFormatOnly(t *testing.T) {
 		t.Error("whitespace model accepted")
 	}
 }
+
+func TestSupportsReadOnlySandbox(t *testing.T) {
+	if !harness.SupportsReadOnlySandbox(Pi{}) {
+		t.Fatal("pi enforces read-only launches (tool allowlist, no extensions but MCP) and must say so")
+	}
+}

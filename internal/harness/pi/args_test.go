@@ -61,7 +61,7 @@ func TestArgs(t *testing.T) {
 		{
 			name: "read-only dispatch",
 			spec: harness.LaunchSpec{Kind: harness.KindAgent, Name: "ignored", Dispatched: true, ReadOnly: ro, Options: Options{Identity: "dispatch-d-1"}},
-			want: []string{"--tools", "read,grep,find,ls,mcp__leo__*", "--no-approve", "-e", ext, "--agent-dir", dispOv},
+			want: []string{"--tools", "read,grep,find,ls,mcp__leo__*", "--no-approve", "-ne", "-e", "builtin:mcp", "-e", ext, "--agent-dir", dispOv},
 		},
 		{
 			name: "task",
