@@ -105,6 +105,19 @@ func TestExtensionReportsDispatchTurns(t *testing.T) {
 				{"hook_event_name": "SessionEnd", "session_id": s, "reason": "quit"},
 			}
 		}},
+		// Dispatch delivers only last_assistant_message, so a turn that
+		// failed after partial output leads with its failure; the partial
+		// reply follows.
+		{"partial_error", func(s string) []map[string]any {
+			return []map[string]any{
+				{"hook_event_name": "SessionStart", "session_id": s, "source": "startup"},
+				{"hook_event_name": "UserPromptSubmit", "session_id": s, "prompt": `CALL bash {"command":"echo hello"}`},
+				{"hook_event_name": "PreToolUse", "session_id": s, "tool_name": "bash", "tool_use_id": "call_1796003207543"},
+				{"hook_event_name": "PostToolUse", "session_id": s, "tool_name": "bash", "tool_use_id": "call_1796003207543"},
+				{"hook_event_name": "Stop", "session_id": s, "last_assistant_message": "pi turn failed: " + failed + "\n\nChecking first.", "error": failed},
+				{"hook_event_name": "SessionEnd", "session_id": s, "reason": "quit"},
+			}
+		}},
 		// An error that a retry recovered from is a plain Stop.
 		{"retry_ok", func(s string) []map[string]any {
 			return []map[string]any{

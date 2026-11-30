@@ -94,10 +94,12 @@ export default function leoTurns(pi) {
     if (event.aborted) return report.turn({ hook_event_name: "Interrupt", session_id: id })
     const payload = { hook_event_name: "Stop", session_id: id, last_assistant_message: lastText }
     if (lastOutcome === "error") {
-      // leo's dispatch turns close on Stop (there is no StopFailure there):
-      // the error rides along, and stands in for a reply when there is none.
+      // leo's dispatch turns close on Stop (there is no StopFailure there)
+      // and deliver only last_assistant_message, so the failure leads it;
+      // any partial reply follows.
       payload.error = lastError || "unknown error"
-      if (!payload.last_assistant_message) payload.last_assistant_message = "pi turn failed: " + payload.error
+      const failure = "pi turn failed: " + payload.error
+      payload.last_assistant_message = lastText ? failure + "\n\n" + lastText : failure
     }
     await report.turn(payload)
   })
