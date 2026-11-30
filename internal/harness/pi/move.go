@@ -1,8 +1,12 @@
 package pi
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -102,8 +106,9 @@ func (p Pi) Transcript(root, workspace, id string) (string, bool) {
 func (Pi) PrepareSend(context.Context, harness.MoveContext, string) error { return nil }
 
 // FinishReceive re-homes a moved session under the receiving workspace's
-// directory: pi resumes --session-id only from the current cwd's directory,
-// and would otherwise start an empty session with that id. A copy forks
+// directory and points its header there: pi resumes --session-id only from
+// the current cwd's directory (it would otherwise start an empty session
+// with that id), and reopens a session in its header's cwd. A copy forks
 // with --fork, which pi resolves across every directory, so its source
 // session stays put.
 func (p Pi) FinishReceive(_ context.Context, mc harness.MoveContext, _ string) error {
@@ -125,17 +130,113 @@ func (p Pi) FinishReceive(_ context.Context, mc harness.MoveContext, _ string) e
 	}
 	for _, rel := range rels {
 		src := filepath.Join(root, rel)
-		if filepath.Dir(src) == dest {
-			continue
+		landed := filepath.Join(dest, filepath.Base(src))
+		if src != landed {
+			if err := os.MkdirAll(dest, 0o700); err != nil {
+				return fmt.Errorf("pi: %w", err)
+			}
+			if err := os.Rename(src, landed); err != nil {
+				return fmt.Errorf("pi: re-homing session %s: %w", rel, err)
+			}
 		}
-		if err := os.MkdirAll(dest, 0o700); err != nil {
-			return fmt.Errorf("pi: %w", err)
-		}
-		if err := os.Rename(src, filepath.Join(dest, filepath.Base(src))); err != nil {
-			return fmt.Errorf("pi: re-homing session %s: %w", rel, err)
+		// Rewritten after the rename, so a receive cut short in between
+		// finishes on the next one.
+		if err := setSessionCwd(landed, cwd); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// setSessionCwd points a session file's header at cwd: pi (1.7.0) reopens a
+// session in its header's cwd, not where the file lives. The file is
+// replaced atomically (temp file + rename), keeping its mode; entries after
+// the header are copied through unchanged.
+func setSessionCwd(path, cwd string) (err error) {
+	f, err := os.Open(path) // #nosec G304 -- a session file leo just located in the session store
+	if err != nil {
+		return fmt.Errorf("pi: opening session %s: %w", path, err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("pi: %w", err)
+	}
+	r := bufio.NewReader(f)
+	line, err := r.ReadBytes('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("pi: reading session %s: %w", path, err)
+	}
+	header, err := sessionHeaderWithCwd(line, cwd)
+	if err != nil {
+		return fmt.Errorf("pi: session %s: %w", path, err)
+	}
+	if header == nil {
+		return nil
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return fmt.Errorf("pi: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	if err := writeSessionCopy(tmp, header, r, info.Mode().Perm()); err != nil {
+		return fmt.Errorf("pi: rewriting session %s: %w", path, err)
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return fmt.Errorf("pi: replacing session %s: %w", path, err)
+	}
+	return nil
+}
+
+// sessionHeaderWithCwd is line (a session header) with its cwd set, newline
+// terminated; nil when the header already names cwd.
+func sessionHeaderWithCwd(line []byte, cwd string) ([]byte, error) {
+	var header map[string]json.RawMessage
+	if err := json.Unmarshal(line, &header); err != nil {
+		return nil, fmt.Errorf("unreadable header: %w", err)
+	}
+	var kind, current string
+	_ = json.Unmarshal(header["type"], &kind)
+	if kind != "session" {
+		return nil, fmt.Errorf("first line is not a session header")
+	}
+	_ = json.Unmarshal(header["cwd"], &current)
+	if current == cwd {
+		return nil, nil
+	}
+	raw, err := json.Marshal(cwd)
+	if err != nil {
+		return nil, err
+	}
+	header["cwd"] = raw
+	out, err := json.Marshal(header)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, '\n'), nil
+}
+
+// writeSessionCopy writes header then the rest of r to tmp, syncs, closes
+// and sets mode.
+func writeSessionCopy(tmp *os.File, header []byte, r io.Reader, mode os.FileMode) error {
+	_, err := tmp.Write(header)
+	if err == nil {
+		_, err = io.Copy(tmp, r)
+	}
+	if err == nil {
+		err = tmp.Chmod(mode)
+	}
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // ForkArgs replaces any session flag with --fork src, pinning the fork's id

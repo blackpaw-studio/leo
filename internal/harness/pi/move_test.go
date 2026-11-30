@@ -2,9 +2,12 @@ package pi
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/blackpaw-studio/leo/internal/harness"
@@ -69,7 +72,11 @@ func TestSessionDirName(t *testing.T) {
 	}
 }
 
-// writeSession places a session file the way pi names it.
+// sessionBody is a session file's entries after its header.
+const sessionBody = `{"type":"model_change","id":"61b7f5d2","parentId":null,"provider":"fake","modelId":"echo"}` + "\n"
+
+// writeSession places a session file the way pi names it, its header
+// naming the source workspace.
 func writeSession(t *testing.T, root, cwdDir, id string) string {
 	t.Helper()
 	rel := filepath.Join("sessions", cwdDir, "2026-11-30T01-22-14-444Z_"+id+".jsonl")
@@ -77,7 +84,8 @@ func writeSession(t *testing.T, root, cwdDir, id string) string {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(`{"type":"session","id":"`+id+`"}`+"\n"), 0o600); err != nil {
+	header := `{"type":"session","version":3,"id":"` + id + `","timestamp":"2026-11-30T01:22:14.444Z","cwd":"/src/ws"}`
+	if err := os.WriteFile(path, []byte(header+"\n"+sessionBody), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return rel
@@ -122,6 +130,7 @@ func TestFinishReceiveRehomesAMovedSession(t *testing.T) {
 	if _, err := os.Stat(landed); err != nil {
 		t.Fatalf("session not under the receiving workspace: %v", err)
 	}
+	assertSessionCwd(t, landed, id, real)
 	if _, err := os.Stat(sent); !os.IsNotExist(err) {
 		t.Fatalf("a move must not leave a second copy of the session behind (stat err %v)", err)
 	}
@@ -151,4 +160,48 @@ func TestFinishReceiveLeavesACopysSourceSessionInPlace(t *testing.T) {
 	if _, err := os.Stat(sent); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// pi 1.7.0 reopens a session in its header's cwd, so a moved session's
+// header must name the receiving workspace, with its other fields and
+// entries intact.
+func assertSessionCwd(t *testing.T, path, id, cwd string) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, rest, _ := strings.Cut(string(b), "\n")
+	var header map[string]any
+	if err := json.Unmarshal([]byte(head), &header); err != nil {
+		t.Fatalf("header %q: %v", head, err)
+	}
+	want := map[string]any{"type": "session", "version": float64(3), "id": id, "timestamp": "2026-11-30T01:22:14.444Z", "cwd": cwd}
+	if !reflect.DeepEqual(header, want) {
+		t.Fatalf("header = %v, want %v", header, want)
+	}
+	if rest != sessionBody {
+		t.Fatalf("entries = %q, want %q", rest, sessionBody)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %v, %v; want 0600", info.Mode(), err)
+	}
+}
+
+// A receive cut short after the rename leaves the file in place with the
+// source's cwd; receiving again finishes the job.
+func TestFinishReceiveRewritesAnAlreadyRehomedSession(t *testing.T) {
+	root := t.TempDir()
+	ws := t.TempDir()
+	real, err := filepath.EvalSymlinks(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "01a22a0f-5141-76b2-bffc-6e779e1c7e71"
+	landed := filepath.Join(root, writeSession(t, root, sessionDirName(real), id))
+	mc := harness.MoveContext{Env: map[string]string{"PI_CODING_AGENT_DIR": root}, Workspace: ws, SessionIDs: []string{id}}
+	if err := (Pi{}).FinishReceive(context.Background(), mc, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	assertSessionCwd(t, landed, id, real)
 }
