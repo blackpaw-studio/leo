@@ -9,7 +9,10 @@ import (
 
 // Options carries the pi-specific launch settings. pi takes no
 // harness_options today; every field is runtime-only, filled by the caller.
-type Options struct{}
+type Options struct {
+	// Identity keys the launch's overlay agent dir (see launchIdentity).
+	Identity string
+}
 
 // DecodeOptions strictly decodes harness_options: pi accepts no keys, so any
 // key is an error. Keys are checked in sorted order for deterministic errors.
