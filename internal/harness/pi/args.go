@@ -44,11 +44,7 @@ func (p Pi) Args(spec harness.LaunchSpec) ([]string, error) {
 	if spec.Kind != harness.KindAgent && spec.Kind != harness.KindTask {
 		return nil, fmt.Errorf("pi: %s launches are not supported", spec.Kind)
 	}
-	identity, err := launchIdentity(spec, opts)
-	if err != nil {
-		return nil, err
-	}
-	overlay, err := overlayDir(identity)
+	overlay, _, err := launchOverlay(spec, opts)
 	if err != nil {
 		return nil, err
 	}

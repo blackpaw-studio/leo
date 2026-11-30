@@ -501,11 +501,13 @@ Setup:
 How leo hooks in:
 
 - **The overlay agent dir.** Every launch runs with
-  `--agent-dir <cache>/leo/pi/overlays/<identity>` (`agent-<name>`,
-  `task-<name>` or `dispatch-<id>`; `<cache>` is the OS user cache dir). The
-  overlay symlinks every entry of your agent dir (`$PI_CODING_AGENT_DIR`, else
-  `~/.pi/agent`, as the leo daemon sees it), so auth, models, settings,
-  extensions and sessions are yours, and adds a generated `mcp.json`: your
+  `--agent-dir <cache>/leo/pi/overlays/<identity>-<hash>` (`agent-<name>`,
+  `task-<name>` or `dispatch-<id>`, plus a hash of the agent dir it links;
+  `<cache>` is the OS user cache dir). The overlay symlinks every entry of
+  the agent dir the launch would use on its own (`$PI_CODING_AGENT_DIR`, else
+  `$HOME/.pi/agent`, read from the template's, task's and named environments'
+  `env:` over the daemon's), so auth, models, settings, extensions and
+  sessions are that account's, and adds a generated `mcp.json`: your
   servers plus leo's (`exposure: direct`), with leo's replacing any server of
   yours named `leo`. Leo never edits `~/.pi/agent/mcp.json`. Leo's entry
   carries no secrets: the server inherits its identity and token from pi's

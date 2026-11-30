@@ -32,15 +32,26 @@ type LeoMCPBridge struct {
 	ToolTimeout time.Duration
 }
 
-// userAgentDir is the user's own pi agent dir: PI_CODING_AGENT_DIR, else
-// ~/.pi/agent. A var so tests can redirect it.
-var userAgentDir = func() (string, error) {
-	if dir := os.Getenv("PI_CODING_AGENT_DIR"); dir != "" {
-		return dir, nil
+// userAgentDir is the pi agent dir a launch would use on its own, resolved
+// as pi does from the launch's env over the daemon's: PI_CODING_AGENT_DIR,
+// else $HOME/.pi/agent. env is LaunchSpec.Env, so a template, task or named
+// environment that points pi at another account is honoured.
+func userAgentDir(env map[string]string) (string, error) {
+	lookup := func(key string) string {
+		if v, ok := env[key]; ok {
+			return v
+		}
+		return os.Getenv(key)
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
+	if dir := lookup("PI_CODING_AGENT_DIR"); dir != "" {
+		return filepath.Clean(dir), nil
+	}
+	home := lookup("HOME")
+	if home == "" {
+		var err error
+		if home, err = os.UserHomeDir(); err != nil {
+			return "", err
+		}
 	}
 	return filepath.Join(home, ".pi", "agent"), nil
 }
@@ -49,11 +60,7 @@ var userAgentDir = func() (string, error) {
 // dir linked in, except mcp.json, which is generated (the user's servers plus
 // leo's; leo's alone for a read-only launch). The user's files are never
 // written. Idempotent: an unchanged mcp.json is not rewritten.
-func ensureOverlay(dir string, bridge *LeoMCPBridge, readOnly bool) error {
-	user, err := userAgentDir()
-	if err != nil {
-		return fmt.Errorf("pi: locating the pi agent dir: %w", err)
-	}
+func ensureOverlay(dir, user string, bridge *LeoMCPBridge, readOnly bool) error {
 	// Sessions must land in the user's dir (pi --resume finds them there),
 	// so the link needs a target even before the user's first pi run.
 	if err := os.MkdirAll(filepath.Join(user, "sessions"), 0o700); err != nil {

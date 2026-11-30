@@ -31,10 +31,12 @@ var cacheDir = func() (string, error) {
 // plainElement is an identity usable as a directory name as is.
 var plainElement = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-// overlayDir is the overlay agent dir for one launch identity: a direct child
-// of <cache>/overlays. An identity that is not a plain path element is
-// hex-encoded, so no name can escape the root or alias another.
-func overlayDir(identity string) (string, error) {
+// overlayDir is the overlay agent dir for one launch identity linking the
+// source agent dir: a direct child of <cache>/overlays. An identity that is
+// not a plain path element is hex-encoded, so no name can escape the root or
+// alias another; the source's hash keeps two launches with different agent
+// dirs (accounts) from ever sharing an overlay.
+func overlayDir(identity, source string) (string, error) {
 	root, err := cacheDir()
 	if err != nil {
 		return "", fmt.Errorf("pi: resolving cache dir: %w", err)
@@ -43,7 +45,23 @@ func overlayDir(identity string) (string, error) {
 	if !plainElement.MatchString(identity) {
 		name = "x-" + hex.EncodeToString([]byte(identity))
 	}
-	return filepath.Join(root, "overlays", name), nil
+	sum := sha256.Sum256([]byte(filepath.Clean(source)))
+	return filepath.Join(root, "overlays", fmt.Sprintf("%s-%x", name, sum[:6])), nil
+}
+
+// launchOverlay is spec's overlay dir and the user agent dir it links.
+func launchOverlay(spec harness.LaunchSpec, opts Options) (dir, source string, err error) {
+	identity, err := launchIdentity(spec, opts)
+	if err != nil {
+		return "", "", err
+	}
+	if source, err = userAgentDir(spec.Env); err != nil {
+		return "", "", fmt.Errorf("pi: locating the pi agent dir: %w", err)
+	}
+	if dir, err = overlayDir(identity, source); err != nil {
+		return "", "", err
+	}
+	return dir, source, nil
 }
 
 // extensionPath is content-addressed, so an upgraded leo never rewrites a

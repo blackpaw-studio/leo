@@ -138,7 +138,8 @@ func TestHeadlessPiChildGetsLeoMCPInItsOverlay(t *testing.T) {
 			dir = args[i+1]
 		}
 	}
-	if filepath.Base(dir) != "dispatch-"+id {
+	// Overlay names are <identity>-<hash of the agent dir they link>.
+	if !strings.HasPrefix(filepath.Base(dir), "dispatch-"+id+"-") {
 		t.Fatalf("--agent-dir = %q, want one keyed by dispatch-%s", dir, id)
 	}
 	mcp, err := os.ReadFile(filepath.Join(dir, "mcp.json"))
@@ -164,7 +165,7 @@ func TestHeadlessPiConsultGetsItsOwnOverlay(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	d.Wait(context.Background(), []string{started.ID}, 3*time.Second)
-	if !strings.Contains(strings.Join(args, " "), "/dispatch-"+started.ID+" ") {
+	if !strings.Contains(strings.Join(args, " "), "/dispatch-"+started.ID+"-") {
 		t.Fatalf("consult argv not keyed by its run id: %q", args)
 	}
 }

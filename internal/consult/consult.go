@@ -611,7 +611,7 @@ func (d *Dispatcher) Start(ctx context.Context, cfg *config.Config, req Request)
 		Kind: harness.KindTask, Name: req.Name, Model: model, Effort: req.Effort,
 		MaxTurns: cfg.TemplateMaxTurns(tmpl), Workspace: req.Cwd,
 		Prompt: requestPrompt(req), Options: decoded, Dispatched: true,
-		ReadOnly: readOnlyFor(rec),
+		ReadOnly: readOnlyFor(rec), Env: tmplEnv,
 	}
 	if spec.Name == "" {
 		spec.Name = "dispatch"

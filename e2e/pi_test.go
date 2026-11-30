@@ -24,9 +24,11 @@ import (
 
 // The pi e2e runs the real pi (skipped when it is missing or older than
 // 1.7.0) against fakeOpenAI, an OpenAI-compatible provider configured in a
-// throwaway agent dir. The daemon gets PI_CODING_AGENT_DIR pointing there,
-// so leo's overlays link it instead of the user's ~/.pi/agent, and pi runs
-// with PI_OFFLINE=1 so it never downloads fd or rg.
+// throwaway agent dir. Only the template or task env points
+// PI_CODING_AGENT_DIR there; the daemon's own points at an empty decoy (never
+// the user's ~/.pi/agent), so pi finds its model only when leo's overlay
+// links the launch env's agent dir. pi runs with PI_OFFLINE=1 so it never
+// downloads fd or rg.
 
 const piE2EModel = "fake/echo"
 
@@ -154,8 +156,19 @@ func cleanupPiOverlay(t *testing.T, identity func() string) {
 		if err != nil || identity() == "" {
 			return
 		}
-		_ = os.RemoveAll(filepath.Join(cache, "leo", "pi", "overlays", identity()))
+		// Overlay names carry a hash of the agent dir they link.
+		matches, _ := filepath.Glob(filepath.Join(cache, "leo", "pi", "overlays", identity()+"-*"))
+		for _, dir := range matches {
+			_ = os.RemoveAll(dir)
+		}
 	})
+}
+
+// piDecoyAgentDir is the daemon's own PI_CODING_AGENT_DIR: empty, so a
+// launch that linked it instead of its env's agent dir finds no model.
+func piDecoyAgentDir(t *testing.T) string {
+	t.Helper()
+	return mkTempE2EDir(t, "leo-e2e-pi-decoy-*")
 }
 
 func TestPiOneshotTask(t *testing.T) {
@@ -178,7 +191,7 @@ func TestPiOneshotTask(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stdout, stderr, code := runLeo(t, ws, []string{"PI_CODING_AGENT_DIR=" + agentDir}, "run", "pitask", "-c", cfgPath)
+	stdout, stderr, code := runLeo(t, ws, []string{"PI_CODING_AGENT_DIR=" + piDecoyAgentDir(t)}, "run", "pitask", "-c", cfgPath)
 	if code != 0 {
 		t.Fatalf("leo run exit=%d\nstdout=%s\nstderr=%s", code, stdout, stderr)
 	}
@@ -219,7 +232,7 @@ func TestPiAgentResumesItsSessionAfterRestart(t *testing.T) {
 	home := mkTempE2EDir(t, "leo-e2e-pi-home-*")
 	cleanupPiOverlay(t, func() string { return "agent-pi-e2e" })
 	s := newInteractiveE2EWithOptions(t, interactiveOptions{
-		daemonEnv: []string{"PI_CODING_AGENT_DIR=" + agentDir},
+		daemonEnv: []string{"PI_CODING_AGENT_DIR=" + piDecoyAgentDir(t)},
 		extraConfig: func(ws string) string {
 			return fmt.Sprintf("  piagent:\n    harness: pi\n    model: %s\n    workspace: %s\n%s", piE2EModel, ws, piEnvYAML("    ", agentDir, home))
 		},
@@ -260,7 +273,7 @@ func TestPiInteractiveDispatchReopens(t *testing.T) {
 	var repo, dispatchID string
 	cleanupPiOverlay(t, func() string { return "dispatch-" + dispatchID })
 	s := newInteractiveE2EWithOptions(t, interactiveOptions{
-		daemonEnv: []string{"PI_CODING_AGENT_DIR=" + agentDir},
+		daemonEnv: []string{"PI_CODING_AGENT_DIR=" + piDecoyAgentDir(t)},
 		extraConfig: func(ws string) string {
 			repo = filepath.Join(ws, "repo")
 			return fmt.Sprintf("  pidispatch:\n    harness: pi\n    model: %s\n    workspace: %s\n%s", piE2EModel, repo, piEnvYAML("    ", agentDir, home))

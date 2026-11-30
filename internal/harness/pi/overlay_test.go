@@ -30,6 +30,16 @@ func userDir(t *testing.T, files map[string]string) string {
 	return dir
 }
 
+// daemonAgentDir is the agent dir a launch with no env of its own links.
+func daemonAgentDir(t *testing.T) string {
+	t.Helper()
+	dir, err := userAgentDir(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 var testBridge = &LeoMCPBridge{Command: []string{"/bin/leo", "mcp-server"}, ToolTimeout: 32 * time.Minute}
 
 func agentSpec(opts Options) harness.LaunchSpec {
@@ -67,7 +77,7 @@ func TestEnvBuildsOverlayMergingUserServersWithLeo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Env: %v", err)
 	}
-	ov, _ := overlayDir("agent-scout")
+	ov, _ := overlayDir("agent-scout", daemonAgentDir(t))
 	got := readMCP(t, ov)
 	want := map[string]any{
 		"autoEnableCodemode": false,
@@ -128,7 +138,7 @@ func TestEnvOverlayCarriesNoSecrets(t *testing.T) {
 	if _, err := (Pi{}).Env(agentSpec(Options{LeoMCP: testBridge})); err != nil {
 		t.Fatal(err)
 	}
-	ov, _ := overlayDir("agent-scout")
+	ov, _ := overlayDir("agent-scout", daemonAgentDir(t))
 	b, _ := os.ReadFile(filepath.Join(ov, "mcp.json"))
 	if strings.Contains(string(b), "s3cr3t") || strings.Contains(string(b), "LEO_") {
 		t.Fatalf("overlay mcp.json carries identity or secrets: %s", b)
@@ -142,7 +152,7 @@ func TestEnvSecondRunIsANoOp(t *testing.T) {
 	if _, err := (Pi{}).Env(spec); err != nil {
 		t.Fatal(err)
 	}
-	ov, _ := overlayDir("agent-scout")
+	ov, _ := overlayDir("agent-scout", daemonAgentDir(t))
 	old := time.Now().Add(-time.Hour)
 	if err := os.Chtimes(filepath.Join(ov, "mcp.json"), old, old); err != nil {
 		t.Fatal(err)
@@ -161,7 +171,7 @@ func TestEnvMissingUserMCPGivesLeoOnly(t *testing.T) {
 	if _, err := (Pi{}).Env(agentSpec(Options{LeoMCP: testBridge})); err != nil {
 		t.Fatal(err)
 	}
-	ov, _ := overlayDir("agent-scout")
+	ov, _ := overlayDir("agent-scout", daemonAgentDir(t))
 	if got := readMCP(t, ov); !reflect.DeepEqual(got, map[string]any{"mcpServers": map[string]any{"leo": leoEntry()}}) {
 		t.Fatalf("got %#v", got)
 	}
@@ -186,7 +196,7 @@ func TestEnvReadOnlyOverlayIsLeoOnly(t *testing.T) {
 	if _, err := (Pi{}).Env(spec); err != nil {
 		t.Fatal(err)
 	}
-	ov, _ := overlayDir("dispatch-d-ro")
+	ov, _ := overlayDir("dispatch-d-ro", daemonAgentDir(t))
 	if got := readMCP(t, ov); !reflect.DeepEqual(got, map[string]any{"mcpServers": map[string]any{"leo": leoEntry()}}) {
 		t.Fatalf("got %#v", got)
 	}
@@ -200,7 +210,7 @@ func TestEnvWithoutBridgeKeepsUserServers(t *testing.T) {
 	if _, err := (Pi{}).Env(spec); err != nil {
 		t.Fatal(err)
 	}
-	ov, _ := overlayDir("dispatch-d-c")
+	ov, _ := overlayDir("dispatch-d-c", daemonAgentDir(t))
 	if got := readMCP(t, ov); !reflect.DeepEqual(got, map[string]any{"mcpServers": map[string]any{"fs": map[string]any{"command": "fs"}}}) {
 		t.Fatalf("got %#v", got)
 	}
@@ -223,7 +233,7 @@ func TestEnvRefreshesLinks(t *testing.T) {
 	if _, err := (Pi{}).Env(spec); err != nil {
 		t.Fatal(err)
 	}
-	ov, _ := overlayDir("agent-scout")
+	ov, _ := overlayDir("agent-scout", daemonAgentDir(t))
 	if _, err := os.Lstat(filepath.Join(ov, "old.json")); !os.IsNotExist(err) {
 		t.Errorf("stale link kept: %v", err)
 	}
@@ -256,5 +266,102 @@ func TestEnvTaskHasNoSessionFile(t *testing.T) {
 	}
 	if _, ok := env[EnvSessionFile]; ok {
 		t.Errorf("task env has %s", EnvSessionFile)
+	}
+}
+
+// agentDirArg is the --agent-dir a launch's argv points pi at.
+func agentDirArg(t *testing.T, spec harness.LaunchSpec) string {
+	t.Helper()
+	args, err := Pi{}.Args(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "--agent-dir" {
+			return args[i+1]
+		}
+	}
+	t.Fatalf("no --agent-dir in %q", args)
+	return ""
+}
+
+// accountDir is a pi agent dir holding one marker file.
+func accountDir(t *testing.T, dir string) string {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "auth.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// The overlay links the agent dir the launch's own env names (template,
+// task or named environments), as pi would resolve it, not the daemon's:
+// a multi-account setup must load each launch's auth, settings and sessions.
+func TestEnvLinksTheLaunchEnvsAgentDir(t *testing.T) {
+	useCacheDir(t)
+	userDir(t, map[string]string{"auth.json": `{}`}) // the daemon's own
+	acct := accountDir(t, filepath.Join(t.TempDir(), "acct-b"))
+	home := t.TempDir()
+	fromHome := accountDir(t, filepath.Join(home, ".pi", "agent"))
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"PI_CODING_AGENT_DIR", map[string]string{"PI_CODING_AGENT_DIR": acct}, acct},
+		{"PI_CODING_AGENT_DIR wins over HOME", map[string]string{"PI_CODING_AGENT_DIR": acct, "HOME": home}, acct},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := agentSpec(Options{LeoMCP: testBridge})
+			spec.Env = tc.env
+			if _, err := (Pi{}).Env(spec); err != nil {
+				t.Fatal(err)
+			}
+			ov := agentDirArg(t, spec)
+			if target, err := os.Readlink(filepath.Join(ov, "auth.json")); err != nil || target != filepath.Join(tc.want, "auth.json") {
+				t.Fatalf("auth.json -> %q (%v), want %q", target, err, filepath.Join(tc.want, "auth.json"))
+			}
+		})
+	}
+	t.Run("HOME", func(t *testing.T) {
+		t.Setenv("PI_CODING_AGENT_DIR", "")
+		spec := agentSpec(Options{LeoMCP: testBridge})
+		spec.Env = map[string]string{"HOME": home}
+		if _, err := (Pi{}).Env(spec); err != nil {
+			t.Fatal(err)
+		}
+		ov := agentDirArg(t, spec)
+		if target, err := os.Readlink(filepath.Join(ov, "auth.json")); err != nil || target != filepath.Join(fromHome, "auth.json") {
+			t.Fatalf("auth.json -> %q (%v), want %q", target, err, filepath.Join(fromHome, "auth.json"))
+		}
+	})
+}
+
+// Two launches of one identity from different agent dirs never share an
+// overlay, and a launch's argv and env agree on its overlay.
+func TestOverlayIsKeyedBySourceAgentDir(t *testing.T) {
+	useCacheDir(t)
+	userDir(t, map[string]string{"auth.json": `{}`})
+	a := accountDir(t, filepath.Join(t.TempDir(), "acct-a"))
+	b := accountDir(t, filepath.Join(t.TempDir(), "acct-b"))
+	specA, specB := agentSpec(Options{LeoMCP: testBridge}), agentSpec(Options{LeoMCP: testBridge})
+	specA.Env = map[string]string{"PI_CODING_AGENT_DIR": a}
+	specB.Env = map[string]string{"PI_CODING_AGENT_DIR": b}
+	ovA, ovB := agentDirArg(t, specA), agentDirArg(t, specB)
+	if ovA == ovB {
+		t.Fatalf("both launches use overlay %q", ovA)
+	}
+	env, err := (Pi{}).Env(specA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env[EnvSessionFile] != filepath.Join(ovA, sessionFileName) {
+		t.Fatalf("env session file %q is not in argv's overlay %q", env[EnvSessionFile], ovA)
+	}
+	if _, ok := LeoMCPConfigPath([]string{"--agent-dir", ovA}); !ok {
+		t.Fatalf("overlay %q is not recognised as leo's", ovA)
 	}
 }

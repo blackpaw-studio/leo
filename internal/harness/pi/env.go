@@ -19,15 +19,11 @@ func (Pi) Env(spec harness.LaunchSpec) (map[string]string, error) {
 	if !ok {
 		return nil, fmt.Errorf("pi: spec.Options is %T, want pi.Options", spec.Options)
 	}
-	identity, err := launchIdentity(spec, opts)
+	dir, source, err := launchOverlay(spec, opts)
 	if err != nil {
 		return nil, err
 	}
-	dir, err := overlayDir(identity)
-	if err != nil {
-		return nil, err
-	}
-	if err := ensureOverlay(dir, opts.LeoMCP, spec.ReadOnly != nil); err != nil {
+	if err := ensureOverlay(dir, source, opts.LeoMCP, spec.ReadOnly != nil); err != nil {
 		return nil, err
 	}
 	if spec.Kind != harness.KindAgent {

@@ -29,9 +29,15 @@ func TestArgs(t *testing.T) {
 	if !strings.HasPrefix(ext, root) {
 		t.Fatalf("extension path %q is not under the cache root %q", ext, root)
 	}
-	agentOv := filepath.Join(root, "overlays", "agent-scout")
-	taskOv := filepath.Join(root, "overlays", "task-nightly")
-	dispOv := filepath.Join(root, "overlays", "dispatch-d-1")
+	t.Setenv("PI_CODING_AGENT_DIR", "/users/a/.pi/agent")
+	ov := func(identity string) string {
+		dir, err := overlayDir(identity, "/users/a/.pi/agent")
+		if err != nil || filepath.Dir(dir) != filepath.Join(root, "overlays") {
+			t.Fatalf("overlayDir(%q) = %q, %v", identity, dir, err)
+		}
+		return dir
+	}
+	agentOv, taskOv, dispOv := ov("agent-scout"), ov("task-nightly"), ov("dispatch-d-1")
 	ro := &harness.ReadOnlySandbox{Workspaces: []string{"/w"}}
 	tests := []struct {
 		name string
@@ -126,7 +132,7 @@ func TestArgsErrors(t *testing.T) {
 func TestOverlayDirStaysUnderRoot(t *testing.T) {
 	root := useCacheDir(t)
 	for _, id := range []string{"agent-../../etc", "agent-a/b", "..", ".", "agent-ok"} {
-		dir, err := overlayDir(id)
+		dir, err := overlayDir(id, "/src/agent")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -134,8 +140,8 @@ func TestOverlayDirStaysUnderRoot(t *testing.T) {
 			t.Errorf("overlayDir(%q) = %q, want a direct child of %q", id, dir, filepath.Join(root, "overlays"))
 		}
 	}
-	a, _ := overlayDir("agent-a/b")
-	b, _ := overlayDir("agent-a_b")
+	a, _ := overlayDir("agent-a/b", "/src/agent")
+	b, _ := overlayDir("agent-a_b", "/src/agent")
 	if a == b {
 		t.Errorf("distinct identities share %q", a)
 	}

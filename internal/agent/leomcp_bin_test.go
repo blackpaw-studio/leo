@@ -27,7 +27,7 @@ func TestBuildTemplateArgsLaunchesInjectedLeoMCPBin(t *testing.T) {
 
 	t.Run("claude", func(t *testing.T) {
 		cfg := &config.Config{HomePath: t.TempDir()}
-		args, _ := BuildTemplateArgs(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "tok", mcp)
+		args, _ := BuildTemplateArgs(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "tok", mcp, nil)
 		if got := claudeMCPCommand(t, args); !reflect.DeepEqual(got, wantCommand) {
 			t.Errorf("claude leo MCP command = %q, want %q", got, wantCommand)
 		}
@@ -35,7 +35,7 @@ func TestBuildTemplateArgsLaunchesInjectedLeoMCPBin(t *testing.T) {
 
 	t.Run("codex", func(t *testing.T) {
 		cfg := &config.Config{HomePath: t.TempDir(), Defaults: config.DefaultsConfig{Harness: "codex"}}
-		args, _ := BuildTemplateArgs(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "tok", mcp)
+		args, _ := BuildTemplateArgs(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "tok", mcp, nil)
 		for _, want := range []string{
 			`mcp_servers.leo.command="/opt/my \"dev\" leo/bin/leo"`,
 			`mcp_servers.leo.args=["mcp-server"]`,
@@ -48,7 +48,7 @@ func TestBuildTemplateArgsLaunchesInjectedLeoMCPBin(t *testing.T) {
 
 	t.Run("opencode", func(t *testing.T) {
 		cfg := &config.Config{HomePath: t.TempDir(), Defaults: config.DefaultsConfig{Harness: "opencode"}}
-		_, env := BuildTemplateArgs(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "tok", mcp)
+		_, env := BuildTemplateArgs(cfg, config.TemplateConfig{}, "agent-x", "/tmp/ws", "", "tok", mcp, nil)
 		var parsed struct {
 			MCP struct {
 				Leo struct {

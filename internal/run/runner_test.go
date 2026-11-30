@@ -178,7 +178,7 @@ func TestBuildArgs(t *testing.T) {
 
 	cfg := makeTestConfig(dir, true)
 	task := config.TaskConfig{Model: "opus", MaxTurns: 20}
-	args, _ := buildArgs(cfg, task, "mytask", "test prompt", "", nil, leomcp.Server{})
+	args, _ := buildArgs(cfg, task, "mytask", "test prompt", "", nil, nil, leomcp.Server{})
 
 	argsStr := strings.Join(args, " ")
 
@@ -212,7 +212,7 @@ func TestBuildArgsWithoutBypassPermissions(t *testing.T) {
 	dir := t.TempDir()
 	cfg := makeTestConfig(dir, false)
 
-	args, _ := buildArgs(cfg, config.TaskConfig{}, "mytask", "test prompt", "", nil, leomcp.Server{})
+	args, _ := buildArgs(cfg, config.TaskConfig{}, "mytask", "test prompt", "", nil, nil, leomcp.Server{})
 	argsStr := strings.Join(args, " ")
 
 	if strings.Contains(argsStr, "--dangerously-skip-permissions") {
@@ -231,7 +231,7 @@ func TestBuildArgsWithoutMCPConfig(t *testing.T) {
 
 	cfg := makeTestConfig(dir, false)
 
-	args, _ := buildArgs(cfg, config.TaskConfig{}, "mytask", "test prompt", "", nil, leomcp.Server{})
+	args, _ := buildArgs(cfg, config.TaskConfig{}, "mytask", "test prompt", "", nil, nil, leomcp.Server{})
 	argsStr := strings.Join(args, " ")
 
 	for i := 0; i < len(args)-1; i++ {
@@ -251,7 +251,7 @@ func TestBuildArgsWithSessionID(t *testing.T) {
 	dir := t.TempDir()
 	cfg := makeTestConfig(dir, false)
 
-	args, _ := buildArgs(cfg, config.TaskConfig{}, "mytask", "test prompt", "session-abc-123", nil, leomcp.Server{})
+	args, _ := buildArgs(cfg, config.TaskConfig{}, "mytask", "test prompt", "session-abc-123", nil, nil, leomcp.Server{})
 	argsStr := strings.Join(args, " ")
 
 	if !strings.Contains(argsStr, "--resume session-abc-123") {
@@ -263,7 +263,7 @@ func TestBuildArgsWithoutSessionID(t *testing.T) {
 	dir := t.TempDir()
 	cfg := makeTestConfig(dir, false)
 
-	args, _ := buildArgs(cfg, config.TaskConfig{}, "mytask", "test prompt", "", nil, leomcp.Server{})
+	args, _ := buildArgs(cfg, config.TaskConfig{}, "mytask", "test prompt", "", nil, nil, leomcp.Server{})
 	argsStr := strings.Join(args, " ")
 
 	if strings.Contains(argsStr, "--resume") {
@@ -284,7 +284,7 @@ func TestBuildArgsIncludesDevChannels(t *testing.T) {
 		},
 	}
 
-	args, _ := buildArgs(cfg, task, "mytask", "test prompt", "", nil, leomcp.Server{})
+	args, _ := buildArgs(cfg, task, "mytask", "test prompt", "", nil, nil, leomcp.Server{})
 
 	count := 0
 	for i, a := range args {
@@ -926,7 +926,7 @@ func TestRunConcurrencyGuard(t *testing.T) {
 
 func TestBuildArgsInjectsMessagingAwareness(t *testing.T) {
 	cfg := &config.Config{HomePath: t.TempDir(), Web: config.WebConfig{Enabled: true}}
-	args, _ := buildArgs(cfg, config.TaskConfig{}, "mytask", "do the thing", "sess-1", nil, leomcp.Server{})
+	args, _ := buildArgs(cfg, config.TaskConfig{}, "mytask", "do the thing", "sess-1", nil, nil, leomcp.Server{})
 
 	found := false
 	for i := 0; i < len(args)-1; i++ {
@@ -1022,7 +1022,7 @@ func TestBuildArgsWiresLeoMCPWithoutToken(t *testing.T) {
 	// No api.token file written.
 
 	leoEnv := leoMCPEnv(cfg, "mytask", "")
-	args, _ := buildArgs(cfg, config.TaskConfig{}, "mytask", "do the thing", "", leoEnv, leomcp.Server{})
+	args, _ := buildArgs(cfg, config.TaskConfig{}, "mytask", "do the thing", "", leoEnv, nil, leomcp.Server{})
 	found := false
 	for i, a := range args {
 		if a == "--mcp-config" && i+1 < len(args) && strings.HasSuffix(args[i+1], "leo-mcp.json") {
@@ -1043,7 +1043,7 @@ func TestBuildArgsIncludesLeoMCPWithToken(t *testing.T) {
 	os.WriteFile(filepath.Join(cfg.StatePath(), "agent.token"), []byte("tok123"), 0600)
 
 	leoEnv := leoMCPEnv(cfg, "mytask", "")
-	args, _ := buildArgs(cfg, config.TaskConfig{}, "mytask", "do the thing", "", leoEnv, leomcp.Server{})
+	args, _ := buildArgs(cfg, config.TaskConfig{}, "mytask", "do the thing", "", leoEnv, nil, leomcp.Server{})
 	found := false
 	for i, a := range args {
 		if a == "--mcp-config" && i+1 < len(args) && strings.HasSuffix(args[i+1], "leo-mcp.json") {
@@ -2368,11 +2368,11 @@ func TestBuildArgsMCPServersIsIgnoredWithNotice(t *testing.T) {
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 
-	want, _ := buildArgs(cfg, plain, "mytask", "p", "", nil, leomcp.Server{})
+	want, _ := buildArgs(cfg, plain, "mytask", "p", "", nil, nil, leomcp.Server{})
 	if strings.Contains(logs.String(), "mcp_servers") {
 		t.Fatalf("no list, no notice: %q", logs.String())
 	}
-	got, _ := buildArgs(cfg, withServers, "mytask", "p", "", nil, leomcp.Server{})
+	got, _ := buildArgs(cfg, withServers, "mytask", "p", "", nil, nil, leomcp.Server{})
 
 	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
 		t.Fatalf("mcp_servers changed task argv:\n got %q\nwant %q", got, want)
