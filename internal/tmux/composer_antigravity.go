@@ -22,9 +22,10 @@ const (
 // agyModeHint is the placeholder signed-in agy shows on an untouched
 // composer row, naming the agent mode ("Auto mode: edits & safe commands
 // auto-approved (shift+tab to cycle)"; plan and accept-edits word it
-// differently, default mode shows none). Fixtures:
-// testdata/antigravity_live_*.txt.
-var agyModeHint = regexp.MustCompile(`^[A-Z][A-Za-z-]* mode: .+ \(shift\+tab to cycle\)$`)
+// differently, default mode shows none). A pane narrower than the hint gets
+// it cut short with "..." (seen at every width from 66 down to 20 columns),
+// so the hint ends in either. Fixtures: testdata/antigravity_live_*.txt.
+var agyModeHint = regexp.MustCompile(`^[A-Z][A-Za-z-]* mode: .*(\(shift\+tab to cycle\)|\.\.\.)$`)
 
 // agyComposer finds agy's live composer: rows between the last two rules,
 // opening with the prompt glyph, with at most one status line under the
@@ -83,12 +84,15 @@ func agyComposerAt(capture string) (rows []string, footer string, above []string
 	return rows, footer, above, true
 }
 
-// isAgyModeHint reports whether the composer holds only agy's mode hint:
-// one row of the hint's shape under the idle footer. agy drops that footer
-// while the composer holds a draft, so typed text that reads like the hint
-// stays a draft.
+// isAgyModeHint reports whether the composer holds only agy's mode hint,
+// on one row or wrapped over several, under the idle footer. agy drops that
+// footer while the composer holds a draft, so typed text that reads like the
+// hint stays a draft.
 func isAgyModeHint(rows []string, footer string) bool {
-	return len(rows) == 1 && strings.HasPrefix(footer, agyIdleFooter) && agyModeHint.MatchString(agyComposerText(rows))
+	if !strings.HasPrefix(footer, agyIdleFooter) {
+		return false
+	}
+	return agyModeHint.MatchString(strings.Join(strings.Fields(agyComposerText(rows)), " "))
 }
 
 // agyInterruptedMarker opens the line agy prints where an Escape cut a turn

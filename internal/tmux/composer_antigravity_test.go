@@ -162,6 +162,13 @@ func TestAntigravityModePlaceholderReadsEmpty(t *testing.T) {
 		{"live_typed", ComposerDraft, InputEmpty, false},
 		{"live_busy", ComposerBusy, InputEmpty, false},
 		{"live_interrupted", ComposerEmpty, InputEmpty, true},
+		// Narrow panes (a dispatch split into the caller's window) get the
+		// hint truncated with "...", at every width tried from 66 down to 20.
+		{"live_idle_w50", ComposerEmpty, InputEmpty, false},
+		{"live_idle_w40", ComposerEmpty, InputEmpty, false},
+		{"live_idle_w20", ComposerEmpty, InputEmpty, false},
+		// The readiness probe typed over the hint replaces it.
+		{"live_probe", ComposerDraft, InputHasContent, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.fixture, func(t *testing.T) {
@@ -191,7 +198,12 @@ func TestAntigravityModePlaceholderReadsEmpty(t *testing.T) {
 	if got := AntigravityComposerClassifier(typed); got != ComposerDraft {
 		t.Fatalf("hint-shaped draft = %s, want draft", got)
 	}
-	// The hint shape alone is not enough: a second row makes it a draft.
+	// A hint wrapped over several rows is still the hint.
+	wrapped := strings.Replace(idle, hint, "> Auto mode: edits & safe commands\n  auto-approved (shift+tab to cycle)", 1)
+	if got := AntigravityComposerClassifier(wrapped); got != ComposerEmpty {
+		t.Fatalf("wrapped hint = %s, want empty", got)
+	}
+	// The hint shape alone is not enough: text after it makes it a draft.
 	twoRows := strings.Replace(idle, hint, hint+"\n  more", 1)
 	if got := AntigravityComposerClassifier(twoRows); got != ComposerDraft {
 		t.Fatalf("two-row draft = %s, want draft", got)
