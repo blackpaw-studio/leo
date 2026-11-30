@@ -127,6 +127,9 @@ func (d *Dispatcher) continueHeadless(cfg *config.Config, rec Record, message st
 	if err != nil {
 		return SendResult{}, fmt.Errorf("building %s resume env: %w", h.Name(), err)
 	}
+	if err := prepareHeadlessFn(h, tmplEnv, d.LeoMCP.Executable()); err != nil {
+		return SendResult{}, err
+	}
 
 	// A continuation makes a finished run live again, so a nested one passes
 	// the same depth and descendant admission as a start, atomically with
