@@ -106,3 +106,18 @@ func liveRev(t *testing.T, h *apiHarness) string {
 	}
 	return rev
 }
+
+func TestProfileAddActivatesOnlyWhenItCreatesTheBlock(t *testing.T) {
+	created := newNoDelegationHarness(t, noDelegationYAML)
+	wantStatus(t, created.do(http.MethodPost, "/config/delegation/profiles", liveRev(t, created), map[string]any{"name": "first"}), http.StatusCreated)
+	if got := created.loadConfig().Delegation.ActiveProfile; got != "first" {
+		t.Errorf("created block: active_profile = %q, want first", got)
+	}
+
+	existing := newAPIHarness(t) // fixture already has active_profile: fast
+	wantStatus(t, existing.do(http.MethodPost, "/config/delegation/profiles", liveRev(t, existing), map[string]any{"name": "extra"}), http.StatusCreated)
+	d := existing.loadConfig().Delegation
+	if d.ActiveProfile != "fast" || !hasProfile(d, "extra") {
+		t.Errorf("existing block: active_profile = %q, profiles = %v; want fast kept and extra added", d.ActiveProfile, d.Profiles)
+	}
+}
