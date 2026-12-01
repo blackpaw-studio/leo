@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/blackpaw-studio/leo/internal/config"
@@ -119,5 +120,26 @@ func TestProfileAddActivatesOnlyWhenItCreatesTheBlock(t *testing.T) {
 	d := existing.loadConfig().Delegation
 	if d.ActiveProfile != "fast" || !hasProfile(d, "extra") {
 		t.Errorf("existing block: active_profile = %q, profiles = %v; want fast kept and extra added", d.ActiveProfile, d.Profiles)
+	}
+}
+
+// Creating the block must leave the rest of the file as the user wrote it.
+func TestProfileAddKeepsCommentsAndUnknownKeysOutsideTheNewBlock(t *testing.T) {
+	const src = "# my leo config\n# keep this header\ndefaults:\n  model: sonnet   # trailing note\nx-desktop:\n  window: wide\n  tabs: [a, b]\ntemplates:\n  coder:\n    model: opus\n"
+	h := newNoDelegationHarness(t, src)
+	wantStatus(t, h.do(http.MethodPost, "/config/delegation/profiles", liveRev(t, h), map[string]any{"name": "p"}), http.StatusCreated)
+	got, err := os.ReadFile(h.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(got), src) {
+		t.Fatalf("file outside the new block changed:\n%s", got)
+	}
+	tail := strings.TrimPrefix(string(got), src)
+	if !strings.HasPrefix(tail, "delegation:\n") {
+		t.Errorf("new block not appended as a top-level key:\n%s", tail)
+	}
+	if h.loadConfig().Delegation.ActiveProfile != "p" {
+		t.Error("block not loadable")
 	}
 }

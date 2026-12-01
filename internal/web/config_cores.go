@@ -38,6 +38,9 @@ type mutateOpts struct {
 	IfMatch string
 	// Scope maps Validate messages to the edited resource's fields.
 	Scope validationScope
+	// Save, when non-nil, replaces config.Save as the persistence step (for
+	// writes that must leave the rest of the file byte-identical).
+	Save func(path string, cfg *config.Config) error
 	// Flag, when non-nil, is raised after a successful save.
 	Flag *atomic.Bool
 	// AfterSave runs under the lock once leo.yaml is written, before the reload.
@@ -86,7 +89,11 @@ func (c *ConfigService) Mutate(opts mutateOpts, apply func(*config.Config) error
 		}
 		return WriteResult{}, errInvalid("", err.Error())
 	}
-	if err := config.Save(c.configPath, cfg); err != nil {
+	save := opts.Save
+	if save == nil {
+		save = config.Save
+	}
+	if err := save(c.configPath, cfg); err != nil {
 		if ce := ownedByLead(err); ce != nil {
 			return WriteResult{}, ce
 		}
