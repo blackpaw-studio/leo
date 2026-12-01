@@ -43,7 +43,7 @@
           }
         ],
         "recent_consults": [],
-        "revision": "sha256:35558a391c9de291af7d87c2d9d933415d85c20c97bd7e2ef0cd64010c199c4a",
+        "revision": "sha256:247d0eea57aea0a8e2fdb01f2efc09c2bb4080a35d1ae401ef92934b569477e1",
         "roles": [
           {
             "declared": true,
@@ -71,7 +71,7 @@
         "agents": true,
         "service": true
       },
-      "revision": "sha256:35558a391c9de291af7d87c2d9d933415d85c20c97bd7e2ef0cd64010c199c4a"
+      "revision": "sha256:247d0eea57aea0a8e2fdb01f2efc09c2bb4080a35d1ae401ef92934b569477e1"
     },
     "ok": true
   },

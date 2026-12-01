@@ -347,7 +347,10 @@ func saveFollower(path string, view *Config) error {
 	} else if same {
 		return nil
 	}
-	if err := writeConfigFile(path, data, false); err != nil {
+	if data, err = patchLeo(path, view, data); err != nil {
+		return fmt.Errorf("patching config: %w", err)
+	}
+	if err := writeLeo(path, view, data); err != nil {
 		return fmt.Errorf("writing config: %w", err)
 	}
 	fl.leoBytes = slices.Clone(data)

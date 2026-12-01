@@ -7,7 +7,7 @@
           "model": "opus"
         },
         "name": "weekly",
-        "revision": "sha256:ea6d7e1c64b699254c08ad0f01de97dde5c7e703f7ec0a17a65d07b8d44c194f",
+        "revision": "sha256:e552a24b521efb5e89d8e91a59e66a59b711c8b59037d8628c43545e1f0de8b7",
         "values": {
           "channels": [],
           "dev_channels": [],
@@ -38,7 +38,7 @@
         "agents": true,
         "service": true
       },
-      "revision": "sha256:ea6d7e1c64b699254c08ad0f01de97dde5c7e703f7ec0a17a65d07b8d44c194f"
+      "revision": "sha256:e552a24b521efb5e89d8e91a59e66a59b711c8b59037d8628c43545e1f0de8b7"
     },
     "ok": true
   },

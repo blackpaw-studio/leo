@@ -48,7 +48,14 @@ func fileOwner(fi os.FileInfo) (uid, gid int, ok bool) {
 // The mode is 0600, or with keepMode the existing target's permission bits
 // (a shared templates file in a repo checkout is usually 0644); a new file is
 // 0600 either way.
-func writeFileAtomicWith(path string, data []byte, keepMode bool) (err error) {
+func writeFileAtomicWith(path string, data []byte, keepMode bool) error {
+	return writeFileAtomicChecked(path, data, keepMode, nil)
+}
+
+// writeFileAtomicChecked is writeFileAtomicWith with check, when non-nil, run
+// after the temp file is written and before it is renamed over path; an
+// error from it leaves path untouched.
+func writeFileAtomicChecked(path string, data []byte, keepMode bool, check func() error) (err error) {
 	target, err := resolveWriteTarget(path)
 	if err != nil {
 		return err
@@ -79,8 +86,13 @@ func writeFileAtomicWith(path string, data []byte, keepMode bool) (err error) {
 		_ = tmp.Close()
 		return err
 	}
-	if err := writeTemp(tmp, data); err != nil {
+	if err = writeTemp(tmp, data); err != nil {
 		return err
+	}
+	if check != nil {
+		if err = check(); err != nil {
+			return err
+		}
 	}
 	if err = os.Rename(tmp.Name(), target); err != nil {
 		return fmt.Errorf("installing config: %w", err)

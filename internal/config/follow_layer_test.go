@@ -248,6 +248,7 @@ func TestNoFollowLoadIsUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg.origin = nil // where Load read the file, which a plain parse does not record
 	if !reflect.DeepEqual(cfg, want) {
 		t.Fatalf("Load without follow differs from a plain parse:\n got %#v\nwant %#v", cfg, want)
 	}
