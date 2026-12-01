@@ -181,3 +181,49 @@ func withoutEntry(s, name string) string {
 	}
 	return strings.Join(out, "")
 }
+
+// Re-running setup over an existing leo.yaml rewrites it from the loaded
+// config: every section, comment and unread key it had survives, and the
+// default assistant is added only when missing.
+func TestSetupRerunKeepsTheExistingConfig(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "leo.yaml")
+	const existingYAML = `# hand-maintained
+defaults:
+  model: opus
+  max_turns: 9
+future_section: {a: 1}
+templates:
+  coding: # mine
+    model: sonnet
+    remote_control: true
+environments:
+  base:
+    A: "1"
+delegation:
+  roles:
+    coder:
+      use_for: writing code
+tasks: {}
+`
+	if err := os.WriteFile(path, []byte(existingYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	existing, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := buildConfig(filepath.Join(home, "workspace"), existing)
+	cfg.HomePath = home
+	if err := config.Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	got, _ := os.ReadFile(path)
+	want := strings.Replace(existingYAML, "    remote_control: true\n",
+		"    remote_control: true\n  assistant:\n    workspace: "+filepath.Join(home, "workspace")+"\n    harness_options:\n      remote_control: true\n", 1)
+	if string(got) != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
