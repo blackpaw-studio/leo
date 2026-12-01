@@ -86,11 +86,11 @@ func writeFileAtomicChecked(path string, data []byte, keepMode bool, check func(
 		_ = tmp.Close()
 		return err
 	}
-	if err = writeTemp(tmp, data); err != nil {
+	if err := writeTemp(tmp, data); err != nil {
 		return err
 	}
 	if check != nil {
-		if err = check(); err != nil {
+		if err := check(); err != nil {
 			return err
 		}
 	}
