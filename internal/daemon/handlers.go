@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -18,6 +19,16 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 		return false
 	}
 	return true
+}
+
+// writeSaveError reports a failed config.Save: 409 when leo.yaml changed on
+// disk since this handler loaded it (the caller retries), else 500.
+func writeSaveError(w http.ResponseWriter, err error) {
+	status := http.StatusInternalServerError
+	if errors.Is(err, config.ErrConfigChanged) {
+		status = http.StatusConflict
+	}
+	writeError(w, status, fmt.Sprintf("saving config: %v", err))
 }
 
 func (s *Server) handleTaskAdd(w http.ResponseWriter, r *http.Request) {
@@ -62,7 +73,7 @@ func (s *Server) handleTaskAdd(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := config.Save(s.configPath, cfg); err != nil {
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("saving config: %v", err))
+		writeSaveError(w, err)
 		return
 	}
 
@@ -91,7 +102,7 @@ func (s *Server) handleTaskRemove(w http.ResponseWriter, r *http.Request) {
 	delete(cfg.Tasks, req.Name)
 
 	if err := config.Save(s.configPath, cfg); err != nil {
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("saving config: %v", err))
+		writeSaveError(w, err)
 		return
 	}
 
@@ -130,7 +141,7 @@ func (s *Server) setTaskEnabled(w http.ResponseWriter, r *http.Request, enabled 
 	cfg.Tasks[req.Name] = task
 
 	if err := config.Save(s.configPath, cfg); err != nil {
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("saving config: %v", err))
+		writeSaveError(w, err)
 		return
 	}
 
