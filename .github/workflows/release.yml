@@ -119,7 +119,7 @@ jobs:
             echo "::error::no checksum for leo_${version}_darwin_universal.tar.gz in dist/checksums.txt"
             exit 1
           fi
-          gh api repos/blackpaw-studio/leoterm/dispatches \
+          gh api repos/blackpaw-studio/leo-app/dispatches \
             -f event_type=leo-release \
             -f "client_payload[version]=${version}" \
             -f "client_payload[sha256]=${sha256}"
