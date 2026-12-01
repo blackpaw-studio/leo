@@ -93,7 +93,7 @@ func (s *Server) handleAPIAgentSpawn(w http.ResponseWriter, r *http.Request) {
 	// Choosing the directory an agent runs in is an operator decision, the
 	// same line the config API draws for template workspaces: an agent token
 	// (which also passes /api/* auth) must not point a spawn at, say, ~/.ssh.
-	if req.Workspace != "" && !s.isOperatorBearer(extractBearer(r.Header.Get("Authorization"))) {
+	if req.Workspace != "" && !s.isOperator(r) {
 		writeJSON(w, http.StatusForbidden, apiResponse{Error: "workspace requires the operator token", Code: codeWorkspaceRequiresOperator})
 		return
 	}

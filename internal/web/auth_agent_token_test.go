@@ -265,3 +265,30 @@ func TestSpawnWorkspaceNeedsOperatorToken(t *testing.T) {
 		t.Errorf("v1 route with operator token: %d %s", w.Code, w.Body.String())
 	}
 }
+
+// A trusted proxy's SSO identity is an operator too; an agent token behind the
+// same proxy is not.
+func TestSpawnWorkspaceAcceptsSSOOperatorNotAgentToken(t *testing.T) {
+	s := newTokenSplitServer(t, func(o *Options) { o.TrustedProxies = []string{"10.0.0.0/8"} })
+	const body = `{"template":"coding","workspace":"/tmp"}`
+	post := func(token string, sso bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/agent/spawn", strings.NewReader(body))
+		req.Host = testHost
+		if sso {
+			req.RemoteAddr = "10.1.2.3:1234"
+			req.Header.Set("Remote-User", "alice")
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		s.httpServer.Handler.ServeHTTP(w, req)
+		return w
+	}
+	if w := post("", true); w.Code != http.StatusOK {
+		t.Errorf("SSO operator + workspace: %d %s", w.Code, w.Body.String())
+	}
+	if w := post(testAgentToken, false); w.Code != http.StatusForbidden {
+		t.Errorf("agent token + workspace: %d %s", w.Code, w.Body.String())
+	}
+}
