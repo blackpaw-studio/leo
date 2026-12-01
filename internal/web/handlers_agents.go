@@ -90,6 +90,14 @@ func (s *Server) handleAPIAgentSpawn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Choosing the directory an agent runs in is an operator decision, the
+	// same line the config API draws for template workspaces: an agent token
+	// (which also passes /api/* auth) must not point a spawn at, say, ~/.ssh.
+	if req.Workspace != "" && !s.isOperatorBearer(extractBearer(r.Header.Get("Authorization"))) {
+		writeJSON(w, http.StatusForbidden, apiResponse{Error: "workspace requires the operator token", Code: codeWorkspaceRequiresOperator})
+		return
+	}
+
 	rec, err := s.agentSvc.Spawn(r.Context(), agent.SpawnSpec{
 		Template: req.Template,
 		Repo:     req.Repo,
@@ -596,6 +604,10 @@ const (
 	codeUnknownTemplate     = "unknown_template"
 	codeInvalidEnvironments = "invalid_environments"
 	codeInvalidName         = "invalid_name"
+
+	// codeWorkspaceRequiresOperator: a spawn named a workspace without the
+	// operator token.
+	codeWorkspaceRequiresOperator = "workspace_requires_operator"
 	// codeInvalidLeadEntry: the template or environment comes from a follow
 	// lead and is unusable on this host; the message carries the reason.
 	codeInvalidLeadEntry = "invalid_lead_entry"
