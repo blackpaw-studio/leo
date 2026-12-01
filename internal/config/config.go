@@ -1110,8 +1110,10 @@ func (c *Config) expandPaths() {
 //
 // A config loaded from path is saved as a patch of that file: only the
 // entries it changed are rewritten, so comments, keys this version does not
-// read and ~ paths elsewhere survive (patchDocument). If the file changed on
-// disk since the load, Save writes nothing and returns ErrConfigChanged.
+// read and ~ paths elsewhere survive (patchDocument). A save that would not
+// change the file skips the write, but still makes a broader mode 0600. If
+// the file changed on disk since the load, Save writes nothing and returns
+// ErrConfigChanged.
 func Save(path string, cfg *Config) error {
 	if err := cfg.CheckLeadOwnership(); err != nil {
 		return err

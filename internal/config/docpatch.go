@@ -73,20 +73,40 @@ func loadedBase(path string, leoBytes []byte, view *Config) ([]byte, error) {
 }
 
 // writeLeo writes data to path, refusing with ErrConfigChanged when the file
-// is no longer the one cfg was loaded from, and skipping a write that would
-// not change it.
+// is no longer the one cfg was loaded from. A write that would not change
+// the file is skipped, but a mode broader than 0600 is still tightened.
 func writeLeo(path string, cfg *Config, data []byte) error {
 	o := cfg.originFor(path)
 	if o == nil {
 		return writeConfigFile(path, data, false)
 	}
 	if bytes.Equal(data, o.bytes) {
-		return nil
+		return tightenMode(path)
 	}
 	if err := writeConfigFileChecked(path, data, false, unchangedSince(path, o.bytes)); err != nil {
 		return err
 	}
 	o.bytes = bytes.Clone(data)
+	return nil
+}
+
+// tightenMode makes an existing config file 0600 when its mode is broader,
+// as a rewrite would: leo.yaml can hold env secrets. A symlink's target is
+// changed; a missing file is left alone.
+func tightenMode(path string) error {
+	fi, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspecting config file: %w", err)
+	}
+	if fi.Mode().Perm()&^0o600 == 0 {
+		return nil
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		return fmt.Errorf("tightening config permissions: %w", err)
+	}
 	return nil
 }
 

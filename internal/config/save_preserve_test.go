@@ -282,3 +282,34 @@ func TestSaveFirstEntryInAnEmptyFlowMappingIsBlockStyle(t *testing.T) {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+// A save that changes nothing skips the write but still tightens a
+// broader-than-0600 leo.yaml: it can hold env secrets.
+func TestUnchangedSaveTightensFileMode(t *testing.T) {
+	cases := []struct {
+		name string
+		path func(t *testing.T) string
+	}{
+		{"plain", func(t *testing.T) string { return writePreserveFixture(t, preserveYAML) }},
+		{"follower", func(t *testing.T) string { return followerOnDisk(t, saveLeadYAML, saveLocalYAML) }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := tc.path(t)
+			if err := os.Chmod(path, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			before := readFile(t, path)
+			if got := mustSave(t, path, mustLoad(t, path)); got != before {
+				t.Errorf("unchanged save rewrote the file:\n%s", got)
+			}
+			fi, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := fi.Mode().Perm(); got != 0o600 {
+				t.Errorf("mode = %o, want 600", got)
+			}
+		})
+	}
+}
