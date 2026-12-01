@@ -216,7 +216,7 @@ func merge3(orig, base, fresh *yaml.Node, recursed map[*yaml.Node]bool) *yaml.No
 			changed = true
 			continue
 		case b != nil && nodesEqual(b, f):
-		case val.Kind == yaml.MappingNode && f.Kind == yaml.MappingNode && (b == nil || b.Kind == yaml.MappingNode):
+		case mergeable(val) && f.Kind == yaml.MappingNode && (b == nil || b.Kind == yaml.MappingNode):
 			if m := merge3(val, b, f, recursed); m != val {
 				changed = true
 				recursed[m] = true
@@ -243,6 +243,13 @@ func merge3(orig, base, fresh *yaml.Node, recursed map[*yaml.Node]bool) *yaml.No
 		return orig
 	}
 	return &out
+}
+
+// mergeable reports whether a changed original value is merged key by key.
+// An empty flow mapping (the `tasks: {}` the struct writes) is replaced, so
+// its first entries come out in block style.
+func mergeable(n *yaml.Node) bool {
+	return n.Kind == yaml.MappingNode && (len(n.Content) > 0 || n.Style&yaml.FlowStyle == 0)
 }
 
 // mappingIndex maps a mapping's keys to their values; nil-safe.

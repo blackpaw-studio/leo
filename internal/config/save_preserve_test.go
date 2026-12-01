@@ -268,3 +268,17 @@ func TestFollowerSaveKeepsCommentsAndUnknownKeys(t *testing.T) {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+// The `tasks: {}` the struct always writes grows into a block mapping, not a
+// one-line flow one.
+func TestSaveFirstEntryInAnEmptyFlowMappingIsBlockStyle(t *testing.T) {
+	path := writePreserveFixture(t, "defaults:\n  model: sonnet\n  max_turns: 15\ntasks: {}\n")
+	cfg := mustLoad(t, path)
+	cfg.Tasks["hb"] = TaskConfig{Schedule: "0 * * * *", PromptFile: "hb.md"}
+
+	got := mustSave(t, path, cfg)
+	want := "defaults:\n  model: sonnet\n  max_turns: 15\ntasks:\n  hb:\n    schedule: 0 * * * *\n    prompt_file: hb.md\n    enabled: false\n"
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
