@@ -71,19 +71,30 @@ func (s *Server) handleAPIAgentSpawn(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Template string            `json:"template"`
-		Repo     string            `json:"repo"`
-		Name     string            `json:"name,omitempty"`
-		Branch   string            `json:"branch,omitempty"`
-		Base     string            `json:"base,omitempty"`
-		Prompt   string            `json:"prompt,omitempty"`
-		Env      map[string]string `json:"env,omitempty"`
+		Template string `json:"template"`
+		Repo     string `json:"repo"`
+		// Workspace is an absolute local directory to run in (no template
+		// workspace is created); incompatible with repo.
+		Workspace string            `json:"workspace,omitempty"`
+		Name      string            `json:"name,omitempty"`
+		Branch    string            `json:"branch,omitempty"`
+		Base      string            `json:"base,omitempty"`
+		Prompt    string            `json:"prompt,omitempty"`
+		Env       map[string]string `json:"env,omitempty"`
 		// Environments overrides the template's named environments for this
 		// agent only.
 		Environments []string `json:"environments,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, apiResponse{Error: fmt.Sprintf("invalid request: %v", err)})
+		return
+	}
+
+	// Choosing the directory an agent runs in is an operator decision, the
+	// same line the config API draws for template workspaces: an agent token
+	// (which also passes /api/* auth) must not point a spawn at, say, ~/.ssh.
+	if req.Workspace != "" && !s.isOperator(r) {
+		writeJSON(w, http.StatusForbidden, apiResponse{Error: "workspace requires the operator token", Code: codeWorkspaceRequiresOperator})
 		return
 	}
 
@@ -96,6 +107,7 @@ func (s *Server) handleAPIAgentSpawn(w http.ResponseWriter, r *http.Request) {
 		Prompt:   req.Prompt,
 		Env:      req.Env,
 
+		Workspace:    req.Workspace,
 		Environments: req.Environments,
 	})
 	if err != nil {
@@ -592,6 +604,10 @@ const (
 	codeUnknownTemplate     = "unknown_template"
 	codeInvalidEnvironments = "invalid_environments"
 	codeInvalidName         = "invalid_name"
+
+	// codeWorkspaceRequiresOperator: a spawn named a workspace without the
+	// operator token.
+	codeWorkspaceRequiresOperator = "workspace_requires_operator"
 	// codeInvalidLeadEntry: the template or environment comes from a follow
 	// lead and is unusable on this host; the message carries the reason.
 	codeInvalidLeadEntry = "invalid_lead_entry"
@@ -609,8 +625,11 @@ func ClassifyEnvironmentError(err error) (int, string) {
 		bound       *agent.PersistentTaskError
 		mismatch    *agent.HarnessMismatchError
 		invalidLead *config.InvalidEntryError
+		badWS       *agent.WorkspaceError
 	)
 	switch {
+	case errors.As(err, &badWS):
+		return http.StatusBadRequest, badWS.Code
 	case errors.As(err, &invalidLead):
 		return http.StatusBadRequest, codeInvalidLeadEntry
 	case errors.As(err, &unknown):

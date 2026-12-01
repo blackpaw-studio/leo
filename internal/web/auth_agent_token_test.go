@@ -231,3 +231,64 @@ func TestAgentCallableBrowserPath(t *testing.T) {
 		}
 	}
 }
+
+func postSpawn(t *testing.T, s *Server, path, token, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req.Host = testHost
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	s.httpServer.Handler.ServeHTTP(w, req)
+	return w
+}
+
+// An agent token must not choose where a spawned agent runs: that is the
+// operator's call, the same line the config API draws for template workspaces.
+func TestSpawnWorkspaceNeedsOperatorToken(t *testing.T) {
+	s := newTokenSplitServer(t)
+	const withWS = `{"template":"coding","workspace":"/tmp"}`
+
+	w := postSpawn(t, s, "/api/agent/spawn", testAgentToken, withWS)
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"code":"workspace_requires_operator"`) {
+		t.Errorf("agent token + workspace: %d %s", w.Code, w.Body.String())
+	}
+	if w := postSpawn(t, s, "/api/agent/spawn", testAPIToken, withWS); w.Code != http.StatusOK {
+		t.Errorf("operator token + workspace: %d %s", w.Code, w.Body.String())
+	}
+	if w := postSpawn(t, s, "/api/agent/spawn", testAgentToken, `{"template":"coding"}`); w.Code != http.StatusOK {
+		t.Errorf("agent token without workspace: %d %s", w.Code, w.Body.String())
+	}
+	if w := postSpawn(t, s, "/api/v1/agents/spawn", testAgentToken, withWS); w.Code != http.StatusForbidden {
+		t.Errorf("v1 route with agent token: %d", w.Code)
+	}
+	if w := postSpawn(t, s, "/api/v1/agents/spawn", testAPIToken, withWS); w.Code != http.StatusOK {
+		t.Errorf("v1 route with operator token: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// A trusted proxy's SSO identity is an operator too; an agent token behind the
+// same proxy is not.
+func TestSpawnWorkspaceAcceptsSSOOperatorNotAgentToken(t *testing.T) {
+	s := newTokenSplitServer(t, func(o *Options) { o.TrustedProxies = []string{"10.0.0.0/8"} })
+	const body = `{"template":"coding","workspace":"/tmp"}`
+	post := func(token string, sso bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/agent/spawn", strings.NewReader(body))
+		req.Host = testHost
+		if sso {
+			req.RemoteAddr = "10.1.2.3:1234"
+			req.Header.Set("Remote-User", "alice")
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		s.httpServer.Handler.ServeHTTP(w, req)
+		return w
+	}
+	if w := post("", true); w.Code != http.StatusOK {
+		t.Errorf("SSO operator + workspace: %d %s", w.Code, w.Body.String())
+	}
+	if w := post(testAgentToken, false); w.Code != http.StatusForbidden {
+		t.Errorf("agent token + workspace: %d %s", w.Code, w.Body.String())
+	}
+}

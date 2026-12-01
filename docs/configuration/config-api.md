@@ -176,8 +176,11 @@ Tasks `/tasks[/{name}]`, Environments `/config/environments`, Delegation
 Delegation is a grid (profile × role), not a form, so it has its own routes
 under `/config/delegation`. All writes need `If-Match` and answer with the
 usual write body whose `item` is the refreshed document. With no `delegation:`
-block, reads answer `configured: false` and writes are 404
-`delegation_not_configured`.
+block, reads answer `configured: false` and every write is 404
+`delegation_not_configured`, except `POST /config/delegation/profiles`, which
+creates the block (`profiles: {<name>: {roles: {}}}`, `active_profile: <name>`,
+`enabled` left absent, meaning on) and answers 201. The usual `If-Match` rules
+apply to that creating write, so a stale revision is 409 `revision_mismatch`.
 
 | Request | Body |
 |---------|------|
@@ -191,7 +194,7 @@ block, reads answer `configured: false` and writes are 404
 | `POST /config/delegation/roles` | `{name, template}` (201) |
 | `POST /config/delegation/roles/{r}/rename` | `{new_name}` |
 | `DELETE /config/delegation/roles/{r}` | |
-| `POST /config/delegation/profiles` | `{name}` (201) |
+| `POST /config/delegation/profiles` | `{name}` (201); creates the `delegation:` block when absent |
 | `POST /config/delegation/profiles/{p}/rename` | `{new_name}` |
 | `POST /config/delegation/profiles/{p}/duplicate` | `{new_name}` (201) |
 | `DELETE /config/delegation/profiles/{p}` | |

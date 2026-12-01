@@ -183,14 +183,28 @@ func deleteRole(name string) delegationMutator {
 	})
 }
 
+// addProfile adds an empty profile. It is the one delegation write that works
+// without a delegation block: it creates the block with the new profile active
+// (enabled stays absent, which means on).
 func addProfile(name string) delegationMutator {
-	return withDelegation(func(_ *config.Config, d *config.DelegationConfig) error {
+	return func(cfg *config.Config) error {
+		if cfg.Delegation == nil {
+			if !validEntityName(name) {
+				return errInvalid("name", entityNameError)
+			}
+			cfg.Delegation = &config.DelegationConfig{
+				ActiveProfile: name,
+				Profiles:      map[string]config.Profile{name: {Roles: map[string]config.RoleTarget{}}},
+			}
+			return nil
+		}
+		d := cfg.Delegation
 		if err := checkNewDelegationName("name", "profile", name, hasProfile(d, name)); err != nil {
 			return err
 		}
 		d.Profiles[name] = config.Profile{Roles: map[string]config.RoleTarget{}}
 		return nil
-	})
+	}
 }
 
 func renameProfile(old, name string) delegationMutator {

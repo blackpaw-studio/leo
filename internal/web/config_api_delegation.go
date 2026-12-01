@@ -126,13 +126,18 @@ func (c *ConfigService) readDelegation() (DelegationDocument, error) {
 // delegationWrite runs mut as one revision-gated write and answers with the
 // refreshed delegation document as the item.
 func (c *ConfigService) delegationWrite(w http.ResponseWriter, r *http.Request, status int, scope validationScope, mut delegationMutator) {
+	c.delegationWriteWith(w, r, status, scope, mut, nil)
+}
+
+// delegationWriteWith is delegationWrite with an optional persistence step.
+func (c *ConfigService) delegationWriteWith(w http.ResponseWriter, r *http.Request, status int, scope validationScope, mut delegationMutator, save func(string, *config.Config) error) {
 	ifMatch, err := ifMatchOf(r)
 	if err != nil {
 		writeConfigError(w, err)
 		return
 	}
 	scope.Resource = "delegation"
-	result, err := c.Mutate(mutateOpts{IfMatch: ifMatch, Scope: scope, Item: func(cfg *config.Config, rev string) any {
+	result, err := c.Mutate(mutateOpts{IfMatch: ifMatch, Scope: scope, Save: save, Item: func(cfg *config.Config, rev string) any {
 		return c.buildDelegationDocument(cfg, rev)
 	}}, mut)
 	if err != nil {
@@ -313,7 +318,19 @@ func (c *ConfigService) handleDelegationProfileAddAPI(w http.ResponseWriter, r *
 	if !ok {
 		return
 	}
-	c.delegationWrite(w, r, http.StatusCreated, validationScope{}, addProfile(body.Name))
+	// Creating the block appends just that block; every other write (and an
+	// add into an existing block) goes through the normal save.
+	created := false
+	add := addProfile(body.Name)
+	c.delegationWriteWith(w, r, http.StatusCreated, validationScope{}, func(cfg *config.Config) error {
+		created = cfg.Delegation == nil
+		return add(cfg)
+	}, func(path string, cfg *config.Config) error {
+		if created {
+			return config.SaveNewDelegation(path, cfg)
+		}
+		return config.Save(path, cfg)
+	})
 }
 
 func (c *ConfigService) handleDelegationProfileRenameAPI(w http.ResponseWriter, r *http.Request) {

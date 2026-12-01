@@ -69,7 +69,10 @@ type TaskNameRequest struct {
 type AgentSpawnRequest struct {
 	Template string `json:"template"`
 	Repo     string `json:"repo"`
-	Name     string `json:"name,omitempty"`
+	// Workspace is an absolute local directory the agent runs in, instead of
+	// a template workspace. Incompatible with Repo, Branch and FromAgent.
+	Workspace string `json:"workspace,omitempty"`
+	Name      string `json:"name,omitempty"`
 	// FromAgent, when set, derives the spawn from an existing agent's record
 	// (template, repo, env inherited; its workspace is the git canonical).
 	// Requires Branch; Template and Repo must be empty.

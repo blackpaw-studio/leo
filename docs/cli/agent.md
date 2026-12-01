@@ -10,6 +10,7 @@ leo agent spawn <template>                                         # spawn the t
 leo agent spawn <template> --repo <owner/repo>                     # spawn from a template
 leo agent spawn <template> --repo <name> --name <n>                # spawn with a custom name
 leo agent spawn <template> --repo <owner/repo> --worktree <branch> # spawn into a dedicated git worktree
+leo agent spawn <template> --workspace /abs/path                  # spawn in an existing local folder
 leo agent worktree <agent> <branch>                                # spawn a worktree agent branched off an existing agent
 leo agent attach <name> [--cc] [--dispatch-placement P]           # attach to the agent's tmux session
 leo agent shell [--] <name>                                        # login shell in the agent's workspace
@@ -102,6 +103,12 @@ leo agent spawn coding --repo my-app --name scratch
 `--name` overrides the auto-derived name (the template name for a repo-less spawn, `leo-<template>-<repo>` otherwise). When the agent already exists, Leo appends a numeric suffix (`-2`, `-3`, …) so repeated spawns never collide.
 
 #### Worktree Spawns
+
+### Local folder
+
+`--workspace <dir>` runs the agent in an existing local directory (a git repo or not) instead of the template's workspace. The path must be absolute and an existing directory; symlinks are resolved. It cannot be combined with a repo or `--worktree`. The folder is yours: Leo never creates it, and deleting the agent never removes it.
+
+Over HTTP the same field is `workspace` on `POST /api/agent/spawn`, `POST /api/v1/agents/spawn` and the socket's `POST /agents/spawn`. A bad value is `400` with code `invalid_workspace`; combining it with `repo`, `branch` or `from_agent` is `400` `workspace_with_repo`. The record keeps the resolved path, so restart, resume and daemon restore reuse it.
 
 Pass `--worktree <branch>` to isolate the agent in its own git worktree instead of sharing a single clone:
 

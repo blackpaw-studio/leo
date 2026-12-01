@@ -199,7 +199,7 @@ func listStatus(r agent.Record) string {
 // --- spawn ---
 
 func newAgentSpawnCmd() *cobra.Command {
-	var host, repo, name, branch, base, prompt, idleSuspend string
+	var host, repo, name, branch, base, prompt, idleSuspend, workspace string
 	var envPairs, environments []string
 	var reuseOwner, attachExisting, asJSON bool
 	cmd := &cobra.Command{
@@ -242,6 +242,9 @@ unless --attach-existing or --reuse-owner is set. Flags override the prompt:
 				}
 				repo = args[1]
 			}
+			if workspace != "" && (repo != "" || branch != "") {
+				return fmt.Errorf("--workspace cannot be combined with a repo or --worktree")
+			}
 			if reuseOwner && attachExisting {
 				return fmt.Errorf("--reuse-owner and --attach-existing are mutually exclusive")
 			}
@@ -268,6 +271,9 @@ unless --attach-existing or --reuse-owner is set. Flags override the prompt:
 				extra := []string{"spawn", template}
 				if repo != "" {
 					extra = append(extra, "--repo", repo)
+				}
+				if workspace != "" {
+					extra = append(extra, "--workspace", workspace)
 				}
 				if asJSON {
 					extra = append(extra, "--json")
@@ -371,6 +377,7 @@ unless --attach-existing or --reuse-owner is set. Flags override the prompt:
 			rec, err := daemon.AgentSpawn(cmd.Context(), cfg.HomePath, daemon.AgentSpawnRequest{
 				Template:     template,
 				Repo:         repo,
+				Workspace:    workspace,
 				Name:         name,
 				Branch:       branch,
 				Base:         base,
@@ -399,6 +406,7 @@ unless --attach-existing or --reuse-owner is set. Flags override the prompt:
 	addHostFlag(cmd, &host)
 	cmd.Flags().BoolVar(&asJSON, "json", false, "output the spawned agent record as JSON")
 	cmd.Flags().StringVar(&repo, "repo", "", "owner/repo to clone, or plain name for template workspace")
+	cmd.Flags().StringVar(&workspace, "workspace", "", "absolute local directory to run in (git repo or not); incompatible with a repo or --worktree")
 	cmd.Flags().StringVar(&name, "name", "", "override the derived agent name")
 	cmd.Flags().StringVar(&branch, "worktree", "", "create a dedicated git worktree on this branch (requires owner/repo)")
 	cmd.Flags().StringVar(&base, "base", "", "base ref for new branches (defaults to origin HEAD)")
