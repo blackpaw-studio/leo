@@ -71,13 +71,16 @@ func (s *Server) handleAPIAgentSpawn(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Template string            `json:"template"`
-		Repo     string            `json:"repo"`
-		Name     string            `json:"name,omitempty"`
-		Branch   string            `json:"branch,omitempty"`
-		Base     string            `json:"base,omitempty"`
-		Prompt   string            `json:"prompt,omitempty"`
-		Env      map[string]string `json:"env,omitempty"`
+		Template string `json:"template"`
+		Repo     string `json:"repo"`
+		// Workspace is an absolute local directory to run in (no template
+		// workspace is created); incompatible with repo.
+		Workspace string            `json:"workspace,omitempty"`
+		Name      string            `json:"name,omitempty"`
+		Branch    string            `json:"branch,omitempty"`
+		Base      string            `json:"base,omitempty"`
+		Prompt    string            `json:"prompt,omitempty"`
+		Env       map[string]string `json:"env,omitempty"`
 		// Environments overrides the template's named environments for this
 		// agent only.
 		Environments []string `json:"environments,omitempty"`
@@ -96,6 +99,7 @@ func (s *Server) handleAPIAgentSpawn(w http.ResponseWriter, r *http.Request) {
 		Prompt:   req.Prompt,
 		Env:      req.Env,
 
+		Workspace:    req.Workspace,
 		Environments: req.Environments,
 	})
 	if err != nil {
@@ -609,8 +613,11 @@ func ClassifyEnvironmentError(err error) (int, string) {
 		bound       *agent.PersistentTaskError
 		mismatch    *agent.HarnessMismatchError
 		invalidLead *config.InvalidEntryError
+		badWS       *agent.WorkspaceError
 	)
 	switch {
+	case errors.As(err, &badWS):
+		return http.StatusBadRequest, badWS.Code
 	case errors.As(err, &invalidLead):
 		return http.StatusBadRequest, codeInvalidLeadEntry
 	case errors.As(err, &unknown):

@@ -273,10 +273,16 @@ type SpawnSpec struct {
 	// workspace, or in <shared agents root>/<agent name> when the template has
 	// no dedicated workspace — never in the shared root itself.
 	// Branch (worktree mode) requires a non-empty owner/repo.
-	Repo   string
-	Name   string // optional — overrides the derived agent name
-	Branch string // optional — when non-empty, spawn in a dedicated worktree on this branch
-	Base   string // optional — base ref for new branches (defaults to origin HEAD)
+	Repo string
+	// Workspace, when non-empty, is an absolute local directory (git repo or
+	// not) the agent runs in instead of any template workspace. It is
+	// validated and symlink-resolved by Spawn, persisted on the record, and
+	// never created or removed by leo. Incompatible with Repo, Branch and
+	// FromAgent.
+	Workspace string
+	Name      string // optional — overrides the derived agent name
+	Branch    string // optional — when non-empty, spawn in a dedicated worktree on this branch
+	Base      string // optional — base ref for new branches (defaults to origin HEAD)
 	// FromAgent, when non-empty, derives the spawn from an existing agent's
 	// record: template and env are inherited, and the source workspace (or
 	// canonical, for worktree sources) becomes the git canonical. Requires
@@ -601,6 +607,16 @@ func (m *Manager) Spawn(ctx context.Context, spec SpawnSpec) (Record, error) {
 	if len(spec.Environments) == 0 {
 		spec.Environments = nil // empty means "no override", never "no environments"
 	}
+	if spec.Workspace != "" {
+		if spec.Repo != "" || spec.Branch != "" || spec.FromAgent != "" {
+			return Record{}, &WorkspaceError{Code: CodeWorkspaceWithRepo, Message: "workspace cannot be combined with repo, branch or from_agent"}
+		}
+		resolved, err := ResolveLocalWorkspace(spec.Workspace)
+		if err != nil {
+			return Record{}, err
+		}
+		spec.Workspace = resolved
+	}
 	if spec.FromAgent != "" {
 		if spec.Repo != "" {
 			return Record{}, fmt.Errorf("from-agent spawn derives the repo from the source agent; do not set it")
@@ -738,9 +754,12 @@ func (m *Manager) spawnShared(cfg *config.Config, tmpl config.TemplateConfig, sp
 		return Record{}, err
 	}
 
-	workspace, _, err := ResolveWorkspace(tmpl, spec.Template, spec.Repo, agentName)
-	if err != nil {
-		return Record{}, err
+	workspace := spec.Workspace // already validated by Spawn
+	if workspace == "" {
+		workspace, _, err = ResolveWorkspace(tmpl, spec.Template, spec.Repo, agentName)
+		if err != nil {
+			return Record{}, err
+		}
 	}
 	// Backstop for every spawn path (repo ".", explicit overrides, ...). Only
 	// spawns are refused; restore/start of existing records are untouched.

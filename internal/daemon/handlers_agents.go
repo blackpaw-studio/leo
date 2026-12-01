@@ -59,6 +59,7 @@ func (s *Server) handleAgentSpawn(w http.ResponseWriter, r *http.Request) {
 		Template:     req.Template,
 		FromAgent:    req.FromAgent,
 		Repo:         req.Repo,
+		Workspace:    req.Workspace,
 		Name:         req.Name,
 		Branch:       req.Branch,
 		Base:         req.Base,

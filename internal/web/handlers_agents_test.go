@@ -961,3 +961,26 @@ func TestAgentsPageShowsTheBridge(t *testing.T) {
 func (m *mockAgentService) MovedErr(name string) error {
 	return m.movedErrs[name]
 }
+
+func TestAPIAgentSpawnPassesWorkspaceThrough(t *testing.T) {
+	s, _, svc := newTestServerWithAgents(t)
+	req := httptest.NewRequest("POST", "/api/agent/spawn", strings.NewReader(`{"template":"coding","workspace":"/srv/proj"}`))
+	w := httptest.NewRecorder()
+	s.httpServer.Handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || svc.spawnSpec.Workspace != "/srv/proj" || svc.spawnSpec.Repo != "" {
+		t.Fatalf("code=%d spec=%+v body=%s", w.Code, svc.spawnSpec, w.Body.String())
+	}
+}
+
+func TestAPIAgentSpawnBadWorkspaceIs400WithCode(t *testing.T) {
+	for _, code := range []string{agent.CodeInvalidWorkspace, agent.CodeWorkspaceWithRepo} {
+		s, _, svc := newTestServerWithAgents(t)
+		svc.spawnErr = &agent.WorkspaceError{Code: code, Message: "nope"}
+		req := httptest.NewRequest("POST", "/api/agent/spawn", strings.NewReader(`{"template":"coding","workspace":"x"}`))
+		w := httptest.NewRecorder()
+		s.httpServer.Handler.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"code":"`+code+`"`) {
+			t.Errorf("%s: code=%d body=%s", code, w.Code, w.Body.String())
+		}
+	}
+}

@@ -82,3 +82,29 @@ func TestResponseErrorClaudeNotFoundRoundTrips(t *testing.T) {
 		t.Errorf("err = %v, want errors.Is agent.ErrClaudeNotFound", err)
 	}
 }
+
+func TestAgentSpawnHandlerWorkspace(t *testing.T) {
+	mgr := &fakeAgentManager{}
+	_, client := startTestServerWithAgent(t, mgr)
+	body, _ := json.Marshal(AgentSpawnRequest{Template: "coding", Workspace: "/srv/proj"})
+	resp, err := client.Post("http://localhost/agents/spawn", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || mgr.lastSpawn.Workspace != "/srv/proj" {
+		t.Fatalf("status=%d spec=%+v", resp.StatusCode, mgr.lastSpawn)
+	}
+
+	mgr.spawnErr = &agent.WorkspaceError{Code: agent.CodeInvalidWorkspace, Message: "workspace \"x\" does not exist"}
+	resp, err = client.Post("http://localhost/agents/spawn", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var env Response
+	_ = json.NewDecoder(resp.Body).Decode(&env)
+	if resp.StatusCode != http.StatusBadRequest || env.Code != agent.CodeInvalidWorkspace {
+		t.Errorf("status=%d code=%q, want 400 %q", resp.StatusCode, env.Code, agent.CodeInvalidWorkspace)
+	}
+}
