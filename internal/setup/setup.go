@@ -234,35 +234,47 @@ func DefaultConfig(leoHome string) *config.Config {
 }
 
 func buildConfig(workspace string, existing *config.Config) *config.Config {
-	cfg := &config.Config{
+	if existing != nil {
+		return rebuildConfig(workspace, existing)
+	}
+	return &config.Config{
 		Defaults: config.DefaultsConfig{
 			Model:    config.DefaultModel,
 			MaxTurns: config.DefaultMaxTurns,
 		},
-		Templates: map[string]config.TemplateConfig{
-			"assistant": {
-				Workspace:      workspace,
-				HarnessOptions: map[string]any{"remote_control": true},
-			},
-		},
-		Tasks: make(map[string]config.TaskConfig),
+		Templates: map[string]config.TemplateConfig{"assistant": defaultAssistant(workspace)},
+		Tasks:     make(map[string]config.TaskConfig),
 	}
+}
 
-	if existing != nil {
-		cfg.Defaults = existing.Defaults
-		cfg.Web = existing.Web
-		cfg.Client = existing.Client
-		cfg.Client.Hosts = maps.Clone(existing.Client.Hosts)
-		cfg.InheritTemplatesFile(existing)
-		cfg.InheritFollow(existing)
-		for k, v := range existing.Templates {
-			cfg.Templates[k] = v
-		}
-		for k, v := range existing.Tasks {
-			cfg.Tasks[k] = v
-		}
+// rebuildConfig is a re-run over an existing config: all of it is kept,
+// including every section setup does not ask about and what Load recorded
+// (the shared templates file, the follow layer, the file it came from, so
+// Save patches that file), and the default assistant is added only when
+// missing. The maps setup may add to are copied, so existing is not changed.
+func rebuildConfig(workspace string, existing *config.Config) *config.Config {
+	cfg := *existing
+	cfg.Client.Hosts = maps.Clone(existing.Client.Hosts)
+	cfg.Templates = maps.Clone(existing.Templates)
+	if cfg.Templates == nil {
+		cfg.Templates = map[string]config.TemplateConfig{}
 	}
-	return cfg
+	if _, ok := cfg.Templates["assistant"]; !ok {
+		cfg.Templates["assistant"] = defaultAssistant(workspace)
+	}
+	cfg.Tasks = maps.Clone(existing.Tasks)
+	if cfg.Tasks == nil {
+		cfg.Tasks = make(map[string]config.TaskConfig)
+	}
+	return &cfg
+}
+
+// defaultAssistant is the template a fresh install starts with.
+func defaultAssistant(workspace string) config.TemplateConfig {
+	return config.TemplateConfig{
+		Workspace:      workspace,
+		HarnessOptions: map[string]any{"remote_control": true},
+	}
 }
 
 // promptDaemonInstall offers to install/reinstall the OS-level autostart

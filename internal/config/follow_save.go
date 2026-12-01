@@ -335,7 +335,7 @@ func (fl *followLayer) snapshotLoaded(c *Config) {
 
 // saveFollower writes a follower's leo.yaml without a templates_file,
 // skipping the write when the local view matches the file as loaded, so a
-// no-op save leaves leo.yaml byte-identical.
+// no-op save leaves leo.yaml byte-identical (its mode is still made 0600).
 func saveFollower(path string, view *Config) error {
 	fl := view.follow
 	data, err := marshalLocal(view)
@@ -345,9 +345,12 @@ func saveFollower(path string, view *Config) error {
 	if same, err := sameAsLoaded(path, fl.leoBytes, view, data); err != nil {
 		return err
 	} else if same {
-		return nil
+		return tightenMode(path)
 	}
-	if err := writeConfigFile(path, data, false); err != nil {
+	if data, err = patchLeo(path, view, data); err != nil {
+		return fmt.Errorf("patching config: %w", err)
+	}
+	if err := writeLeo(path, view, data); err != nil {
 		return fmt.Errorf("writing config: %w", err)
 	}
 	fl.leoBytes = slices.Clone(data)

@@ -2,7 +2,7 @@
   "body": {
     "data": {
       "item": {
-        "revision": "sha256:2ceb5403b1042fdfd29c9489e630f2a70b8f49e5fddd37956f67416ac31807ca",
+        "revision": "sha256:8501e729b999c30901d7722f2964c2703d24777cf89aa9abd62f7af7799e3d31",
         "values": {
           "allowed_hosts": [],
           "bind": "",
@@ -16,7 +16,7 @@
         "agents": true,
         "service": true
       },
-      "revision": "sha256:2ceb5403b1042fdfd29c9489e630f2a70b8f49e5fddd37956f67416ac31807ca"
+      "revision": "sha256:8501e729b999c30901d7722f2964c2703d24777cf89aa9abd62f7af7799e3d31"
     },
     "ok": true
   },

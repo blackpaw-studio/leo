@@ -22,10 +22,10 @@ Every response uses the standard envelope `{"ok", "data", "error", "code",
 
 ## Revisions and concurrency
 
-Writes **rewrite `leo.yaml` from the parsed config**: comments, key order and
-keys leo does not know are not preserved (the web UI's saves do the same).
-Anyone who hand-annotates the file should edit it in an editor, not through
-the API.
+Writes **patch `leo.yaml`**: only the entries a write changes are rewritten.
+Comments, blank lines, key order, `~` paths and keys leo does not read stay
+as written everywhere else; comments inside a rewritten value may not. The
+web UI, the daemon socket and the CLI all save this way.
 
 `leo.yaml` is the single source of truth and edits can come from the
 browser, the CLI or an editor. Every read returns the file's **revision**,
@@ -35,7 +35,7 @@ Every write must send it back in `If-Match`:
 | Status | Meaning |
 |--------|---------|
 | 428 `revision_required` | no `If-Match` header; nothing was written |
-| 409 `revision_mismatch` | the file changed since the read; the body's `data.revision` is the current one. Re-read, re-apply, retry |
+| 409 `revision_mismatch` | the file changed since the read, or another process wrote it while this write was applied; the body's `data.revision` is the current one. Re-read, re-apply, retry |
 | 200 / 201 | written; the body carries the new revision |
 
 When `templates_file` is set the revision covers both `leo.yaml` and the shared templates file, so a change to either (a `git pull`, say) invalidates a stale `If-Match`. On a [follower](follow-lead.md) it also covers the lead cache, so a pull that changes the lead layer does the same.

@@ -97,6 +97,11 @@ func (c *ConfigService) Mutate(opts mutateOpts, apply func(*config.Config) error
 		if ce := ownedByLead(err); ce != nil {
 			return WriteResult{}, ce
 		}
+		if errors.Is(err, config.ErrConfigChanged) {
+			// Written by another process since the load above: the
+			// caller re-reads and retries, as for a stale If-Match.
+			return WriteResult{}, errConflict(c.currentRevision(rev))
+		}
 		return WriteResult{}, errInvalid("", fmt.Sprintf("Failed to save: %v", err))
 	}
 	if opts.AfterSave != nil {

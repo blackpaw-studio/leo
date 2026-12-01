@@ -5,7 +5,7 @@
         "effective_harness": "claude",
         "inherited": {},
         "name": "coder2",
-        "revision": "sha256:55bdac3497efddcec27322ef97a2bab0e12d421e313b70bc2ee360f7d40267db",
+        "revision": "sha256:6a4f2e075c235365e39fe17374a7a9d656dcdf64aa9410d4f065d98be98a3244",
         "values": {
           "add_dirs": [],
           "channels": [],
@@ -45,7 +45,7 @@
         "agents": true,
         "service": true
       },
-      "revision": "sha256:55bdac3497efddcec27322ef97a2bab0e12d421e313b70bc2ee360f7d40267db"
+      "revision": "sha256:6a4f2e075c235365e39fe17374a7a9d656dcdf64aa9410d4f065d98be98a3244"
     },
     "ok": true
   },

@@ -145,6 +145,9 @@ type Config struct {
 	// localEmpties holds, on a follower's local view only, the empty
 	// defaults and delegation keys that marshaling would drop.
 	localEmpties *localEmpties
+	// origin is the leo.yaml this config was loaded from; nil for a config
+	// built in memory. Save patches it (see docpatch.go).
+	origin *loadOrigin
 }
 
 // ClientConfig holds remote-host definitions used when leo is invoked as a
@@ -1032,6 +1035,9 @@ func loadData(path string, data []byte, expand bool) (*Config, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	if abs, err := filepath.Abs(path); err == nil {
+		cfg.origin = &loadOrigin{path: abs, bytes: data}
+	}
 	rev := RevisionOf(data)
 	var sharedBytes []byte
 	if cfg.TemplatesFile != "" {
@@ -1101,6 +1107,13 @@ func (c *Config) expandPaths() {
 // even when the file previously had broader permissions. If path is a
 // symlink, Save writes through it: the link survives and its target is
 // replaced (see resolveWriteTarget).
+//
+// A config loaded from path is saved as a patch of that file: only the
+// entries it changed are rewritten, so comments, keys this version does not
+// read and ~ paths elsewhere survive (patchDocument). A save that would not
+// change the file skips the write, but still makes a broader mode 0600. If
+// the file changed on disk since the load, Save writes nothing and returns
+// ErrConfigChanged.
 func Save(path string, cfg *Config) error {
 	if err := cfg.CheckLeadOwnership(); err != nil {
 		return err
@@ -1119,7 +1132,10 @@ func Save(path string, cfg *Config) error {
 	if err != nil {
 		return fmt.Errorf("marshaling config: %w", err)
 	}
-	if err := writeConfigFile(path, data, false); err != nil {
+	if data, err = patchLeo(path, cfg, data); err != nil {
+		return fmt.Errorf("patching config: %w", err)
+	}
+	if err := writeLeo(path, cfg, data); err != nil {
 		return fmt.Errorf("writing config: %w", err)
 	}
 	return nil
@@ -1127,10 +1143,16 @@ func Save(path string, cfg *Config) error {
 
 // writeConfigFile atomically writes data at path, creating its directory.
 func writeConfigFile(path string, data []byte, keepMode bool) error {
+	return writeConfigFileChecked(path, data, keepMode, nil)
+}
+
+// writeConfigFileChecked is writeConfigFile with check run just before the
+// new file is renamed into place; its error aborts the write.
+func writeConfigFileChecked(path string, data []byte, keepMode bool, check func() error) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
 		return fmt.Errorf("creating config directory: %w", err)
 	}
-	return writeFileAtomicWith(path, data, keepMode)
+	return writeFileAtomicChecked(path, data, keepMode, check)
 }
 
 // defaultHomeFn is a testability seam for DefaultHome.

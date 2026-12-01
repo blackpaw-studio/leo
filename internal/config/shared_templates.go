@@ -61,6 +61,9 @@ type sharedTemplates struct {
 	leoBytes []byte
 	// sharedBytes is the shared file as loaded, hashed into the revision.
 	sharedBytes []byte
+	// onDisk is the shared file as loaded or last written by Save: what a
+	// save expects to replace (see ErrConfigChanged).
+	onDisk []byte
 }
 
 // markRenamed records that the shared template oldName now lives under
@@ -215,6 +218,7 @@ func (c *Config) loadSharedTemplates(leoBytes []byte, expand bool) error {
 		renamed:     map[string]string{},
 		leoBytes:    leoBytes,
 		sharedBytes: data,
+		onDisk:      data,
 	}
 	return nil
 }
@@ -268,13 +272,27 @@ func saveSplit(path string, cfg *Config) error {
 	if err != nil {
 		return err
 	}
+	sharedUnchanged := unchangedSince(sh.path, sh.onDisk)
+	// Both files are checked before either is written, so a refused save
+	// leaves neither half-applied.
 	if sharedChanged {
-		if err := writeConfigFile(sh.path, sharedData, true); err != nil {
+		if err := sharedUnchanged(); err != nil {
 			return fmt.Errorf("writing templates_file %s: %w", sh.path, err)
 		}
 	}
+	if o := cfg.originFor(path); leoChanged && o != nil {
+		if err := unchangedSince(path, o.bytes)(); err != nil {
+			return fmt.Errorf("writing config: %w", err)
+		}
+	}
+	if sharedChanged {
+		if err := writeConfigFileChecked(sh.path, sharedData, true, sharedUnchanged); err != nil {
+			return fmt.Errorf("writing templates_file %s: %w", sh.path, err)
+		}
+		sh.onDisk = slices.Clone(sharedData)
+	}
 	if leoChanged {
-		if err := writeConfigFile(path, leoData, false); err != nil {
+		if err := writeLeo(path, cfg, leoData); err != nil {
 			return fmt.Errorf("writing config: %w", err)
 		}
 	}
@@ -527,10 +545,13 @@ func (sh *sharedTemplates) marshalLeo(path string, cfg *Config) ([]byte, bool, e
 		return nil, false, fmt.Errorf("marshaling config: %w", err)
 	}
 	same, err := sameAsLoaded(path, sh.leoBytes, &local, data)
-	if err != nil {
-		return nil, false, err
+	if err != nil || same {
+		return data, false, err
 	}
-	return data, !same, nil
+	if data, err = patchLeo(path, &local, data); err != nil {
+		return nil, false, fmt.Errorf("patching config: %w", err)
+	}
+	return data, true, nil
 }
 
 // sameYAML reports whether a and b marshal to the same YAML.
