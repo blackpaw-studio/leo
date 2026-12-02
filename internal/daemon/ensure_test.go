@@ -176,3 +176,79 @@ func TestEnsureRefusesMovedAgent(t *testing.T) {
 		t.Fatalf("started=%v spawned=%v for a moved agent", f.started, f.spawned)
 	}
 }
+
+func ownerSpec(name string) EnsureSpec {
+	return EnsureSpec{Name: name, Task: "promo", MustExist: true}
+}
+
+func TestEnsureMustExistLiveIsNoop(t *testing.T) {
+	f := &fakeEnsureMgr{live: map[string]bool{"marketing": true}}
+	if err := NewAgentEnsurer(f).Ensure(context.Background(), ownerSpec("marketing")); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(f.started)+len(f.spawned) != 0 {
+		t.Fatalf("started=%v spawned=%v, want none", f.started, f.spawned)
+	}
+}
+
+func TestEnsureMustExistWakeableStarts(t *testing.T) {
+	f := &fakeEnsureMgr{stopped: map[string]bool{"marketing": true}, wakeable: map[string]bool{"marketing": true}}
+	if err := NewAgentEnsurer(f).Ensure(context.Background(), ownerSpec("marketing")); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(f.started) != 1 || f.started[0] != "marketing" || len(f.spawned) != 0 {
+		t.Fatalf("started=%v spawned=%v, want Start(marketing) only", f.started, f.spawned)
+	}
+}
+
+// An owner target resumes an operator-stopped agent too: the task names the
+// agent explicitly, unlike template targets, which refuse that case.
+func TestEnsureMustExistOperatorStoppedStarts(t *testing.T) {
+	f := &fakeEnsureMgr{stopped: map[string]bool{"marketing": true}}
+	if err := NewAgentEnsurer(f).Ensure(context.Background(), ownerSpec("marketing")); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(f.started) != 1 || f.started[0] != "marketing" || len(f.spawned) != 0 {
+		t.Fatalf("started=%v spawned=%v, want Start(marketing) only", f.started, f.spawned)
+	}
+}
+
+func TestEnsureMustExistMissingFailsWithoutSpawn(t *testing.T) {
+	f := &fakeEnsureMgr{}
+	err := NewAgentEnsurer(f).Ensure(context.Background(), ownerSpec("marketing"))
+	if err == nil {
+		t.Fatal("expected an error for a missing owner agent")
+	}
+	if want := `persistent task "promo": owner agent "marketing" does not exist`; !strings.Contains(err.Error(), want) {
+		t.Fatalf("error %q, want it to contain %q", err, want)
+	}
+	if len(f.spawned) != 0 || len(f.started) != 0 {
+		t.Fatalf("started=%v spawned=%v, want none (never synthesize an owner)", f.started, f.spawned)
+	}
+}
+
+func TestEnsureMustExistMovedRefuses(t *testing.T) {
+	f := &fakeEnsureMgr{
+		stopped: map[string]bool{"marketing": true},
+		moved:   map[string]error{"marketing": &agent.MovedError{Name: "marketing", To: "apollo"}},
+	}
+	err := NewAgentEnsurer(f).Ensure(context.Background(), ownerSpec("marketing"))
+	if err == nil || !strings.Contains(err.Error(), "apollo") {
+		t.Fatalf("error %v, want a moved refusal naming the host", err)
+	}
+	if len(f.started)+len(f.spawned) != 0 {
+		t.Fatalf("started=%v spawned=%v, want none", f.started, f.spawned)
+	}
+}
+
+func TestEnsureMustExistStartFailurePropagates(t *testing.T) {
+	boom := errors.New("boom")
+	f := &fakeEnsureMgr{stopped: map[string]bool{"marketing": true}, startErr: boom}
+	err := NewAgentEnsurer(f).Ensure(context.Background(), ownerSpec("marketing"))
+	if !errors.Is(err, boom) {
+		t.Fatalf("error %v, want it to wrap the start failure", err)
+	}
+	if len(f.spawned) != 0 {
+		t.Fatalf("spawned=%v, want none after a failed start", f.spawned)
+	}
+}

@@ -22,6 +22,13 @@ type EnsureSpec struct {
 	TemplateName string
 	Template     config.TemplateConfig
 	Implicit     bool
+	// MustExist marks an owner target (`owner:` on a persistent task): the
+	// agent must already exist. Ensure resumes it when dormant — including an
+	// operator-stopped one, since the task names it explicitly — and fails
+	// rather than ever spawning it.
+	MustExist bool
+	// Task is the persistent task being delivered, for diagnostics only.
+	Task string
 }
 
 // EnsureAgentManager is the narrow view of agent.Manager the ensurer needs.
@@ -84,6 +91,9 @@ func (e *managerEnsurer) Ensure(ctx context.Context, spec EnsureSpec) error {
 		}
 		return err
 	}
+	if spec.MustExist {
+		return e.ensureExisting(spec)
+	}
 	if e.mgr.Wakeable(spec.Name) {
 		if err := e.mgr.Start(spec.Name); err != nil {
 			return fmt.Errorf("starting agent %q: %w", spec.Name, err)
@@ -99,6 +109,18 @@ func (e *managerEnsurer) Ensure(ctx context.Context, spec EnsureSpec) error {
 	}
 	if rec.Name != spec.Name {
 		return fmt.Errorf("ensure %q: spawn produced agent %q (name collision); cannot deliver", spec.Name, rec.Name)
+	}
+	return nil
+}
+
+// ensureExisting is Ensure's owner-target mode: resume a dormant agent, never
+// spawn one. Live agents and moved agents are handled by the caller.
+func (e *managerEnsurer) ensureExisting(spec EnsureSpec) error {
+	if !e.mgr.Stopped(spec.Name) {
+		return fmt.Errorf("persistent task %q: owner agent %q does not exist", spec.Task, spec.Name)
+	}
+	if err := e.mgr.Start(spec.Name); err != nil {
+		return fmt.Errorf("starting owner agent %q: %w", spec.Name, err)
 	}
 	return nil
 }
