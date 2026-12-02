@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -49,6 +50,9 @@ func resolveDeliveryTarget(cfg *config.Config, taskName string) (deliveryTarget,
 			TemplateName: task.Template,
 			Template:     target.Template,
 			Implicit:     target.Kind == config.TargetImplicit,
+			// An owner target is an existing agent: resume it, never spawn.
+			MustExist: target.Kind == config.TargetOwner,
+			Task:      taskName,
 		},
 	}, nil
 }
@@ -66,8 +70,29 @@ func wrapPromptForPersistent(invID, body string, channels []string) string {
 		strings.Join(channels, ", ") + ".\n"
 }
 
+// persistentHarness is the harness of the agent a persistent task's prompt is
+// injected into. For an owner target that is the owner's stored harness: the
+// agent already exists, so its own harness decides the prompt format and how
+// completion is correlated, not the task's setting. It falls back to the
+// task's harness for every other target and when the owner has no stored
+// harness (or no record yet).
+func persistentHarness(cfg *config.Config, taskName string, task config.TaskConfig) string {
+	target, err := cfg.ResolveTaskTarget(taskName)
+	if err != nil || target.Kind != config.TargetOwner {
+		return cfg.TaskHarness(task)
+	}
+	stored, err := agentstore.Load(agentstore.FilePath(cfg.HomePath))
+	if err != nil {
+		return cfg.TaskHarness(task)
+	}
+	if h := stored[target.Agent].Harness; h != "" {
+		return h
+	}
+	return cfg.TaskHarness(task)
+}
+
 // promptForPersistent renders the prompt to enqueue for a persistent task,
-// branching on the task's harness. claude keeps wrapPromptForPersistent's
+// branching on the harness of the agent receiving it. claude keeps wrapPromptForPersistent's
 // marker+footer wrap byte-identical (completion arrives later via the
 // Stop-hook Report path, which needs the marker to correlate). Non-claude
 // harnesses enqueue the bare assembled prompt: the daemon completes them
@@ -76,8 +101,8 @@ func wrapPromptForPersistent(invID, body string, channels []string) string {
 // the model's context. Channels are never non-empty
 // here for a non-claude task — SupportsChannels()==false is enforced at
 // config validation — so there is no delivery footer to omit either.
-func promptForPersistent(cfg *config.Config, task config.TaskConfig, invID, body string) string {
-	if cfg.TaskHarness(task) == "claude" {
+func promptForPersistent(harnessName string, task config.TaskConfig, invID, body string) string {
+	if harnessName == "claude" {
 		return wrapPromptForPersistent(invID, body, task.Channels)
 	}
 	return body
@@ -93,7 +118,8 @@ func runPersistent(cfg *config.Config, taskName string) error {
 		return err
 	}
 
-	meta := runMeta{Workspace: cfg.TaskWorkspace(task), Model: cfg.TaskModel(task), Harness: cfg.TaskHarness(task)}
+	targetHarness := persistentHarness(cfg, taskName, task)
+	meta := runMeta{Workspace: cfg.TaskWorkspace(task), Model: cfg.TaskModel(task), Harness: targetHarness}
 	runID, runStartedAt := publishTaskRunStarted(taskName, meta)
 
 	// finished guards the deferred fallback below so every one of this
@@ -127,7 +153,7 @@ func runPersistent(cfg *config.Config, taskName string) error {
 		return wrapped
 	}
 	invID := newInvocationID16()
-	wrapped := promptForPersistent(cfg, task, invID, body)
+	wrapped := promptForPersistent(targetHarness, task, invID, body)
 
 	timeout := cfg.TaskTimeout(task)
 	// Allow a small grace window on top of the per-task timeout so the
@@ -213,11 +239,21 @@ func handlePersistentFailure(cfg *config.Config, taskName, reason, runID string,
 	if !ok {
 		return
 	}
-	if !task.NotifyOnFail || len(task.Channels) == 0 {
+	if !task.NotifyOnFail {
 		return
 	}
 	target, err := resolveDeliveryTarget(cfg, taskName)
 	if err != nil {
+		return
+	}
+	if target.ensure != nil && target.ensure.MustExist {
+		// The follow-up notice would run through the same must-exist ensure and
+		// fail the same way when the owner is missing, so surface the failure
+		// as a Leo Chat card instead.
+		postFailureCard(cfg, taskName, runID, 1, errors.New(reason), "")
+		return
+	}
+	if len(task.Channels) == 0 {
 		return
 	}
 	body := fmt.Sprintf(
