@@ -363,3 +363,38 @@ func pad5(n int) string {
 	}
 	return string(b)
 }
+
+func TestObserver_PrunesAndRenamesThroughTheStore(t *testing.T) {
+	s, _, _ := openStore(t)
+	mustPut(t, s, 0, sec(idA, "Pinned", DensityRows, "a", "b"))
+	o := Observer{Store: s}
+
+	o.AgentRenamed("a", "alpha")
+	o.AgentRemoved("b")
+
+	if got := s.Get(); got.Rev != 3 || strings.Join(got.Sections[0].Agents, ",") != "alpha" {
+		t.Fatalf("layout = %+v", got)
+	}
+}
+
+func TestObserver_ReportsAFailedWrite(t *testing.T) {
+	s, _, home := openStore(t)
+	mustPut(t, s, 0, sec(idA, "Pinned", DensityRows, "a"))
+	if err := os.RemoveAll(filepath.Join(home, "state")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "state"), nil, 0o600); err != nil { // a file where the dir should be
+		t.Fatal(err)
+	}
+	var logged []string
+	o := Observer{Store: s, Logf: func(f string, a ...any) { logged = append(logged, f) }}
+
+	o.AgentRemoved("a")
+
+	if len(logged) != 1 {
+		t.Fatalf("logged = %v, want one report", logged)
+	}
+	if got := s.Get(); got.Rev != 1 || len(got.Sections[0].Agents) != 1 {
+		t.Fatalf("a failed write changed the layout: %+v", got)
+	}
+}

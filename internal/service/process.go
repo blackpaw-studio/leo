@@ -37,6 +37,7 @@ import (
 	"github.com/blackpaw-studio/leo/internal/managed"
 	"github.com/blackpaw-studio/leo/internal/observe"
 	"github.com/blackpaw-studio/leo/internal/secretenv"
+	"github.com/blackpaw-studio/leo/internal/sidebarlayout"
 	"github.com/blackpaw-studio/leo/internal/startup"
 	"github.com/blackpaw-studio/leo/internal/tmux"
 )
@@ -1082,6 +1083,7 @@ func defaultSupervisedExec(opts RunSupervisedOptions) error {
 	if obs.Chat != nil {
 		defer func() { _ = obs.Chat.Close() }()
 	}
+	obs.Sidebar = openSidebarLayout(homePath, obs.RunLog)
 
 	// Start daemon IPC server with process state provider
 	sockPath := filepath.Join(homePath, "state", "leo.sock")
@@ -1366,6 +1368,21 @@ func openChat(homePath string) (*chat.Store, string) {
 	return store, filepath.Join(state, "chat", "attachments")
 }
 
+// openSidebarLayout opens the sidebar sections store under homePath,
+// publishing changes through pub. A store that cannot open leaves the feature
+// off (its routes answer 503) rather than the daemon down.
+func openSidebarLayout(homePath string, pub observe.Publisher) *sidebarlayout.Store {
+	if homePath == "" {
+		return nil
+	}
+	store, err := sidebarlayout.Open(homePath, pub)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: sidebar layout disabled: %v\n", err)
+		return nil
+	}
+	return store
+}
+
 // wireDaemon hands the observability pieces to the daemon server. Must run
 // before srv.StartWeb, which threads them into the web server.
 func (o observability) wireDaemon(srv *daemon.Server, version string) {
@@ -1375,6 +1392,9 @@ func (o observability) wireDaemon(srv *daemon.Server, version string) {
 	srv.SetAutoCommands(o.AutoCommands)
 	if o.Chat != nil {
 		srv.SetChat(o.Chat, o.ChatAttachments, o.Publisher)
+	}
+	if o.Sidebar != nil {
+		srv.SetSidebarLayout(o.Sidebar)
 	}
 }
 
@@ -1388,6 +1408,12 @@ func (o observability) wireManager(m *agent.Manager) {
 	m.SetPublisher(o.RunLog)
 	m.SetAttention(o.Attention)
 	m.SetProgress(o.Progress)
+	if o.Sidebar != nil {
+		// A deleted agent leaves its sidebar section; a renamed one keeps it.
+		m.SetNameObserver(sidebarlayout.Observer{Store: o.Sidebar, Logf: func(format string, args ...any) {
+			fmt.Fprintf(os.Stderr, "warning: "+format+"\n", args...)
+		}})
+	}
 }
 
 // observability bundles what wireObservability builds for daemon boot.
@@ -1407,6 +1433,9 @@ type observability struct {
 	// attachment directory; set by openChat.
 	Chat            *chat.Store
 	ChatAttachments string
+	// Sidebar is the sidebar sections store (nil: feature off); set by
+	// openSidebarLayout.
+	Sidebar *sidebarlayout.Store
 }
 
 // driverFor resolves a spec's session driver. Empty harness means claude
