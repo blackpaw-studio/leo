@@ -237,3 +237,54 @@ func TestValidatePersistentRemoteOwnerRejected(t *testing.T) {
 		t.Fatalf("expected remote owner rejection, got %v", err)
 	}
 }
+
+func TestTaskOwnerTargetWarnings(t *testing.T) {
+	owner := func(mut func(*TaskConfig)) TaskConfig {
+		tc := TaskConfig{Runtime: "persistent", Owner: "marketing"}
+		mut(&tc)
+		return tc
+	}
+	tests := []struct {
+		name string
+		task TaskConfig
+		want []string // substrings, one per expected warning, in order
+	}{
+		{"workspace", owner(func(t *TaskConfig) { t.Workspace = "/w" }), []string{"tasks.promo.workspace is ignored for targeting: owner agent marketing uses its own"}},
+		{"model", owner(func(t *TaskConfig) { t.Model = "opus" }), []string{"tasks.promo.model is ignored for targeting"}},
+		{"harness", owner(func(t *TaskConfig) { t.Harness = "codex" }), []string{"tasks.promo.harness is ignored for targeting"}},
+		{"harness_options", owner(func(t *TaskConfig) { t.HarnessOptions = map[string]any{"a": 1} }), []string{"tasks.promo.harness_options is ignored for targeting"}},
+		{"env", owner(func(t *TaskConfig) { t.Env = LiteralEnv(map[string]string{"K": "V"}) }), []string{"tasks.promo.env is ignored for targeting"}},
+		{"environments", owner(func(t *TaskConfig) { t.Environments = []string{"x"} }), []string{"tasks.promo.environments is ignored for targeting"}},
+		{"channels", owner(func(t *TaskConfig) { t.Channels = []string{"plugin:a@b"} }), []string{"tasks.promo.channels is not checked against owner agent marketing's plugins"}},
+		{"dev_channels", owner(func(t *TaskConfig) { t.DevChannels = []string{"plugin:a@b"} }), []string{"tasks.promo.dev_channels is not checked against owner agent marketing's plugins"}},
+		{"none set", owner(func(*TaskConfig) {}), nil},
+		{"template task", TaskConfig{Runtime: "persistent", Template: "assistant", Workspace: "/w", Model: "opus"}, nil},
+		{"implicit task", TaskConfig{Runtime: "persistent", Workspace: "/w", Model: "opus"}, nil},
+		{"oneshot with owner", TaskConfig{Runtime: "oneshot", Owner: "marketing", Workspace: "/w", Model: "opus"}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &Config{Tasks: map[string]TaskConfig{"promo": tt.task}}
+			got := cfg.TaskOwnerTargetWarnings()
+			if len(got) != len(tt.want) {
+				t.Fatalf("got %q, want %d warnings", got, len(tt.want))
+			}
+			for i, w := range tt.want {
+				if !strings.Contains(got[i], w) {
+					t.Fatalf("warning %d = %q, want %q", i, got[i], w)
+				}
+			}
+		})
+	}
+}
+
+func TestTaskOwnerTargetWarningsSorted(t *testing.T) {
+	cfg := &Config{Tasks: map[string]TaskConfig{
+		"zeta":  {Runtime: "persistent", Owner: "a", Model: "opus"},
+		"alpha": {Runtime: "persistent", Owner: "a", Model: "opus", Workspace: "/w"},
+	}}
+	got := cfg.TaskOwnerTargetWarnings()
+	if len(got) != 3 || !strings.HasPrefix(got[0], "tasks.alpha.") || !strings.HasPrefix(got[2], "tasks.zeta.") {
+		t.Fatalf("got %q", got)
+	}
+}

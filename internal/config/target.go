@@ -1,6 +1,9 @@
 package config
 
-import "fmt"
+import (
+	"fmt"
+	"sort"
+)
 
 // TargetKind says how a persistent task's target agent was chosen.
 type TargetKind int
@@ -88,4 +91,45 @@ func channelSubset(want, have []string) (string, bool) {
 		}
 	}
 	return "", true
+}
+
+// TaskOwnerTargetWarnings lists the fields of owner-targeted persistent tasks
+// that have no effect on targeting: the owner agent already exists and keeps
+// its own workspace, model, harness and environment. channels/dev_channels
+// still shape the delivery footer, but they are not checked against the owner
+// agent's plugins (its channels are runtime state, not config). Output is
+// sorted by task, then in field order.
+func (c *Config) TaskOwnerTargetWarnings() []string {
+	names := make([]string, 0, len(c.Tasks))
+	for name := range c.Tasks {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	var warnings []string
+	for _, name := range names {
+		task := c.Tasks[name]
+		if task.Runtime != "persistent" || task.Template != "" || task.Owner == "" {
+			continue
+		}
+		ignored := func(field string, set bool) {
+			if set {
+				warnings = append(warnings, fmt.Sprintf("tasks.%s.%s is ignored for targeting: owner agent %s uses its own", name, field, task.Owner))
+			}
+		}
+		unchecked := func(field string, set bool) {
+			if set {
+				warnings = append(warnings, fmt.Sprintf("tasks.%s.%s is not checked against owner agent %s's plugins", name, field, task.Owner))
+			}
+		}
+		ignored("workspace", task.Workspace != "")
+		ignored("model", task.Model != "")
+		ignored("harness", task.Harness != "")
+		ignored("harness_options", len(task.HarnessOptions) > 0)
+		ignored("env", len(task.Env) > 0)
+		ignored("environments", len(task.Environments) > 0)
+		unchecked("channels", len(task.Channels) > 0)
+		unchecked("dev_channels", len(task.DevChannels) > 0)
+	}
+	return warnings
 }
