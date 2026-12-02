@@ -21,6 +21,9 @@ All notable user-visible changes to Leo are documented here.
 
 ### Changed
 
+- **A persistent task with `template:` plus a different `owner:` now fails
+  validation.** Previously `owner` only chose the Leo Chat thread; on a
+  persistent task it now must equal the template's name (or be removed).
 - **A persistent task with `owner:` and no `template:` now runs in the owner
   agent** instead of an implicit agent named after the task. Restart the
   daemon after upgrading (`leo update` does) so it applies the new rule.
