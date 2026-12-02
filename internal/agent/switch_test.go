@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -337,6 +338,34 @@ func TestSwitchTemplateGuards(t *testing.T) {
 			t.Fatal("switching an agent that backs a persistent task must error")
 		}
 	})
+}
+
+// An agent that a persistent task targets through `owner:` is bound by name
+// just like a template's agent, so switching its template is refused, and the
+// refusal points at the task's owner/template settings rather than only
+// `template`.
+func TestSwitchTemplateRefusedForOwnerTargetedAgent(t *testing.T) {
+	home := t.TempDir()
+	cfg := switchCfg(home)
+	cfg.Tasks = map[string]config.TaskConfig{
+		"promo": {Runtime: "persistent", Owner: "leo-x", Schedule: "0 3 * * *"},
+	}
+	sup := &capturingSupervisor{agents: map[string]ProcessState{"leo-x": {Name: "leo-x", Status: "running"}}}
+	_ = agentstore.Save(home, agentstore.Record{Name: "leo-x", Template: "coding", Harness: "claude", Workspace: "/w"})
+	m := New(func() (*config.Config, error) { return cfg, nil }, sup, "", "tok")
+
+	_, err := m.SwitchTemplate("leo-x", "codex")
+	if err == nil {
+		t.Fatal("switching an agent that a persistent task targets via owner must error")
+	}
+	for _, want := range []string{"promo", "owner"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q should mention %q", err, want)
+		}
+	}
+	if len(sup.stopCalls) != 0 {
+		t.Errorf("refused switch bounced the agent: %v", sup.stopCalls)
+	}
 }
 
 // TestSwitchTemplateReResolvesEnvFromNewTemplate: the target template's env and

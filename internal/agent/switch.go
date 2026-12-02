@@ -109,8 +109,8 @@ func (m *Manager) SwitchTemplate(name, template string) (SwitchResult, error) {
 	}
 	if task, bound := persistentTaskFor(cfg, name); bound {
 		return SwitchResult{}, fmt.Errorf(
-			"agent %q backs persistent task %q, which binds to it by name — change tasks.%s.template in config instead of switching the agent",
-			name, task, task)
+			"agent %q backs persistent task %q, which binds to it by name — change tasks.%s.template or tasks.%s.owner in config instead of switching the agent",
+			name, task, task, task)
 	}
 
 	// resumeIDFor, not rec.SessionID: a /clear starts a session the store never
