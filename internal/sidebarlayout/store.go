@@ -199,7 +199,7 @@ func clone(l Layout) Layout {
 // writeFileAtomic writes data to path through a temp file, fsync and rename,
 // mode 0600, so a crash leaves the previous file intact.
 func writeFileAtomic(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".sidebar_layout-*.tmp") // created 0600
