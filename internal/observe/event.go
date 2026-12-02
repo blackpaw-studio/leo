@@ -60,6 +60,11 @@ const (
 	// EventBriefConfigChanged reports brief.enabled flipping at a config
 	// reload (FeatureAgentBrief). Its payload carries no brief text.
 	EventBriefConfigChanged EventType = "brief_config_changed"
+	// EventSidebarLayoutChanged carries the machine's whole sidebar layout
+	// after every stored change: a PUT, an agent removal or an agent rename
+	// (FeatureSidebarLayout). Consumers drop an event whose rev is not newer
+	// than the one they hold.
+	EventSidebarLayoutChanged EventType = "sidebar_layout_changed"
 )
 
 // Features are the optional capabilities this daemon's API offers,
@@ -148,11 +153,16 @@ const (
 	// operator, device and SSO readers see brief text
 	// (docs/configuration/agent-brief.md).
 	FeatureAgentBrief = "agent_brief"
+	// FeatureSidebarLayout: the machine stores the user's sidebar sections
+	// (`GET`/`PUT /api/v1/sidebar/layout`) and announces every change with a
+	// sidebar_layout_changed event carrying the whole layout
+	// (docs/specs/2026-12-01-sidebar-layout.md).
+	FeatureSidebarLayout = "sidebar_layout"
 )
 
 // Features returns the hello's features list, a fresh copy each call.
 func Features() []string {
-	return []string{FeatureBridgeTurns, FeatureAttentionReason, FeatureDispatchTree, FeatureAgentUsage, FeatureAgentControl, FeatureDispatchAttach, FeatureDispatchRemoved, FeatureStateSeq, FeatureAttachDispatchPlacement, FeatureDispatchPlacementLive, FeatureAgentEnvironments, FeatureChatQuestions, FeatureMachineStats, FeatureConfigAPI, FeatureAgentStatusRestoring, FeatureClientTools, FeatureAgentAppearance, FeatureAgentMove, FeatureAgentMoveFreshSession, FeatureAgentProgress, FeatureAgentShell, FeatureAgentSeen, FeatureChatOpenAsks, FeatureAttentionTurnFailed, FeatureAgentBrief}
+	return []string{FeatureBridgeTurns, FeatureAttentionReason, FeatureDispatchTree, FeatureAgentUsage, FeatureAgentControl, FeatureDispatchAttach, FeatureDispatchRemoved, FeatureStateSeq, FeatureAttachDispatchPlacement, FeatureDispatchPlacementLive, FeatureAgentEnvironments, FeatureChatQuestions, FeatureMachineStats, FeatureConfigAPI, FeatureAgentStatusRestoring, FeatureClientTools, FeatureAgentAppearance, FeatureAgentMove, FeatureAgentMoveFreshSession, FeatureAgentProgress, FeatureAgentShell, FeatureAgentSeen, FeatureChatOpenAsks, FeatureAttentionTurnFailed, FeatureAgentBrief, FeatureSidebarLayout}
 }
 
 // ActivityMinInterval is the most often agent_activity is published per
@@ -262,6 +272,24 @@ type AgentBriefPayload struct {
 	Meta
 	Agent string       `json:"agent"`
 	Brief *brief.Brief `json:"brief"`
+}
+
+// SidebarSection is one named group of agents in a machine's sidebar layout,
+// as stored and as sent on the wire. Density is "rows" or "tiles"; Agents is
+// the member names in display order (never null).
+type SidebarSection struct {
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Density string   `json:"density"`
+	Agents  []string `json:"agents"`
+}
+
+// SidebarLayoutChangedPayload carries the whole layout at revision Rev, so a
+// consumer never needs a refetch.
+type SidebarLayoutChangedPayload struct {
+	Meta
+	Rev      int              `json:"rev"`
+	Sections []SidebarSection `json:"sections"`
 }
 
 // BriefConfigChangedPayload reports the machine's brief switch after a

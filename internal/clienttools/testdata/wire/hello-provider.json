@@ -29,7 +29,8 @@
     "agent_seen",
     "chat.open_asks",
     "attention.turn_failed",
-    "agent_brief"
+    "agent_brief",
+    "sidebar_layout"
   ],
   "client_id": "ct_01JC8Z3K4M5N6P7Q8R9S0T1V2W"
 }
