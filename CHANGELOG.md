@@ -14,6 +14,13 @@ All notable user-visible changes to Leo are documented here.
   and skips the channel-subset check. A failed owner-targeted firing posts a
   Leo Chat card when `notify_on_fail` is set.
 
+- **Sidebar sections.** Each machine stores the user's named sidebar sections
+  (`rows` or `tiles` density, ordered agent names) so Leo.app and the iOS app
+  show the same layout: `GET`/`PUT /api/v1/sidebar/layout` (and
+  `/sidebar/layout` on the socket), revision-checked with a `409` that carries
+  the current layout, plus a `sidebar_layout_changed` event. Deleting an agent
+  drops it from its section; renaming one keeps it there. Advertised as the
+  `sidebar_layout` feature. See `docs/specs/2026-12-01-sidebar-layout.md`.
 - **`leo agent shell [--] <name>`** opens a login shell in the agent's
   workspace, locally or over `--host` (`ssh -tt`), and exits with the shell's
   status. Unknown and moved agents are refused. Advertised as the

@@ -155,6 +155,25 @@ type Manager struct {
 	// BeginMove).
 	moveMu sync.Mutex
 	moves  map[string]MoveMode
+	// nameObserver is told when an agent is deleted or renamed, so state kept
+	// by agent name elsewhere (the sidebar layout) follows. nil-safe. See
+	// SetNameObserver.
+	nameObserver NameObserver
+}
+
+// NameObserver is told about agents leaving or changing name, for state keyed
+// by agent name that lives outside the agentstore. Calls come after the
+// change is persisted.
+type NameObserver interface {
+	AgentRemoved(name string)
+	AgentRenamed(oldName, newName string)
+}
+
+// SetNameObserver wires the observer told of deleted and renamed agents.
+// Optional; daemon boot is the only production caller, before the Manager
+// serves anything.
+func (m *Manager) SetNameObserver(o NameObserver) {
+	m.nameObserver = o
 }
 
 // SetGoneHook sets a callback told the name of an agent that is gone: stopped
@@ -2103,6 +2122,9 @@ func (m *Manager) Delete(ctx context.Context, name string, opts DeleteOptions) e
 	}
 
 	agentstore.Remove(cfg.HomePath, name)
+	if m.nameObserver != nil {
+		m.nameObserver.AgentRemoved(name)
+	}
 	// What it never took is dropped, and its senders told.
 	if mail, ok := m.sup.(mailKeeper); ok {
 		mail.DropAgentMail(name)
@@ -2363,6 +2385,9 @@ func (m *Manager) Rename(query, rawNewName string) (Record, error) {
 		m.progress.Move(oldName, newName)
 	}
 
+	if m.nameObserver != nil {
+		m.nameObserver.AgentRenamed(oldName, newName)
+	}
 	rec.Name = newName
 	return rec, nil
 }

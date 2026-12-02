@@ -1534,3 +1534,34 @@ func TestRestoreAgentsResolvesStoredSecrets(t *testing.T) {
 		t.Fatal("agents.json holds the secret value after restore")
 	}
 }
+
+type removedNames struct{ names []string }
+
+func (r *removedNames) AgentRemoved(name string)    { r.names = append(r.names, name) }
+func (r *removedNames) AgentRenamed(string, string) {}
+
+// A worktree agent dropped at restore is gone for good, so whatever is kept by
+// its name (its sidebar section entry) is told, or a later agent reusing the
+// name would inherit it.
+func TestRestoreAgentsDroppingAWorktreeTellsTheNameObserver(t *testing.T) {
+	home := t.TempDir()
+	rec := agentstore.Record{
+		Name:          "leo-coding-owner-repo-feat-z",
+		Template:      "coding",
+		Repo:          "owner/repo",
+		Workspace:     filepath.Join(t.TempDir(), "does-not-exist"),
+		Branch:        "feat/z",
+		CanonicalPath: filepath.Join(t.TempDir(), "canonical-missing"),
+		SpawnedAt:     time.Now(),
+	}
+	if err := agentstore.Save(home, rec); err != nil {
+		t.Fatalf("seed agentstore: %v", err)
+	}
+	obs := &removedNames{}
+
+	RestoreAgents(home, "", "", &fakeAgentSpawner{}, leomcp.Server{}, WithRestoreNameObserver(obs))
+
+	if !slices.Equal(obs.names, []string{rec.Name}) {
+		t.Fatalf("AgentRemoved calls = %v, want [%s]", obs.names, rec.Name)
+	}
+}
