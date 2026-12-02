@@ -192,3 +192,48 @@ func TestResolveTaskTargetOneshotWithOwnerStillErrors(t *testing.T) {
 		t.Fatal("expected error for non-persistent task even with owner")
 	}
 }
+
+func TestValidatePersistentOwnerTemplateMismatch(t *testing.T) {
+	cfg := &Config{
+		Templates: map[string]TemplateConfig{"assistant": {}},
+		Tasks: map[string]TaskConfig{"promo": {
+			Runtime: "persistent", Template: "assistant", Owner: "marketing",
+			Schedule: "0 7 * * *", PromptFile: "p.md",
+		}},
+	}
+	err := cfg.Validate()
+	if err == nil {
+		t.Fatal("expected validation error")
+	}
+	for _, want := range []string{"promo", "marketing", "assistant"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %q should mention %q", err, want)
+		}
+	}
+}
+
+func TestValidatePersistentOwnerSkipsChannelSubset(t *testing.T) {
+	cfg := &Config{
+		Tasks: map[string]TaskConfig{"promo": {
+			Runtime: "persistent", Owner: "marketing",
+			Schedule: "0 7 * * *", PromptFile: "p.md",
+			Channels: []string{"plugin:c@d"}, DevChannels: []string{"plugin:e@f"},
+		}},
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("owner target must skip the channel subset check, got %v", err)
+	}
+}
+
+func TestValidatePersistentRemoteOwnerRejected(t *testing.T) {
+	cfg := &Config{
+		Tasks: map[string]TaskConfig{"promo": {
+			Runtime: "persistent", Owner: "bot@host",
+			Schedule: "0 7 * * *", PromptFile: "p.md",
+		}},
+	}
+	err := cfg.Validate()
+	if err == nil || !strings.Contains(err.Error(), "tasks.promo.owner") {
+		t.Fatalf("expected remote owner rejection, got %v", err)
+	}
+}
