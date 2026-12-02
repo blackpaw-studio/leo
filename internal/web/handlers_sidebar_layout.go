@@ -1,0 +1,116 @@
+package web
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+
+	"github.com/blackpaw-studio/leo/internal/sidebarlayout"
+)
+
+// Sidebar layout routes (docs/specs/2026-12-01-sidebar-layout.md): the
+// machine's named agent sections, one layout per daemon, written with a base
+// revision so two apps never overwrite each other blindly.
+
+// Error classes of the sidebar layout routes.
+const (
+	CodeInvalidLayout = "invalid_layout"
+	CodeConflict      = "conflict"
+)
+
+// maxSidebarLayoutBody caps PUT /sidebar/layout; 200 agents and 20 sections
+// fit in a fraction of it.
+const maxSidebarLayoutBody = 64 << 10
+
+// SidebarLayoutService is the store behind the sidebar layout routes;
+// *sidebarlayout.Store implements it.
+type SidebarLayoutService interface {
+	Get() sidebarlayout.Layout
+	Put(baseRev int, sections []sidebarlayout.Section) (sidebarlayout.Layout, error)
+}
+
+// WithSidebarLayout wires the layout store the sidebar routes serve. Without
+// it they answer 503.
+func WithSidebarLayout(svc SidebarLayoutService) Option {
+	return func(s *Server) { s.sidebarLayout = svc }
+}
+
+// SidebarLayoutGetHandler serves GET /sidebar/layout for the socket and
+// /api/v1 alike. svc returns nil when no store is attached (503).
+func SidebarLayoutGetHandler(svc func() SidebarLayoutService) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		s := svc()
+		if s == nil {
+			writeJSON(w, http.StatusServiceUnavailable, apiResponse{Error: "sidebar layout not available"})
+			return
+		}
+		writeJSON(w, http.StatusOK, apiResponse{OK: true, Data: s.Get()})
+	}
+}
+
+// SidebarLayoutPutHandler serves PUT /sidebar/layout {base_rev, sections}:
+// 200 with the stored layout, 409 with the current one when base_rev is
+// stale, 400 invalid_layout for a body the store refuses.
+func SidebarLayoutPutHandler(svc func() SidebarLayoutService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s := svc()
+		if s == nil {
+			writeJSON(w, http.StatusServiceUnavailable, apiResponse{Error: "sidebar layout not available"})
+			return
+		}
+		baseRev, sections, err := decodeSidebarLayoutPut(w, r)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, apiResponse{Error: err.Error(), Code: CodeInvalidLayout})
+			return
+		}
+		layout, err := s.Put(baseRev, sections)
+		if err != nil {
+			writeSidebarLayoutError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, apiResponse{OK: true, Data: layout})
+	}
+}
+
+func writeSidebarLayoutError(w http.ResponseWriter, err error) {
+	var conflict *sidebarlayout.ConflictError
+	var invalid *sidebarlayout.ValidationError
+	switch {
+	case errors.As(err, &conflict):
+		writeConfigError(w, &ConfigError{Status: http.StatusConflict, Code: CodeConflict, Message: conflict.Error(), Data: conflict.Current})
+	case errors.As(err, &invalid):
+		writeJSON(w, http.StatusBadRequest, apiResponse{Error: invalid.Reason, Code: CodeInvalidLayout})
+	default:
+		writeJSON(w, http.StatusInternalServerError, apiResponse{Error: err.Error()})
+	}
+}
+
+// decodeSidebarLayoutPut reads {base_rev, sections}, refusing unknown fields,
+// a body over maxSidebarLayoutBody, and a missing base_rev or sections (so a
+// malformed client can never wipe the layout by omission).
+func decodeSidebarLayoutPut(w http.ResponseWriter, r *http.Request) (int, []sidebarlayout.Section, error) {
+	var body struct {
+		BaseRev  *int                     `json:"base_rev"`
+		Sections *[]sidebarlayout.Section `json:"sections"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSidebarLayoutBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return 0, nil, fmt.Errorf("body exceeds %d bytes", maxSidebarLayoutBody)
+		}
+		return 0, nil, fmt.Errorf("malformed JSON body: %v", err)
+	}
+	if body.BaseRev == nil || *body.BaseRev < 0 {
+		return 0, nil, errors.New("base_rev must be a non-negative integer")
+	}
+	if body.Sections == nil {
+		return 0, nil, errors.New("sections must be an array")
+	}
+	return *body.BaseRev, *body.Sections, nil
+}
+
+// sidebarLayoutService is the attached store, nil when none is.
+func (s *Server) sidebarLayoutService() SidebarLayoutService { return s.sidebarLayout }

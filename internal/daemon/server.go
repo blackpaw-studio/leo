@@ -179,7 +179,11 @@ type Server struct {
 	chatHandler atomic.Pointer[controlHolder]
 	// clientTools is the client-tools relay the socket's /api/v1/client-tools
 	// routes and `?client_tools=1` provider streams serve; nil answers 503.
-	clientTools        *clienttools.Relay
+	clientTools *clienttools.Relay
+	// sidebarLayout is the layout store the socket's /sidebar/layout routes
+	// and the web server's /api/v1/sidebar/layout serve (see SetSidebarLayout);
+	// nil answers 503.
+	sidebarLayout      web.SidebarLayoutService
 	chatStore          *chat.Store
 	chatAttachmentsDir string
 	chatPublisher      observe.Publisher
@@ -402,6 +406,10 @@ func New(sockPath, configPath string, processes ProcessStateProvider, opts ...Op
 	mux.HandleFunc("POST /agents/{name}/environments", s.handleAgentSetEnvironment)
 	// The same handler serves /api/v1, so both answer with the same bytes.
 	mux.HandleFunc("PUT /agents/{name}/appearance", web.AgentAppearanceHandler(s.appearanceService))
+	// Sidebar sections: the handlers serve /api/v1 as well, so both answer
+	// with the same bytes.
+	mux.HandleFunc("GET /sidebar/layout", web.SidebarLayoutGetHandler(s.sidebarLayoutService))
+	mux.HandleFunc("PUT /sidebar/layout", web.SidebarLayoutPutHandler(s.sidebarLayoutService))
 	mux.HandleFunc("DELETE /agents/{name}/tasks/{id}", s.handleTaskDismiss)
 	mux.HandleFunc("DELETE /agents/{name}", s.handleAgentDelete)
 	mux.HandleFunc("GET /agents/{name}/delete-plan", s.handleAgentDeletePlan)
@@ -633,6 +641,9 @@ func (s *Server) StartWeb(cfg *config.Config, agentSvc web.AgentService) error {
 	if s.machineStats != nil {
 		observeOpts = append(observeOpts, web.WithMachineStats(s.machineStats))
 	}
+	if s.sidebarLayout != nil {
+		observeOpts = append(observeOpts, web.WithSidebarLayout(s.sidebarLayout))
+	}
 	// Supervised agents' turn hooks complete their in-flight persistent-task
 	// invocations, whatever the harness (see sessionRouter.ObserveTurn).
 	observeOpts = append(observeOpts, web.WithTurnObserver(s.observeAgentTurn))
@@ -856,6 +867,17 @@ func (s *Server) SetAborter(fn func(session string) error) {
 
 func (s *Server) SockPath() string {
 	return s.sockPath
+}
+
+// SetSidebarLayout attaches the sidebar layout store both servers serve. Must
+// be called before StartWeb; without it the routes answer 503.
+func (s *Server) SetSidebarLayout(svc web.SidebarLayoutService) {
+	s.sidebarLayout = svc
+}
+
+// sidebarLayoutService is the attached store, nil when none is.
+func (s *Server) sidebarLayoutService() web.SidebarLayoutService {
+	return s.sidebarLayout
 }
 
 // SetAgentManager attaches an agent manager. Must be called before any /agents/*

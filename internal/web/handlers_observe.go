@@ -110,10 +110,11 @@ func isChatEvent(t observe.EventType) bool {
 }
 
 // isOperatorOnlyEvent reports whether t is withheld from the agent token and
-// other non-operator readers: the chat events, and the agent briefs, which
-// carry what an agent is working on.
+// other non-operator readers: the chat events, the agent briefs, which carry
+// what an agent is working on, and the sidebar layout, whose GET is operator
+// only too.
 func isOperatorOnlyEvent(t observe.EventType) bool {
-	return isChatEvent(t) || t == observe.EventAgentBrief
+	return isChatEvent(t) || t == observe.EventAgentBrief || t == observe.EventSidebarLayoutChanged
 }
 
 // seqSource is an eventSource that also reports its last published seq
