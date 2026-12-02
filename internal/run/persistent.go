@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"time"
 
@@ -55,6 +56,40 @@ func resolveDeliveryTarget(cfg *config.Config, taskName string) (deliveryTarget,
 			Task:      taskName,
 		},
 	}, nil
+}
+
+// Prefixes of failure reasons that mean the owner agent cannot be reached at
+// all: "task: ensure: " is the daemon's ensure step failing (see the session
+// router), ownerUnavailablePrefix is leo run's own preflight.
+const (
+	daemonEnsureFailurePrefix = "task: ensure: "
+	ownerUnavailablePrefix    = "owner unavailable: "
+)
+
+// ownerUnreachable reports whether a failure reason means the owner agent
+// could not be ensured, so a follow-up notice injected into it would fail the
+// same way.
+func ownerUnreachable(reason string) bool {
+	return strings.HasPrefix(reason, daemonEnsureFailurePrefix) || strings.HasPrefix(reason, ownerUnavailablePrefix)
+}
+
+// checkOwnerExists fails an owner-targeted firing when the owner has no
+// agentstore record. The daemon enforces the same rule (EnsureSpec.MustExist),
+// but a daemon older than this check ignores that field and would spawn a bare
+// agent from the empty owner template, so leo run refuses first. An unreadable
+// store is left to the daemon to judge.
+func checkOwnerExists(cfg *config.Config, taskName string, target deliveryTarget) error {
+	if target.ensure == nil || !target.ensure.MustExist {
+		return nil
+	}
+	stored, err := agentstore.Load(agentstore.FilePath(cfg.HomePath))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if _, ok := stored[target.queueKey]; ok {
+		return nil
+	}
+	return fmt.Errorf("persistent task %q: owner agent %q does not exist", taskName, target.queueKey)
 }
 
 // wrapPromptForPersistent prepends the leo invocation marker and (when
@@ -143,6 +178,11 @@ func runPersistent(cfg *config.Config, taskName string) error {
 	if err != nil {
 		finished = true
 		handlePersistentFailure(cfg, taskName, err.Error(), runID, runStartedAt, meta)
+		return err
+	}
+	if err := checkOwnerExists(cfg, taskName, target); err != nil {
+		finished = true
+		handlePersistentFailure(cfg, taskName, ownerUnavailablePrefix+err.Error(), runID, runStartedAt, meta)
 		return err
 	}
 	body, err := assemblePrompt(cfg, task)
@@ -246,10 +286,11 @@ func handlePersistentFailure(cfg *config.Config, taskName, reason, runID string,
 	if err != nil {
 		return
 	}
-	if target.ensure != nil && target.ensure.MustExist {
+	if target.ensure != nil && target.ensure.MustExist && ownerUnreachable(reason) {
 		// The follow-up notice would run through the same must-exist ensure and
-		// fail the same way when the owner is missing, so surface the failure
-		// as a Leo Chat card instead.
+		// fail the same way when the owner cannot be ensured, so surface the
+		// failure as a Leo Chat card instead. Any other owner failure falls
+		// through to the follow-up notice, like a template task.
 		postFailureCard(cfg, taskName, runID, 1, errors.New(reason), "")
 		return
 	}

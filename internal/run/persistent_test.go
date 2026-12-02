@@ -694,6 +694,11 @@ func TestRunPersistentOwnerMissingRecordsFailure(t *testing.T) {
 	home := shortTempDir(t)
 	ws := filepath.Join(home, "ws")
 	promptFile := writePromptFile(t, ws)
+	// The record exists, so the preflight passes and the daemon's own ensure
+	// step is what reports the owner unusable.
+	if err := agentstore.Save(home, agentstore.Record{Name: "ghost", Workspace: ws}); err != nil {
+		t.Fatal(err)
+	}
 	newTestDaemon(t, home, fakeEnsurer(func(_ context.Context, spec daemon.EnsureSpec) error {
 		return fmt.Errorf("persistent task %q: owner agent %q does not exist", spec.Task, spec.Name)
 	}))
@@ -784,6 +789,80 @@ func TestRunPersistentOwnerPromptFormatFollowsOwnerHarness(t *testing.T) {
 			}
 			if has := strings.Contains(got[0].prompt, "<!-- leo:invocation="); has != tc.wantMarker {
 				t.Fatalf("prompt marker present = %v, want %v:\n%s", has, tc.wantMarker, got[0].prompt)
+			}
+		})
+	}
+}
+
+// An old daemon ignores EnsureSpec.MustExist and would spawn the owner, so
+// leo run checks for the owner's record itself and fails before enqueueing.
+func TestRunPersistentOwnerWithoutRecordFailsBeforeEnqueue(t *testing.T) {
+	home := shortTempDir(t)
+	ws := filepath.Join(home, "ws")
+	promptFile := writePromptFile(t, ws)
+	var ensures int
+	newTestDaemon(t, home, fakeEnsurer(func(context.Context, daemon.EnsureSpec) error { ensures++; return nil }))
+
+	var followUps, cards int
+	prevFollow := enqueueFollowUp
+	t.Cleanup(func() { enqueueFollowUp = prevFollow })
+	enqueueFollowUp = func(context.Context, string, daemon.EnqueueRequest) { followUps++ }
+	prevCard := reportTaskFailure
+	t.Cleanup(func() { reportTaskFailure = prevCard })
+	reportTaskFailure = func(context.Context, string, daemon.TaskFailureRequest) error { cards++; return nil }
+
+	cfg := &config.Config{
+		HomePath: home,
+		Tasks: map[string]config.TaskConfig{
+			"promo": {Runtime: "persistent", Owner: "ghost", Workspace: ws, PromptFile: promptFile,
+				Channels: []string{"plugin:slack@official"}, NotifyOnFail: true},
+		},
+	}
+	err := runPersistent(cfg, "promo")
+	if err == nil || !strings.Contains(err.Error(), `persistent task "promo": owner agent "ghost" does not exist`) {
+		t.Fatalf("err = %v, want the missing-owner error", err)
+	}
+	if ensures != 0 {
+		t.Errorf("daemon Ensure ran %d times, want 0: nothing may be enqueued for a missing owner", ensures)
+	}
+	got := history.NewStore(home).Get("promo")
+	if got == nil || got.ExitCode == 0 || !strings.Contains(got.Reason, `owner agent "ghost" does not exist`) {
+		t.Fatalf("history = %+v, want a failure naming the owner", got)
+	}
+	if followUps != 0 || cards != 1 {
+		t.Errorf("followUps=%d cards=%d, want 0 and 1", followUps, cards)
+	}
+}
+
+// The follow-up channel notice is skipped only when the owner cannot be
+// reached (the notice would fail the same way). Any other failure behaves
+// like a template task: the notice goes into the agent.
+func TestPersistentOwnerFailureFollowUpDependsOnReachability(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason            string
+		wantFollowUps, wantCard int
+	}{
+		{"agent turn failed", "task: timeout", 1, 0},
+		{"ensure failed", `task: ensure: persistent task "promo": owner agent "ghost" is not running (status restarting)`, 0, 1},
+		{"owner has no record", `owner unavailable: persistent task "promo": owner agent "ghost" does not exist`, 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var followUps, cards int
+			prevFollow := enqueueFollowUp
+			t.Cleanup(func() { enqueueFollowUp = prevFollow })
+			enqueueFollowUp = func(context.Context, string, daemon.EnqueueRequest) { followUps++ }
+			prevCard := reportTaskFailure
+			t.Cleanup(func() { reportTaskFailure = prevCard })
+			reportTaskFailure = func(context.Context, string, daemon.TaskFailureRequest) error { cards++; return nil }
+
+			cfg := &config.Config{
+				HomePath: t.TempDir(),
+				Tasks: map[string]config.TaskConfig{"promo": {Runtime: "persistent", Owner: "ghost",
+					Channels: []string{"plugin:slack@official"}, NotifyOnFail: true}},
+			}
+			handlePersistentFailure(cfg, "promo", tc.reason, "run-1", time.Now(), runMeta{})
+			if followUps != tc.wantFollowUps || cards != tc.wantCard {
+				t.Fatalf("followUps=%d cards=%d, want %d and %d", followUps, cards, tc.wantFollowUps, tc.wantCard)
 			}
 		})
 	}
