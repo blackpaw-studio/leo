@@ -3,6 +3,7 @@ package agent
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/blackpaw-studio/leo/internal/agentstore"
 	"github.com/blackpaw-studio/leo/internal/config"
@@ -224,5 +225,28 @@ func TestManagerSetAppearanceRejectsBadValuesAndUnknownAgents(t *testing.T) {
 	var nf *ErrNotFound
 	if !errors.As(err, &nf) {
 		t.Fatalf("unknown agent = %v, want ErrNotFound", err)
+	}
+}
+
+func TestRenameStoppedAgentSpawnedViewCarriesSpawnedAt(t *testing.T) {
+	home := t.TempDir()
+	cfg := &config.Config{HomePath: home}
+	at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	_ = agentstore.Save(home, agentstore.Record{Name: "leo-stopped", Stopped: true, SpawnedAt: at, ClaudeArgs: []string{"--name", "leo-stopped"}})
+	pub := &recordingObservePublisher{}
+	m := New(func() (*config.Config, error) { return cfg, nil }, &fakeSupervisor{ephemeral: map[string]ProcessState{}}, "", "")
+	m.SetPublisher(pub)
+
+	if _, err := m.Rename("leo-stopped", "leo-revived"); err != nil {
+		t.Fatal(err)
+	}
+	var spawned *observe.AgentSpawnedPayload
+	for _, ev := range pub.events {
+		if p, ok := ev.Payload.(*observe.AgentSpawnedPayload); ok {
+			spawned = p
+		}
+	}
+	if spawned == nil || spawned.Agent.SpawnedAt == nil || !spawned.Agent.SpawnedAt.Equal(at) {
+		t.Fatalf("spawned view = %+v, want spawned_at %v", spawned, at)
 	}
 }

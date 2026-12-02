@@ -2415,6 +2415,7 @@ func (m *Manager) announceRename(cfg *config.Config, rec Record, oldName, newNam
 		Repo:      rec.Repo,
 		Workspace: rec.Workspace,
 		Branch:    rec.Branch,
+		SpawnedAt: rec.SpawnedAt,
 	}
 	agent.Status, agent.WakeOnMessage = observe.AgentDormancy("stopped", rec.WakeOnMessage)
 	agent.Environments, agent.EnvironmentsSource, agent.EnvironmentError = EnvironmentsView(cfg, newName, rec.Template, rec.Environments)
