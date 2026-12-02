@@ -249,6 +249,10 @@ type Server struct {
 	// supported default: recent_messages is then empty, as with runLog.
 	messageLog messageProvider
 
+	// sidebarLayout is the store behind /api/v1/sidebar/layout, wired via
+	// WithSidebarLayout. nil answers those routes with 503.
+	sidebarLayout SidebarLayoutService
+
 	// bridgeFeed and dispatches are the read seams onto the bridge feed and
 	// the dispatch store's projection, wired via WithBridgeFeed and
 	// WithDispatches. nil is a supported default: the snapshot then carries
@@ -776,6 +780,10 @@ func New(configPath string, processes ProcessStateProvider, scheduler SchedulerP
 	apiMux.HandleFunc("POST /api/v1/agents/{name}/environments", s.requireOperatorToken(s.handleAPIAgentSetEnvironments))
 	apiMux.HandleFunc("DELETE /api/v1/agents/{name}/tasks/{id}", s.requireOperatorToken(s.handleAPIDismissTask))
 	apiMux.HandleFunc("PUT /api/v1/agents/{name}/appearance", s.requireOperatorToken(AgentAppearanceHandler(s.appearanceService)))
+	// Sidebar sections (docs/specs/2026-12-01-sidebar-layout.md): the read
+	// takes the operator as /state does, the write the token alone.
+	apiMux.HandleFunc("GET /api/v1/sidebar/layout", s.requireOperator(SidebarLayoutGetHandler(s.sidebarLayoutService)))
+	apiMux.HandleFunc("PUT /api/v1/sidebar/layout", s.requireOperatorToken(SidebarLayoutPutHandler(s.sidebarLayoutService)))
 	// JSON config API (docs/configuration/config-api.md): the same service the
 	// daemon serves on its socket, operator token only. The agent token passes
 	// the bearer check above, so each route refuses it itself.

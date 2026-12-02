@@ -35,7 +35,7 @@ func newParityServer(t *testing.T) *parityServer {
 // newParityServerWithAgents is newParityServer with the agent manager newMgr
 // builds over its leo.yaml attached to both the socket and the web server
 // (nil attaches none).
-func newParityServerWithAgents(t *testing.T, newMgr func(cfgPath string) *agent.Manager) *parityServer {
+func newParityServerWithAgents(t *testing.T, newMgr func(cfgPath string) *agent.Manager, pre ...func(s *Server, cfgPath string)) *parityServer {
 	t.Helper()
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "leo.yaml")
@@ -51,6 +51,9 @@ func newParityServerWithAgents(t *testing.T, newMgr func(cfgPath string) *agent.
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, f := range pre {
+		f(s, cfgPath)
 	}
 	var agentSvc web.AgentService
 	if newMgr != nil {
