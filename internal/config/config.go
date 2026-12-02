@@ -943,15 +943,19 @@ func (c *Config) Validate() error {
 		if task.Runtime != "persistent" && task.Template != "" {
 			errs = append(errs, fmt.Sprintf("tasks.%s.template is only valid when runtime: persistent", name))
 		}
-		if task.Runtime == "persistent" && task.Template != "" {
-			_, tmpl, _, err := c.ResolveTaskTarget(name)
+		if task.Runtime == "persistent" && (task.Template != "" || task.Owner != "") {
+			target, err := c.ResolveTaskTarget(name)
 			var invalid *InvalidEntryError
 			switch {
 			case errors.As(err, &invalid):
 				// An isolated lead template: the task fails with its reason at run time.
 			case err != nil:
 				errs = append(errs, err.Error())
+			case target.Kind == TargetOwner:
+				// An owner agent's channels are runtime state, not config, so
+				// there is nothing to check the task's channels against.
 			default:
+				tmpl := target.Template
 				if missing, ok := channelSubset(task.Channels, tmpl.Channels); !ok {
 					errs = append(errs, fmt.Sprintf("tasks.%s: channel %q is not in templates.%s.channels (task.channels must be a subset)", name, missing, task.Template))
 				}

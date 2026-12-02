@@ -2,9 +2,11 @@ package run
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -49,7 +51,7 @@ func TestWrapPromptOmitsFooterWhenNoChannels(t *testing.T) {
 func TestPromptForPersistentNonClaudeIsBare(t *testing.T) {
 	cfg := &config.Config{Defaults: config.DefaultsConfig{Harness: "codex"}}
 	task := config.TaskConfig{Runtime: "persistent"}
-	out := promptForPersistent(cfg, task, "abcdef0123456789abcdef0123456789", "hello")
+	out := promptForPersistent(cfg.TaskHarness(task), task, "abcdef0123456789abcdef0123456789", "hello")
 	if out != "hello" {
 		t.Fatalf("expected bare prompt %q, got %q", "hello", out)
 	}
@@ -62,7 +64,7 @@ func TestPromptForPersistentNonClaudeIsBare(t *testing.T) {
 func TestPromptForPersistentOpencodeIsBare(t *testing.T) {
 	cfg := &config.Config{}
 	task := config.TaskConfig{Runtime: "persistent", Harness: "opencode"}
-	out := promptForPersistent(cfg, task, "abcdef0123456789abcdef0123456789", "do the thing")
+	out := promptForPersistent(cfg.TaskHarness(task), task, "abcdef0123456789abcdef0123456789", "do the thing")
 	if out != "do the thing" {
 		t.Fatalf("expected bare prompt, got %q", out)
 	}
@@ -77,7 +79,7 @@ func TestPromptForPersistentOpencodeIsBare(t *testing.T) {
 func TestPromptForPersistentClaudeKeepsWrap(t *testing.T) {
 	cfg := &config.Config{}
 	task := config.TaskConfig{Runtime: "persistent", Channels: []string{"plugin:slack@official"}}
-	out := promptForPersistent(cfg, task, "abcdef0123456789abcdef0123456789", "hello")
+	out := promptForPersistent(cfg.TaskHarness(task), task, "abcdef0123456789abcdef0123456789", "hello")
 	want := wrapPromptForPersistent("abcdef0123456789abcdef0123456789", "hello", task.Channels)
 	if out != want {
 		t.Fatalf("promptForPersistent(claude) = %q, want %q", out, want)
@@ -596,6 +598,271 @@ func TestRunPersistentRecordsSuccessPerHarness(t *testing.T) {
 			}
 			if followUps != 0 {
 				t.Fatalf("failure notice enqueued %d times, want 0", followUps)
+			}
+		})
+	}
+}
+
+func TestResolveDeliveryTargetOwnerTaskMustExist(t *testing.T) {
+	cfg := &config.Config{
+		Tasks: map[string]config.TaskConfig{
+			"promo": {Runtime: "persistent", Owner: "marketing", Workspace: "/ignored"},
+		},
+	}
+	target, err := resolveDeliveryTarget(cfg, "promo")
+	if err != nil {
+		t.Fatalf("resolveDeliveryTarget: %v", err)
+	}
+	if target.queueKey != "marketing" || target.tmux != "leo-marketing" {
+		t.Errorf("queueKey=%q tmux=%q, want marketing / leo-marketing", target.queueKey, target.tmux)
+	}
+	spec := target.ensure
+	if spec == nil || !spec.MustExist || spec.Implicit || spec.Name != "marketing" || spec.Task != "promo" {
+		t.Fatalf("ensure = %+v, want MustExist owner spec for task promo", spec)
+	}
+	if spec.Template.Workspace != "" {
+		t.Errorf("owner target must not carry a synthesized template: %+v", spec.Template)
+	}
+}
+
+// capturedInjection is one prompt the daemon injected into a tmux session.
+type capturedInjection struct{ tmux, prompt string }
+
+// newCapturingDaemon is newTestDaemon whose injector records what it was
+// asked to inject, so tests can assert the target session and prompt text.
+func newCapturingDaemon(t *testing.T, home string, ensurer daemon.AgentEnsurer) func() []capturedInjection {
+	t.Helper()
+	var mu sync.Mutex
+	var got []capturedInjection
+	srv := newTestDaemon(t, home, ensurer)
+	srv.SetInjector(func(_ context.Context, tmuxSession, prompt string) (*harness.Result, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, capturedInjection{tmuxSession, prompt})
+		return &harness.Result{SessionID: "sid-123", Text: "done"}, nil
+	})
+	return func() []capturedInjection {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]capturedInjection(nil), got...)
+	}
+}
+
+func TestRunPersistentOwnerTaskEnqueuesIntoOwnerQueue(t *testing.T) {
+	home := shortTempDir(t)
+	ws := filepath.Join(home, "ws")
+	promptFile := writePromptFile(t, ws)
+
+	var specs []daemon.EnsureSpec
+	injected := newCapturingDaemon(t, home, fakeEnsurer(func(_ context.Context, spec daemon.EnsureSpec) error {
+		specs = append(specs, spec)
+		return nil
+	}))
+	if err := agentstore.Save(home, agentstore.Record{Name: "marketing", Workspace: ws}); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &config.Config{
+		HomePath: home,
+		Tasks: map[string]config.TaskConfig{
+			"promo": {Runtime: "persistent", Owner: "marketing", Workspace: ws, PromptFile: promptFile},
+		},
+	}
+	if err := runPersistent(cfg, "promo"); err != nil {
+		t.Fatalf("runPersistent: %v", err)
+	}
+	if len(specs) != 1 || specs[0].Name != "marketing" || !specs[0].MustExist || specs[0].Task != "promo" {
+		t.Fatalf("Ensure specs = %+v, want one MustExist spec for marketing/promo", specs)
+	}
+	got := injected()
+	if len(got) != 1 || got[0].tmux != "leo-marketing" {
+		t.Fatalf("injections = %+v, want one into leo-marketing", got)
+	}
+	recs, err := agentstore.Load(agentstore.FilePath(home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recs["marketing"].SessionID != "sid-123" {
+		t.Errorf("owner agentstore SessionID = %q, want sid-123", recs["marketing"].SessionID)
+	}
+}
+
+// A missing owner fails the firing (history + a Leo Chat failure card) and,
+// unlike template targets, never enqueues the channel follow-up notice: that
+// notice would go through the same must-exist ensure and fail the same way.
+func TestRunPersistentOwnerMissingRecordsFailure(t *testing.T) {
+	home := shortTempDir(t)
+	ws := filepath.Join(home, "ws")
+	promptFile := writePromptFile(t, ws)
+	// The record exists, so the preflight passes and the daemon's own ensure
+	// step is what reports the owner unusable.
+	if err := agentstore.Save(home, agentstore.Record{Name: "ghost", Workspace: ws}); err != nil {
+		t.Fatal(err)
+	}
+	newTestDaemon(t, home, fakeEnsurer(func(_ context.Context, spec daemon.EnsureSpec) error {
+		return fmt.Errorf("persistent task %q: owner agent %q does not exist", spec.Task, spec.Name)
+	}))
+
+	var followUps int
+	prevFollow := enqueueFollowUp
+	t.Cleanup(func() { enqueueFollowUp = prevFollow })
+	enqueueFollowUp = func(context.Context, string, daemon.EnqueueRequest) { followUps++ }
+	var cards []daemon.TaskFailureRequest
+	prevCard := reportTaskFailure
+	t.Cleanup(func() { reportTaskFailure = prevCard })
+	reportTaskFailure = func(_ context.Context, _ string, req daemon.TaskFailureRequest) error {
+		cards = append(cards, req)
+		return nil
+	}
+
+	cfg := &config.Config{
+		HomePath: home,
+		Tasks: map[string]config.TaskConfig{
+			"promo": {Runtime: "persistent", Owner: "ghost", Workspace: ws, PromptFile: promptFile,
+				Channels: []string{"plugin:slack@official"}, NotifyOnFail: true},
+		},
+	}
+	if err := runPersistent(cfg, "promo"); err == nil {
+		t.Fatal("expected a failure for a missing owner agent")
+	}
+	got := history.NewStore(home).Get("promo")
+	if got == nil || got.ExitCode == 0 || !strings.Contains(got.Reason, `persistent task "promo": owner agent "ghost" does not exist`) {
+		t.Fatalf("history = %+v, want a failure naming the task and owner", got)
+	}
+	if followUps != 0 {
+		t.Errorf("follow-up notice enqueued %d times, want 0 for an owner target", followUps)
+	}
+	if len(cards) != 1 || cards[0].Task != "promo" || !strings.Contains(cards[0].Error, `owner agent "ghost" does not exist`) {
+		t.Fatalf("failure cards = %+v, want one for promo naming the owner", cards)
+	}
+}
+
+func TestPersistentOwnerFailureWithoutNotifyOnFailPostsNoCard(t *testing.T) {
+	var cards int
+	prevCard := reportTaskFailure
+	t.Cleanup(func() { reportTaskFailure = prevCard })
+	reportTaskFailure = func(context.Context, string, daemon.TaskFailureRequest) error { cards++; return nil }
+
+	cfg := &config.Config{
+		HomePath: t.TempDir(),
+		Tasks:    map[string]config.TaskConfig{"promo": {Runtime: "persistent", Owner: "ghost"}},
+	}
+	handlePersistentFailure(cfg, "promo", "boom", "run-1", time.Now(), runMeta{})
+	if cards != 0 {
+		t.Fatalf("cards = %d, want 0 without notify_on_fail", cards)
+	}
+}
+
+// The marker/footer wrapping follows the harness of the agent that receives
+// the prompt, not the task's own harness setting: a claude agent needs the
+// invocation marker to correlate its Stop hook, a codex agent must get the
+// bare prompt.
+func TestRunPersistentOwnerPromptFormatFollowsOwnerHarness(t *testing.T) {
+	for _, tc := range []struct {
+		name, taskHarness, ownerHarness string
+		wantMarker                      bool
+	}{
+		{"claude task, codex owner", "claude", "codex", false},
+		{"codex task, claude owner", "codex", "claude", true},
+		{"owner record without harness falls back to the task", "claude", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := shortTempDir(t)
+			ws := filepath.Join(home, "ws")
+			promptFile := writePromptFile(t, ws)
+			injected := newCapturingDaemon(t, home, fakeEnsurer(func(context.Context, daemon.EnsureSpec) error { return nil }))
+			if err := agentstore.Save(home, agentstore.Record{Name: "marketing", Workspace: ws, Harness: tc.ownerHarness}); err != nil {
+				t.Fatal(err)
+			}
+			cfg := &config.Config{
+				HomePath: home,
+				Tasks: map[string]config.TaskConfig{
+					"promo": {Runtime: "persistent", Owner: "marketing", Workspace: ws, PromptFile: promptFile, Harness: tc.taskHarness},
+				},
+			}
+			if err := runPersistent(cfg, "promo"); err != nil {
+				t.Fatalf("runPersistent: %v", err)
+			}
+			got := injected()
+			if len(got) != 1 {
+				t.Fatalf("injections = %+v, want 1", got)
+			}
+			if has := strings.Contains(got[0].prompt, "<!-- leo:invocation="); has != tc.wantMarker {
+				t.Fatalf("prompt marker present = %v, want %v:\n%s", has, tc.wantMarker, got[0].prompt)
+			}
+		})
+	}
+}
+
+// An old daemon ignores EnsureSpec.MustExist and would spawn the owner, so
+// leo run checks for the owner's record itself and fails before enqueueing.
+func TestRunPersistentOwnerWithoutRecordFailsBeforeEnqueue(t *testing.T) {
+	home := shortTempDir(t)
+	ws := filepath.Join(home, "ws")
+	promptFile := writePromptFile(t, ws)
+	var ensures int
+	newTestDaemon(t, home, fakeEnsurer(func(context.Context, daemon.EnsureSpec) error { ensures++; return nil }))
+
+	var followUps, cards int
+	prevFollow := enqueueFollowUp
+	t.Cleanup(func() { enqueueFollowUp = prevFollow })
+	enqueueFollowUp = func(context.Context, string, daemon.EnqueueRequest) { followUps++ }
+	prevCard := reportTaskFailure
+	t.Cleanup(func() { reportTaskFailure = prevCard })
+	reportTaskFailure = func(context.Context, string, daemon.TaskFailureRequest) error { cards++; return nil }
+
+	cfg := &config.Config{
+		HomePath: home,
+		Tasks: map[string]config.TaskConfig{
+			"promo": {Runtime: "persistent", Owner: "ghost", Workspace: ws, PromptFile: promptFile,
+				Channels: []string{"plugin:slack@official"}, NotifyOnFail: true},
+		},
+	}
+	err := runPersistent(cfg, "promo")
+	if err == nil || !strings.Contains(err.Error(), `persistent task "promo": owner agent "ghost" does not exist`) {
+		t.Fatalf("err = %v, want the missing-owner error", err)
+	}
+	if ensures != 0 {
+		t.Errorf("daemon Ensure ran %d times, want 0: nothing may be enqueued for a missing owner", ensures)
+	}
+	got := history.NewStore(home).Get("promo")
+	if got == nil || got.ExitCode == 0 || !strings.Contains(got.Reason, `owner agent "ghost" does not exist`) {
+		t.Fatalf("history = %+v, want a failure naming the owner", got)
+	}
+	if followUps != 0 || cards != 1 {
+		t.Errorf("followUps=%d cards=%d, want 0 and 1", followUps, cards)
+	}
+}
+
+// The follow-up channel notice is skipped only when the owner cannot be
+// reached (the notice would fail the same way). Any other failure behaves
+// like a template task: the notice goes into the agent.
+func TestPersistentOwnerFailureFollowUpDependsOnReachability(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason            string
+		wantFollowUps, wantCard int
+	}{
+		{"agent turn failed", "task: timeout", 1, 0},
+		{"ensure failed", `task: ensure: persistent task "promo": owner agent "ghost" is not running (status restarting)`, 0, 1},
+		{"owner has no record", `owner unavailable: persistent task "promo": owner agent "ghost" does not exist`, 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var followUps, cards int
+			prevFollow := enqueueFollowUp
+			t.Cleanup(func() { enqueueFollowUp = prevFollow })
+			enqueueFollowUp = func(context.Context, string, daemon.EnqueueRequest) { followUps++ }
+			prevCard := reportTaskFailure
+			t.Cleanup(func() { reportTaskFailure = prevCard })
+			reportTaskFailure = func(context.Context, string, daemon.TaskFailureRequest) error { cards++; return nil }
+
+			cfg := &config.Config{
+				HomePath: t.TempDir(),
+				Tasks: map[string]config.TaskConfig{"promo": {Runtime: "persistent", Owner: "ghost",
+					Channels: []string{"plugin:slack@official"}, NotifyOnFail: true}},
+			}
+			handlePersistentFailure(cfg, "promo", tc.reason, "run-1", time.Now(), runMeta{})
+			if followUps != tc.wantFollowUps || cards != tc.wantCard {
+				t.Fatalf("followUps=%d cards=%d, want %d and %d", followUps, cards, tc.wantFollowUps, tc.wantCard)
 			}
 		})
 	}

@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"time"
 
@@ -36,20 +38,58 @@ func resolveDeliveryTarget(cfg *config.Config, taskName string) (deliveryTarget,
 	if !ok {
 		return deliveryTarget{}, fmt.Errorf("task %q not found", taskName)
 	}
-	agentName, tmpl, implicit, err := cfg.ResolveTaskTarget(taskName)
+	target, err := cfg.ResolveTaskTarget(taskName)
 	if err != nil {
 		return deliveryTarget{}, fmt.Errorf("resolving agent target for task %q: %w", taskName, err)
 	}
+	agentName := target.Agent
 	return deliveryTarget{
 		queueKey: agentName,
 		tmux:     agent.SessionName(agentName),
 		ensure: &daemon.EnsureSpec{
 			Name:         agentName,
 			TemplateName: task.Template,
-			Template:     tmpl,
-			Implicit:     implicit,
+			Template:     target.Template,
+			Implicit:     target.Kind == config.TargetImplicit,
+			// An owner target is an existing agent: resume it, never spawn.
+			MustExist: target.Kind == config.TargetOwner,
+			Task:      taskName,
 		},
 	}, nil
+}
+
+// Prefixes of failure reasons that mean the owner agent cannot be reached at
+// all: "task: ensure: " is the daemon's ensure step failing (see the session
+// router), ownerUnavailablePrefix is leo run's own preflight.
+const (
+	daemonEnsureFailurePrefix = "task: ensure: "
+	ownerUnavailablePrefix    = "owner unavailable: "
+)
+
+// ownerUnreachable reports whether a failure reason means the owner agent
+// could not be ensured, so a follow-up notice injected into it would fail the
+// same way.
+func ownerUnreachable(reason string) bool {
+	return strings.HasPrefix(reason, daemonEnsureFailurePrefix) || strings.HasPrefix(reason, ownerUnavailablePrefix)
+}
+
+// checkOwnerExists fails an owner-targeted firing when the owner has no
+// agentstore record. The daemon enforces the same rule (EnsureSpec.MustExist),
+// but a daemon older than this check ignores that field and would spawn a bare
+// agent from the empty owner template, so leo run refuses first. An unreadable
+// store is left to the daemon to judge.
+func checkOwnerExists(cfg *config.Config, taskName string, target deliveryTarget) error {
+	if target.ensure == nil || !target.ensure.MustExist {
+		return nil
+	}
+	stored, err := agentstore.Load(agentstore.FilePath(cfg.HomePath))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if _, ok := stored[target.queueKey]; ok {
+		return nil
+	}
+	return fmt.Errorf("persistent task %q: owner agent %q does not exist", taskName, target.queueKey)
 }
 
 // wrapPromptForPersistent prepends the leo invocation marker and (when
@@ -65,8 +105,29 @@ func wrapPromptForPersistent(invID, body string, channels []string) string {
 		strings.Join(channels, ", ") + ".\n"
 }
 
+// persistentHarness is the harness of the agent a persistent task's prompt is
+// injected into. For an owner target that is the owner's stored harness: the
+// agent already exists, so its own harness decides the prompt format and how
+// completion is correlated, not the task's setting. It falls back to the
+// task's harness for every other target and when the owner has no stored
+// harness (or no record yet).
+func persistentHarness(cfg *config.Config, taskName string, task config.TaskConfig) string {
+	target, err := cfg.ResolveTaskTarget(taskName)
+	if err != nil || target.Kind != config.TargetOwner {
+		return cfg.TaskHarness(task)
+	}
+	stored, err := agentstore.Load(agentstore.FilePath(cfg.HomePath))
+	if err != nil {
+		return cfg.TaskHarness(task)
+	}
+	if h := stored[target.Agent].Harness; h != "" {
+		return h
+	}
+	return cfg.TaskHarness(task)
+}
+
 // promptForPersistent renders the prompt to enqueue for a persistent task,
-// branching on the task's harness. claude keeps wrapPromptForPersistent's
+// branching on the harness of the agent receiving it. claude keeps wrapPromptForPersistent's
 // marker+footer wrap byte-identical (completion arrives later via the
 // Stop-hook Report path, which needs the marker to correlate). Non-claude
 // harnesses enqueue the bare assembled prompt: the daemon completes them
@@ -75,8 +136,8 @@ func wrapPromptForPersistent(invID, body string, channels []string) string {
 // the model's context. Channels are never non-empty
 // here for a non-claude task — SupportsChannels()==false is enforced at
 // config validation — so there is no delivery footer to omit either.
-func promptForPersistent(cfg *config.Config, task config.TaskConfig, invID, body string) string {
-	if cfg.TaskHarness(task) == "claude" {
+func promptForPersistent(harnessName string, task config.TaskConfig, invID, body string) string {
+	if harnessName == "claude" {
 		return wrapPromptForPersistent(invID, body, task.Channels)
 	}
 	return body
@@ -92,7 +153,8 @@ func runPersistent(cfg *config.Config, taskName string) error {
 		return err
 	}
 
-	meta := runMeta{Workspace: cfg.TaskWorkspace(task), Model: cfg.TaskModel(task), Harness: cfg.TaskHarness(task)}
+	targetHarness := persistentHarness(cfg, taskName, task)
+	meta := runMeta{Workspace: cfg.TaskWorkspace(task), Model: cfg.TaskModel(task), Harness: targetHarness}
 	runID, runStartedAt := publishTaskRunStarted(taskName, meta)
 
 	// finished guards the deferred fallback below so every one of this
@@ -118,6 +180,11 @@ func runPersistent(cfg *config.Config, taskName string) error {
 		handlePersistentFailure(cfg, taskName, err.Error(), runID, runStartedAt, meta)
 		return err
 	}
+	if err := checkOwnerExists(cfg, taskName, target); err != nil {
+		finished = true
+		handlePersistentFailure(cfg, taskName, ownerUnavailablePrefix+err.Error(), runID, runStartedAt, meta)
+		return err
+	}
 	body, err := assemblePrompt(cfg, task)
 	if err != nil {
 		wrapped := fmt.Errorf("assembling prompt: %w", err)
@@ -126,7 +193,7 @@ func runPersistent(cfg *config.Config, taskName string) error {
 		return wrapped
 	}
 	invID := newInvocationID16()
-	wrapped := promptForPersistent(cfg, task, invID, body)
+	wrapped := promptForPersistent(targetHarness, task, invID, body)
 
 	timeout := cfg.TaskTimeout(task)
 	// Allow a small grace window on top of the per-task timeout so the
@@ -212,11 +279,22 @@ func handlePersistentFailure(cfg *config.Config, taskName, reason, runID string,
 	if !ok {
 		return
 	}
-	if !task.NotifyOnFail || len(task.Channels) == 0 {
+	if !task.NotifyOnFail {
 		return
 	}
 	target, err := resolveDeliveryTarget(cfg, taskName)
 	if err != nil {
+		return
+	}
+	if target.ensure != nil && target.ensure.MustExist && ownerUnreachable(reason) {
+		// The follow-up notice would run through the same must-exist ensure and
+		// fail the same way when the owner cannot be ensured, so surface the
+		// failure as a Leo Chat card instead. Any other owner failure falls
+		// through to the follow-up notice, like a template task.
+		postFailureCard(cfg, taskName, runID, 1, errors.New(reason), "")
+		return
+	}
+	if len(task.Channels) == 0 {
 		return
 	}
 	body := fmt.Sprintf(

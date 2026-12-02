@@ -22,6 +22,13 @@ type EnsureSpec struct {
 	TemplateName string
 	Template     config.TemplateConfig
 	Implicit     bool
+	// MustExist marks an owner target (`owner:` on a persistent task): the
+	// agent must already exist. Ensure resumes it when dormant — including an
+	// operator-stopped one, since the task names it explicitly — and fails
+	// rather than ever spawning it.
+	MustExist bool
+	// Task is the persistent task being delivered, for diagnostics only.
+	Task string
 }
 
 // EnsureAgentManager is the narrow view of agent.Manager the ensurer needs.
@@ -44,6 +51,10 @@ type EnsureAgentManager interface {
 	// Start clears a dormant agent's flags and respawns it, rejoining its
 	// prior session.
 	Start(name string) error
+	// Known reports whether the manager knows name in some state other than
+	// live or dormant — listed by the supervisor (restoring, crash backoff) or
+	// persisted without being stopped — and that state's status.
+	Known(name string) (status string, ok bool)
 	// SpawnFromTemplate spawns a repo-less agent named `name` directly from
 	// an already-resolved TemplateConfig.
 	SpawnFromTemplate(ctx context.Context, name string, tmpl config.TemplateConfig) (agent.Record, error)
@@ -84,6 +95,9 @@ func (e *managerEnsurer) Ensure(ctx context.Context, spec EnsureSpec) error {
 		}
 		return err
 	}
+	if spec.MustExist {
+		return e.ensureExisting(spec)
+	}
 	if e.mgr.Wakeable(spec.Name) {
 		if err := e.mgr.Start(spec.Name); err != nil {
 			return fmt.Errorf("starting agent %q: %w", spec.Name, err)
@@ -99,6 +113,21 @@ func (e *managerEnsurer) Ensure(ctx context.Context, spec EnsureSpec) error {
 	}
 	if rec.Name != spec.Name {
 		return fmt.Errorf("ensure %q: spawn produced agent %q (name collision); cannot deliver", spec.Name, rec.Name)
+	}
+	return nil
+}
+
+// ensureExisting is Ensure's owner-target mode: resume a dormant agent, never
+// spawn one. Live agents and moved agents are handled by the caller.
+func (e *managerEnsurer) ensureExisting(spec EnsureSpec) error {
+	if !e.mgr.Stopped(spec.Name) {
+		if status, known := e.mgr.Known(spec.Name); known {
+			return fmt.Errorf("persistent task %q: owner agent %q is not running (status %s)", spec.Task, spec.Name, status)
+		}
+		return fmt.Errorf("persistent task %q: owner agent %q does not exist", spec.Task, spec.Name)
+	}
+	if err := e.mgr.Start(spec.Name); err != nil {
+		return fmt.Errorf("starting owner agent %q: %w", spec.Name, err)
 	}
 	return nil
 }

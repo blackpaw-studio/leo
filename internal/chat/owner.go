@@ -39,8 +39,8 @@ func ResolveOwner(cfg *config.Config, task string, agents []AgentRef) Owner {
 	}
 	want := tc.Owner
 	if want == "" && tc.Runtime == "persistent" {
-		if name, _, _, err := cfg.ResolveTaskTarget(task); err == nil {
-			want = name
+		if target, err := cfg.ResolveTaskTarget(task); err == nil {
+			want = target.Agent
 		}
 	}
 	if want != "" {

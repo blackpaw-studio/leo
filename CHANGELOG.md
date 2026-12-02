@@ -6,6 +6,14 @@ All notable user-visible changes to Leo are documented here.
 
 ### Added
 
+- **Persistent tasks can run inside an existing agent via `owner:`.** A
+  `runtime: persistent` task with `owner: <agent>` and no `template:` delivers
+  into that agent's queue, resuming it if it is stopped and failing (never
+  spawning) if it does not exist. `leo validate` rejects an owner that
+  contradicts `template:`, warns about task fields the owner agent overrides,
+  and skips the channel-subset check. A failed owner-targeted firing posts a
+  Leo Chat card when `notify_on_fail` is set.
+
 - **Sidebar sections.** Each machine stores the user's named sidebar sections
   (`rows` or `tiles` density, ordered agent names) so Leo.app and the iOS app
   show the same layout: `GET`/`PUT /api/v1/sidebar/layout` (and
@@ -17,6 +25,15 @@ All notable user-visible changes to Leo are documented here.
   workspace, locally or over `--host` (`ssh -tt`), and exits with the shell's
   status. Unknown and moved agents are refused. Advertised as the
   `agent_shell` feature.
+
+### Changed
+
+- **A persistent task with `template:` plus a different `owner:` now fails
+  validation.** Previously `owner` only chose the Leo Chat thread; on a
+  persistent task it now must equal the template's name (or be removed).
+- **A persistent task with `owner:` and no `template:` now runs in the owner
+  agent** instead of an implicit agent named after the task. Restart the
+  daemon after upgrading (`leo update` does) so it applies the new rule.
 
 ### Fixed
 

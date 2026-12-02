@@ -82,7 +82,9 @@ func (m *Manager) SetEnvironments(name string, names []string) (SetEnvironmentsR
 	if err := m.checkMovable(rec); err != nil {
 		return SetEnvironmentsResult{}, err
 	}
-	if task, bound := persistentTaskFor(cfg, name); bound {
+	// An owner target keeps its own environments (the task's are ignored for
+	// it), so only template and implicit bindings refuse.
+	if task, kind, bound := persistentBindingFor(cfg, name); bound && kind != config.TargetOwner {
 		return SetEnvironmentsResult{}, &PersistentTaskError{Agent: name, Task: task}
 	}
 	tmpl, ok := cfg.Templates[rec.Template]

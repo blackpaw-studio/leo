@@ -26,6 +26,14 @@ type fakeEnsureMgr struct {
 	spawnName string
 	// moved holds the refusal MovedErr reports for an agent moved away.
 	moved map[string]error
+	// known holds the status Known reports for an agent the manager knows
+	// about without it being live or dormant (restoring, crash backoff).
+	known map[string]string
+}
+
+func (f *fakeEnsureMgr) Known(name string) (string, bool) {
+	status, ok := f.known[name]
+	return status, ok
 }
 
 func (f *fakeEnsureMgr) MovedErr(name string) error { return f.moved[name] }
@@ -174,5 +182,103 @@ func TestEnsureRefusesMovedAgent(t *testing.T) {
 	}
 	if len(f.started) != 0 || len(f.spawned) != 0 {
 		t.Fatalf("started=%v spawned=%v for a moved agent", f.started, f.spawned)
+	}
+}
+
+func ownerSpec(name string) EnsureSpec {
+	return EnsureSpec{Name: name, Task: "promo", MustExist: true}
+}
+
+func TestEnsureMustExistLiveIsNoop(t *testing.T) {
+	f := &fakeEnsureMgr{live: map[string]bool{"marketing": true}}
+	if err := NewAgentEnsurer(f).Ensure(context.Background(), ownerSpec("marketing")); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(f.started)+len(f.spawned) != 0 {
+		t.Fatalf("started=%v spawned=%v, want none", f.started, f.spawned)
+	}
+}
+
+func TestEnsureMustExistWakeableStarts(t *testing.T) {
+	f := &fakeEnsureMgr{stopped: map[string]bool{"marketing": true}, wakeable: map[string]bool{"marketing": true}}
+	if err := NewAgentEnsurer(f).Ensure(context.Background(), ownerSpec("marketing")); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(f.started) != 1 || f.started[0] != "marketing" || len(f.spawned) != 0 {
+		t.Fatalf("started=%v spawned=%v, want Start(marketing) only", f.started, f.spawned)
+	}
+}
+
+// An owner target resumes an operator-stopped agent too: the task names the
+// agent explicitly, unlike template targets, which refuse that case.
+func TestEnsureMustExistOperatorStoppedStarts(t *testing.T) {
+	f := &fakeEnsureMgr{stopped: map[string]bool{"marketing": true}}
+	if err := NewAgentEnsurer(f).Ensure(context.Background(), ownerSpec("marketing")); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(f.started) != 1 || f.started[0] != "marketing" || len(f.spawned) != 0 {
+		t.Fatalf("started=%v spawned=%v, want Start(marketing) only", f.started, f.spawned)
+	}
+}
+
+func TestEnsureMustExistMissingFailsWithoutSpawn(t *testing.T) {
+	f := &fakeEnsureMgr{}
+	err := NewAgentEnsurer(f).Ensure(context.Background(), ownerSpec("marketing"))
+	if err == nil {
+		t.Fatal("expected an error for a missing owner agent")
+	}
+	if want := `persistent task "promo": owner agent "marketing" does not exist`; !strings.Contains(err.Error(), want) {
+		t.Fatalf("error %q, want it to contain %q", err, want)
+	}
+	if len(f.spawned) != 0 || len(f.started) != 0 {
+		t.Fatalf("started=%v spawned=%v, want none (never synthesize an owner)", f.started, f.spawned)
+	}
+}
+
+func TestEnsureMustExistMovedRefuses(t *testing.T) {
+	f := &fakeEnsureMgr{
+		stopped: map[string]bool{"marketing": true},
+		moved:   map[string]error{"marketing": &agent.MovedError{Name: "marketing", To: "apollo"}},
+	}
+	err := NewAgentEnsurer(f).Ensure(context.Background(), ownerSpec("marketing"))
+	if err == nil || !strings.Contains(err.Error(), "apollo") {
+		t.Fatalf("error %v, want a moved refusal naming the host", err)
+	}
+	if len(f.started)+len(f.spawned) != 0 {
+		t.Fatalf("started=%v spawned=%v, want none", f.started, f.spawned)
+	}
+}
+
+func TestEnsureMustExistStartFailurePropagates(t *testing.T) {
+	boom := errors.New("boom")
+	f := &fakeEnsureMgr{stopped: map[string]bool{"marketing": true}, startErr: boom}
+	err := NewAgentEnsurer(f).Ensure(context.Background(), ownerSpec("marketing"))
+	if !errors.Is(err, boom) {
+		t.Fatalf("error %v, want it to wrap the start failure", err)
+	}
+	if len(f.spawned) != 0 {
+		t.Fatalf("spawned=%v, want none after a failed start", f.spawned)
+	}
+}
+
+// A record that exists but is neither live nor dormant (restoring after a
+// restart, crash-loop backoff) is not "missing": the error says it is not
+// running and carries its status, and the agent is never spawned or started.
+func TestEnsureMustExistKnownButNotRunningReportsStatus(t *testing.T) {
+	f := &fakeEnsureMgr{known: map[string]string{"marketing": "restarting"}}
+	err := NewAgentEnsurer(f).Ensure(context.Background(), ownerSpec("marketing"))
+	if err == nil {
+		t.Fatal("expected an error for an owner agent that is not running")
+	}
+	for _, want := range []string{`"marketing"`, "not running", "restarting"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %q should contain %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "does not exist") {
+		t.Fatalf("error %q must not claim the agent does not exist", err)
+	}
+	if len(f.spawned)+len(f.started) != 0 {
+		t.Fatalf("started=%v spawned=%v, want none", f.started, f.spawned)
 	}
 }

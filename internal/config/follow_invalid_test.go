@@ -175,7 +175,7 @@ func TestReferencesToInvalidLeadEntriesFailWithReason(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate must not fail on references to invalid lead entries: %v", err)
 	}
-	_, _, _, err = cfg.ResolveTaskTarget("ping")
+	_, err = cfg.ResolveTaskTarget("ping")
 	if inv := invalidReason(t, err); inv.Name != "bad" {
 		t.Fatalf("task target = %+v", inv)
 	}

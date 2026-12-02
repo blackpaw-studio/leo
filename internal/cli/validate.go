@@ -206,6 +206,7 @@ func configWarningFindings(cfg *config.Config) []Finding {
 		}
 	}
 	add("delegation", cfg.DelegationWarnings())
+	add("task-owner", cfg.TaskOwnerTargetWarnings())
 	add("environments", cfg.EnvironmentWarnings(config.Expander{}))
 	add("appearance", cfg.AppearanceRuleWarnings())
 	add("follow", follow.BuildReport(cfg, time.Now()).Messages(Version))

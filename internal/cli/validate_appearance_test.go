@@ -40,3 +40,31 @@ func TestValidateWarnsOnBadAppearanceRule(t *testing.T) {
 		t.Fatalf("leo validate with only the appearance warning = %v, want exit 0", emitErr)
 	}
 }
+
+// A persistent task's fields that an `owner:` target ignores surface as
+// `leo validate` warnings, not errors.
+func TestValidateWarnsOnIgnoredOwnerTargetFields(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "leo.yaml")
+	yaml := "tasks:\n  promo:\n    schedule: \"0 7 * * *\"\n    prompt_file: p.md\n    enabled: true\n    runtime: persistent\n    owner: marketing\n    model: opus\n"
+	if err := os.WriteFile(cfgPath, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldCfgFile := cfgFile
+	cfgFile = cfgPath
+	t.Cleanup(func() { cfgFile = oldCfgFile })
+
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatalf("loadConfig() = %v, want an ignored field not to block it", err)
+	}
+	var got *Finding
+	for _, f := range configWarningFindings(cfg) {
+		if f.Check == "task-owner" {
+			f := f
+			got = &f
+		}
+	}
+	if got == nil || got.Severity != SeverityWarn || !strings.Contains(got.Message, "tasks.promo.model is ignored for targeting") {
+		t.Fatalf("findings = %+v, want a task-owner warning", configWarningFindings(cfg))
+	}
+}

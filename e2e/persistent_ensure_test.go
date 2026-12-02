@@ -18,6 +18,7 @@ import (
 	"github.com/blackpaw-studio/leo/internal/config"
 	"github.com/blackpaw-studio/leo/internal/daemon"
 	"github.com/blackpaw-studio/leo/internal/harness"
+	"github.com/blackpaw-studio/leo/internal/history"
 	"github.com/blackpaw-studio/leo/internal/tmux"
 )
 
@@ -171,6 +172,144 @@ tasks:
 	}
 	if _, ok := recs["worker"]; !ok {
 		t.Errorf("expected agentstore record for spawned agent %q, got records: %v", "worker", recs)
+	}
+}
+
+// ownerTargetEnv is a daemon wired to a real agent.Manager over real tmux,
+// with a task "promo" targeting the agent "marketing" through `owner:` (no
+// template, no templates entry for marketing).
+type ownerTargetEnv struct {
+	dir, cfgPath, tmuxPath string
+	mgr                    *agent.Manager
+	cap                    *promptCapture
+}
+
+func newOwnerTargetEnv(t *testing.T, prefix string) *ownerTargetEnv {
+	t.Helper()
+	tmuxPath, _ := isolatedLeoTmux(t, prefix)
+	dir := mkTempE2EDir(t, "leo-e2e-owner-*")
+	ws := filepath.Join(dir, "marketing-ws")
+
+	cfgYAML := fmt.Sprintf(`defaults:
+  model: sonnet
+  max_turns: 15
+templates:
+  worker:
+    workspace: %s
+tasks:
+  promo:
+    workspace: %s
+    schedule: "0 9 * * *"
+    prompt_file: prompts/PROMO.md
+    runtime: persistent
+    owner: marketing
+    enabled: true
+`, ws, dir)
+	cfgPath := filepath.Join(dir, "leo.yaml")
+	if err := os.WriteFile(cfgPath, []byte(cfgYAML), 0o600); err != nil {
+		t.Fatalf("writing leo.yaml: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "prompts"), 0o755); err != nil {
+		t.Fatalf("mkdir prompts: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "prompts/PROMO.md"), []byte("Post the promo.\n"), 0o644); err != nil {
+		t.Fatalf("writing prompt: %v", err)
+	}
+
+	srv := startDaemon(t, dir, cfgPath)
+	cfgLoader := func() (*config.Config, error) { return config.Load(cfgPath) }
+	sup := newTmuxAgentSupervisor(tmuxPath, fakeclaude)
+	mgr := agent.New(cfgLoader, sup, tmuxPath, "")
+	srv.SetEnsurer(daemon.NewAgentEnsurer(mgr))
+
+	env := &ownerTargetEnv{dir: dir, cfgPath: cfgPath, tmuxPath: tmuxPath, mgr: mgr, cap: &promptCapture{}}
+	fastProfile := tmux.Profile{Classify: func(string) tmux.InputState { return tmux.InputHasContent }}
+	srv.SetInjector(func(ctx context.Context, session, prompt string) (*harness.Result, error) {
+		env.cap.record(session, prompt)
+		invID := extractMarker(prompt)
+		if invID == "" {
+			return nil, fmt.Errorf("owner-target injector: missing invocation marker")
+		}
+		if err := tmux.InjectPromptTUI(ctx, tmuxPath, session, prompt, fastProfile); err != nil {
+			return nil, fmt.Errorf("real tmux injection into %q: %w", session, err)
+		}
+		go func() {
+			if !pollPaneContains(tmuxPath, session, "FAKE-REPLY", 5*time.Second) {
+				t.Logf("owner-target injector: FAKE-REPLY never appeared in pane %q", session)
+			}
+			reportCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := daemon.ReportTask(reportCtx, dir, invID, "csid-"+session, "FAKE-REPLY", session); err != nil {
+				t.Logf("owner-target injector: report invID=%s err=%v", invID, err)
+			}
+		}()
+		return nil, nil
+	})
+	srv.SetAborter(func(string) error { return nil })
+	return env
+}
+
+// An owner-targeted task resumes the existing, suspended agent and injects
+// into it — against a real agent.Manager and real tmux.
+func TestPersistentOwnerTargetInjectsExistingAgent(t *testing.T) {
+	env := newOwnerTargetEnv(t, "leo-e2e-owner")
+	sessionName := agent.SessionName("marketing")
+
+	if _, err := env.mgr.SpawnFromTemplate(context.Background(), "marketing", config.TemplateConfig{Workspace: filepath.Join(env.dir, "marketing-ws")}); err != nil {
+		t.Fatalf("pre-spawning marketing: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = exec.Command(env.tmuxPath, tmux.Args("kill-session", "-t", tmux.Target(sessionName))...).Run()
+	})
+	if err := env.mgr.Stop("marketing", agent.StopOptions{WakeOnMessage: true}); err != nil {
+		t.Fatalf("suspending marketing: %v", err)
+	}
+	if hasTmuxSession(env.tmuxPath, sessionName) {
+		t.Fatalf("precondition: session %q should be gone while suspended", sessionName)
+	}
+
+	_, stderr, code := runLeo(t, env.dir, nil, "run", "promo", "-c", env.cfgPath)
+	if code != 0 {
+		t.Fatalf("leo run exit=%d stderr=%q", code, stderr)
+	}
+
+	if !hasTmuxSession(env.tmuxPath, sessionName) {
+		t.Fatalf("expected %q to be resumed by the owner-targeted firing", sessionName)
+	}
+	rows := env.cap.snapshot()
+	if len(rows) != 1 || rows[0].Session != sessionName || !strings.Contains(rows[0].Prompt, "Post the promo.") {
+		t.Fatalf("injections = %+v, want one promo prompt into %q", rows, sessionName)
+	}
+	if entry := pollHistoryEntry(t, env.dir, "promo", 0, 5*time.Second); entry.Reason != history.ReasonSuccess {
+		t.Errorf("history reason = %q, want %q", entry.Reason, history.ReasonSuccess)
+	}
+}
+
+// With no agent by the owner's name the firing fails and no agent is created.
+func TestPersistentOwnerTargetMissingFailsWithoutSpawn(t *testing.T) {
+	env := newOwnerTargetEnv(t, "leo-e2e-owner-missing")
+	sessionName := agent.SessionName("marketing")
+
+	_, _, code := runLeo(t, env.dir, nil, "run", "promo", "-c", env.cfgPath)
+	if code == 0 {
+		t.Fatal("expected a non-zero exit for a missing owner agent")
+	}
+	entry := pollHistoryEntry(t, env.dir, "promo", 1, 5*time.Second)
+	if !strings.Contains(entry.Reason, `owner agent "marketing" does not exist`) {
+		t.Errorf("history reason = %q, want it to name the missing owner agent", entry.Reason)
+	}
+	if hasTmuxSession(env.tmuxPath, sessionName) {
+		t.Errorf("session %q exists: a missing owner must never be spawned", sessionName)
+		_ = exec.Command(env.tmuxPath, tmux.Args("kill-session", "-t", tmux.Target(sessionName))...).Run()
+	}
+	recs, err := agentstore.Load(agentstore.FilePath(env.dir))
+	if err == nil {
+		if _, ok := recs["marketing"]; ok {
+			t.Errorf("agentstore gained a record for the missing owner: %v", recs)
+		}
+	}
+	if rows := env.cap.snapshot(); len(rows) != 0 {
+		t.Errorf("injections = %+v, want none", rows)
 	}
 }
 
