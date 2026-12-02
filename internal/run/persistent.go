@@ -36,18 +36,19 @@ func resolveDeliveryTarget(cfg *config.Config, taskName string) (deliveryTarget,
 	if !ok {
 		return deliveryTarget{}, fmt.Errorf("task %q not found", taskName)
 	}
-	agentName, tmpl, implicit, err := cfg.ResolveTaskTarget(taskName)
+	target, err := cfg.ResolveTaskTarget(taskName)
 	if err != nil {
 		return deliveryTarget{}, fmt.Errorf("resolving agent target for task %q: %w", taskName, err)
 	}
+	agentName := target.Agent
 	return deliveryTarget{
 		queueKey: agentName,
 		tmux:     agent.SessionName(agentName),
 		ensure: &daemon.EnsureSpec{
 			Name:         agentName,
 			TemplateName: task.Template,
-			Template:     tmpl,
-			Implicit:     implicit,
+			Template:     target.Template,
+			Implicit:     target.Kind == config.TargetImplicit,
 		},
 	}, nil
 }

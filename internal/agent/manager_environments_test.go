@@ -351,11 +351,11 @@ func TestRestartReResolvesEnvironmentsOfImplicitPersistentTaskAgent(t *testing.T
 	cfg.Tasks = map[string]config.TaskConfig{"nightly": {
 		Runtime: "persistent", Workspace: ws, Model: "sonnet", Environments: []string{"acct-b"},
 	}}
-	_, tmpl, implicit, err := cfg.ResolveTaskTarget("nightly")
-	if err != nil || !implicit {
-		t.Fatalf("setup: implicit=%v err=%v", implicit, err)
+	target, err := cfg.ResolveTaskTarget("nightly")
+	if err != nil || target.Kind != config.TargetImplicit {
+		t.Fatalf("setup: kind=%v err=%v", target.Kind, err)
 	}
-	env, err := cfg.ResolveEnv(tmpl.Environments, nil, nil, config.Expander{})
+	env, err := cfg.ResolveEnv(target.Template.Environments, nil, nil, config.Expander{})
 	if err != nil {
 		t.Fatal(err)
 	}

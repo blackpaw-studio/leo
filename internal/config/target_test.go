@@ -10,23 +10,23 @@ func TestResolveTaskTargetExplicitTemplate(t *testing.T) {
 		Templates: map[string]TemplateConfig{"assistant": {Workspace: "/w", Channels: []string{"plugin:a@b"}}},
 		Tasks:     map[string]TaskConfig{"brief": {Runtime: "persistent", Template: "assistant", Channels: []string{"plugin:a@b"}}},
 	}
-	name, tmpl, implicit, err := cfg.ResolveTaskTarget("brief")
+	got, err := cfg.ResolveTaskTarget("brief")
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
-	if name != "assistant" || implicit || tmpl.Workspace != "/w" {
-		t.Fatalf("got name=%q implicit=%v ws=%q", name, implicit, tmpl.Workspace)
+	if got.Agent != "assistant" || got.Kind != TargetTemplate || got.Template.Workspace != "/w" {
+		t.Fatalf("got %+v", got)
 	}
 }
 
 func TestResolveTaskTargetImplicit(t *testing.T) {
 	cfg := &Config{Tasks: map[string]TaskConfig{"digest": {Runtime: "persistent", Workspace: "/tw", Model: "opus", Channels: []string{"plugin:a@b"}}}}
-	name, tmpl, implicit, err := cfg.ResolveTaskTarget("digest")
+	got, err := cfg.ResolveTaskTarget("digest")
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
-	if name != "digest" || !implicit || tmpl.Workspace != "/tw" || tmpl.Model != "opus" {
-		t.Fatalf("got name=%q implicit=%v tmpl=%+v", name, implicit, tmpl)
+	if got.Agent != "digest" || got.Kind != TargetImplicit || got.Template.Workspace != "/tw" || got.Template.Model != "opus" {
+		t.Fatalf("got %+v", got)
 	}
 }
 
@@ -38,13 +38,14 @@ func TestResolveTaskTargetImplicitCarriesRuntimeFields(t *testing.T) {
 		HarnessOptions: map[string]any{"permission_mode": "workspace-write"},
 		Env:            LiteralEnv(map[string]string{"K": "V"}),
 	}}}
-	name, tmpl, implicit, err := cfg.ResolveTaskTarget("digest")
+	got, err := cfg.ResolveTaskTarget("digest")
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
-	if name != "digest" || !implicit {
-		t.Fatalf("got name=%q implicit=%v", name, implicit)
+	if got.Agent != "digest" || got.Kind != TargetImplicit {
+		t.Fatalf("got %+v", got)
 	}
+	tmpl := got.Template
 	if tmpl.Harness != "codex" {
 		t.Fatalf("expected harness carried, got %q", tmpl.Harness)
 	}
@@ -58,14 +59,14 @@ func TestResolveTaskTargetImplicitCarriesRuntimeFields(t *testing.T) {
 
 func TestResolveTaskTargetMissingTemplate(t *testing.T) {
 	cfg := &Config{Tasks: map[string]TaskConfig{"x": {Runtime: "persistent", Template: "nope"}}}
-	if _, _, _, err := cfg.ResolveTaskTarget("x"); err == nil {
+	if _, err := cfg.ResolveTaskTarget("x"); err == nil {
 		t.Fatal("expected error for missing template")
 	}
 }
 
 func TestResolveTaskTargetOneshotErrors(t *testing.T) {
 	cfg := &Config{Tasks: map[string]TaskConfig{"o": {Runtime: "oneshot"}}}
-	if _, _, _, err := cfg.ResolveTaskTarget("o"); err == nil {
+	if _, err := cfg.ResolveTaskTarget("o"); err == nil {
 		t.Fatal("expected error for non-persistent task")
 	}
 }
@@ -136,5 +137,58 @@ func TestValidateTaskTemplateOneshotRejected(t *testing.T) {
 	err := cfg.Validate()
 	if err == nil || !strings.Contains(err.Error(), "only valid when runtime: persistent") {
 		t.Fatalf("expected runtime error, got %v", err)
+	}
+}
+
+func TestResolveTaskTargetOwner(t *testing.T) {
+	cfg := &Config{Tasks: map[string]TaskConfig{"promo": {
+		Runtime: "persistent", Owner: "marketing", Workspace: "/ignored", Model: "opus",
+	}}}
+	got, err := cfg.ResolveTaskTarget("promo")
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if got.Agent != "marketing" || got.Kind != TargetOwner {
+		t.Fatalf("got %+v", got)
+	}
+	if got.Template.Workspace != "" || got.Template.Model != "" {
+		t.Fatalf("owner target must not synthesize a template from the task: %+v", got.Template)
+	}
+}
+
+func TestResolveTaskTargetOwnerEqualsTemplate(t *testing.T) {
+	cfg := &Config{
+		Templates: map[string]TemplateConfig{"assistant": {Workspace: "/w"}},
+		Tasks:     map[string]TaskConfig{"brief": {Runtime: "persistent", Template: "assistant", Owner: "assistant"}},
+	}
+	got, err := cfg.ResolveTaskTarget("brief")
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if got.Agent != "assistant" || got.Kind != TargetTemplate || got.Template.Workspace != "/w" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestResolveTaskTargetOwnerTemplateMismatchErrors(t *testing.T) {
+	cfg := &Config{
+		Templates: map[string]TemplateConfig{"assistant": {}},
+		Tasks:     map[string]TaskConfig{"brief": {Runtime: "persistent", Template: "assistant", Owner: "marketing"}},
+	}
+	_, err := cfg.ResolveTaskTarget("brief")
+	if err == nil {
+		t.Fatal("expected mismatch error")
+	}
+	for _, want := range []string{`"brief"`, `"marketing"`, `"assistant"`} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %q should mention %s", err, want)
+		}
+	}
+}
+
+func TestResolveTaskTargetOneshotWithOwnerStillErrors(t *testing.T) {
+	cfg := &Config{Tasks: map[string]TaskConfig{"o": {Runtime: "oneshot", Owner: "marketing"}}}
+	if _, err := cfg.ResolveTaskTarget("o"); err == nil {
+		t.Fatal("expected error for non-persistent task even with owner")
 	}
 }

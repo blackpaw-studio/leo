@@ -180,12 +180,12 @@ func TestMergeLayersTracksEffectiveSecrets(t *testing.T) {
 
 func TestResolveTaskTargetCarriesSecretRefs(t *testing.T) {
 	cfg := &Config{Tasks: map[string]TaskConfig{"digest": {Runtime: "persistent", Env: EnvMap{"K": Secret(keychainRef)}}}}
-	_, tmpl, _, err := cfg.ResolveTaskTarget("digest")
+	target, err := cfg.ResolveTaskTarget("digest")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r, ok := tmpl.Env["K"].Ref(); !ok || r.Service != "OP" {
-		t.Errorf("env K = %v, want the reference", tmpl.Env["K"])
+	if r, ok := target.Template.Env["K"].Ref(); !ok || r.Service != "OP" {
+		t.Errorf("env K = %v, want the reference", target.Template.Env["K"])
 	}
 }
 

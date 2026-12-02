@@ -320,11 +320,11 @@ func persistentTaskFor(cfg *config.Config, name string) (string, bool) {
 		if task.Runtime != "persistent" {
 			continue
 		}
-		target, _, _, err := cfg.ResolveTaskTarget(taskName)
+		target, err := cfg.ResolveTaskTarget(taskName)
 		if err != nil {
 			continue
 		}
-		if target == name {
+		if target.Agent == name {
 			return taskName, true
 		}
 	}
@@ -337,8 +337,8 @@ func persistentTaskFor(cfg *config.Config, name string) (string, bool) {
 // via ResolveTaskTarget; every other agent is looked up by its record's name.
 func templateOf(cfg *config.Config, rec agentstore.Record) (config.TemplateConfig, bool) {
 	if task, bound := persistentTaskFor(cfg, rec.Name); bound {
-		if _, tmpl, implicit, err := cfg.ResolveTaskTarget(task); err == nil && implicit {
-			return tmpl, true
+		if target, err := cfg.ResolveTaskTarget(task); err == nil && target.Kind == config.TargetImplicit {
+			return target.Template, true
 		}
 	}
 	tmpl, ok := cfg.Templates[rec.Template]
