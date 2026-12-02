@@ -146,13 +146,13 @@ var registry = map[Section][]Field{
 		{Key: "runtime", Label: "Runtime", Kind: KindSelect, Options: "runtimes", Group: "Execution", Default: "oneshot",
 			Help: "persistent delivers into a supervised agent instead of spawning claude -p"},
 		{Key: "template", Label: "Template", Kind: KindSelect, Options: "templates", Group: "Execution",
-			Help: "named template from the templates: block; empty derives an implicit agent from this task"},
+			Help: "named template from the templates: block; empty runs in the owner agent if set, else derives an implicit agent from this task"},
 		{Key: "queue_max", Label: "Queue max", Group: "Execution", Help: "max queued firings; 0 = default (5)", Default: 5},
 		{Key: "channels", Label: "Channels", Group: "Notifications"},
 		{Key: "dev_channels", Label: "Dev channels", Group: "Notifications", Help: "Overrides channels when LEO_ENV=dev"},
 		{Key: "notify_on_fail", Label: "Notify on fail", Group: "Notifications"},
 		{Key: "owner", Label: "Chat owner", Group: "Notifications",
-			Help: "Agent whose Leo Chat thread gets this task's cards; empty picks the persistent target, the workspace's agent, or assistant"},
+			Help: "Agent whose Leo Chat thread gets this task's cards. On a persistent task with no template, also the existing agent the task runs in (resumed if stopped, never spawned); empty picks the persistent target, the workspace's agent, or assistant"},
 	}, Field{Key: "workspace", Label: "Workspace", Group: "Advanced", Advanced: true}, fEnvironments("Advanced", true), fEnv("Advanced", true)),
 
 	SectionTemplate: append([]Field{
