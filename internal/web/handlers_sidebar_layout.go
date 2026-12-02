@@ -91,8 +91,8 @@ func writeSidebarLayoutError(w http.ResponseWriter, err error) {
 // malformed client can never wipe the layout by omission).
 func decodeSidebarLayoutPut(w http.ResponseWriter, r *http.Request) (int, []sidebarlayout.Section, error) {
 	var body struct {
-		BaseRev  *int                     `json:"base_rev"`
-		Sections *[]sidebarlayout.Section `json:"sections"`
+		BaseRev  *int                 `json:"base_rev"`
+		Sections *[]sidebarLayoutWire `json:"sections"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSidebarLayoutBody))
 	dec.DisallowUnknownFields()
@@ -109,7 +109,28 @@ func decodeSidebarLayoutPut(w http.ResponseWriter, r *http.Request) (int, []side
 	if body.Sections == nil {
 		return 0, nil, errors.New("sections must be an array")
 	}
-	return *body.BaseRev, *body.Sections, nil
+	sections := make([]sidebarlayout.Section, len(*body.Sections))
+	for i, ws := range *body.Sections {
+		if ws.Sort != nil && *ws.Sort == "" {
+			return 0, nil, fmt.Errorf("section %d: sort must not be empty", i)
+		}
+		sections[i] = sidebarlayout.Section{ID: ws.ID, Name: ws.Name, Density: ws.Density, Agents: ws.Agents}
+		if ws.Sort != nil {
+			sections[i].Sort = *ws.Sort
+		}
+	}
+	return *body.BaseRev, sections, nil
+}
+
+// sidebarLayoutWire is a section as a client sends it. Sort is a pointer so
+// an omitted sort reaches the store as unset (keep the stored value) rather
+// than as a value.
+type sidebarLayoutWire struct {
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Density string   `json:"density"`
+	Agents  []string `json:"agents"`
+	Sort    *string  `json:"sort"`
 }
 
 // sidebarLayoutService is the attached store, nil when none is.

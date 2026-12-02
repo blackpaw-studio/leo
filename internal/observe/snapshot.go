@@ -132,7 +132,10 @@ type Agent struct {
 	// MovedAt is when MovedTo was set. Absent whenever MovedTo is.
 	MovedAt *time.Time `json:"moved_at,omitempty"`
 
-	StartedAt      time.Time  `json:"started_at"`
+	StartedAt time.Time `json:"started_at"`
+	// SpawnedAt is when the agent was first created; StartedAt moves with each
+	// restart. Absent when the agent has no recorded spawn time.
+	SpawnedAt      *time.Time `json:"spawned_at,omitempty"`
 	LastActivityAt *time.Time `json:"last_activity_at,omitempty"`
 
 	CurrentAction *Action `json:"current_action"`

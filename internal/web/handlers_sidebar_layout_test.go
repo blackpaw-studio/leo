@@ -194,3 +194,25 @@ func TestSidebarLayoutEventIsOperatorOnly(t *testing.T) {
 		t.Fatal("sidebar_layout_changed reaches non-operator streams")
 	}
 }
+
+func TestSidebarLayoutPut_OmittedSortKeepsStoredAndBogusIs400(t *testing.T) {
+	s, _ := newSidebarServer(t)
+	code, body := putLayout(t, s, testAPIToken, `{"base_rev":0,"sections":[{"id":"`+layoutIDA+`","name":"A","density":"rows","agents":[],"sort":"name"}]}`)
+	if code != http.StatusOK {
+		t.Fatalf("seed = %d %s", code, body)
+	}
+
+	code, body = putLayout(t, s, testAPIToken, `{"base_rev":1,"sections":[{"id":"`+layoutIDA+`","name":"A","density":"rows","agents":[]},{"id":"`+layoutIDB+`","name":"B","density":"rows","agents":[]}]}`)
+	if code != http.StatusOK {
+		t.Fatalf("put = %d %s", code, body)
+	}
+	env := decodeLayout(t, body)
+	if env.Data.Sections[0].Sort != "name" || env.Data.Sections[1].Sort != "manual" {
+		t.Fatalf("sorts = %q, %q; body %s", env.Data.Sections[0].Sort, env.Data.Sections[1].Sort, body)
+	}
+
+	code, body = putLayout(t, s, testAPIToken, `{"base_rev":2,"sections":[{"id":"`+layoutIDA+`","name":"A","density":"rows","agents":[],"sort":"bogus"}]}`)
+	if code != http.StatusBadRequest || decodeLayout(t, body).Code != "invalid_layout" {
+		t.Fatalf("bogus = %d %s, want 400 invalid_layout", code, body)
+	}
+}

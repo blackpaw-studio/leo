@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/blackpaw-studio/leo/internal/agentstore"
 )
@@ -206,6 +207,15 @@ func (m *Manager) hydrate(name string, state ProcessState, live bool, stored map
 	return r
 }
 
+// spawnedAtPtr is rec.SpawnedAt, or nil when it was never recorded.
+func spawnedAtPtr(rec agentstore.Record) *time.Time {
+	if rec.SpawnedAt.IsZero() {
+		return nil
+	}
+	t := rec.SpawnedAt
+	return &t
+}
+
 // mergeStored copies persisted metadata (Template, Repo, Workspace) onto a
 // Record identified by r.Name. Live state fields (Status, StartedAt,
 // Restarts) are left untouched. Shared between Manager.List and Manager.hydrate
@@ -216,6 +226,7 @@ func mergeStored(r *Record, stored map[string]agentstore.Record) {
 	if !ok {
 		return
 	}
+	r.SpawnedAt = spawnedAtPtr(s)
 	r.Template = s.Template
 	r.Repo = s.Repo
 	r.Workspace = s.Workspace

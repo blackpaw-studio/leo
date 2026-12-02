@@ -15,7 +15,21 @@ const (
 
 	DensityRows  = "rows"
 	DensityTiles = "tiles"
+
+	SortManual   = "manual"
+	SortName     = "name"
+	SortActivity = "activity"
+	SortStatus   = "status"
+	SortCreated  = "created"
 )
+
+func knownSort(sort string) bool {
+	switch sort {
+	case SortManual, SortName, SortActivity, SortStatus, SortCreated:
+		return true
+	}
+	return false
+}
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
@@ -31,7 +45,7 @@ func invalidf(format string, args ...any) error {
 
 // Validate checks sections against the layout rules: UUID ids, unique
 // case-insensitively; names of 1 to MaxNameLength characters once trimmed; a
-// known density; non-empty, unpadded agent names, each in at most one place; and at
+// known density; a known sort (empty means unset, which Store.Put fills in); non-empty, unpadded agent names, each in at most one place; and at
 // most MaxSections sections and MaxAgents agents in all. Agent names are not
 // checked against existing agents: one can be deleted while a write is in
 // flight.
@@ -55,6 +69,9 @@ func Validate(sections []Section) error {
 		}
 		if s.Density != DensityRows && s.Density != DensityTiles {
 			return invalidf("section %d: density must be %q or %q", i, DensityRows, DensityTiles)
+		}
+		if s.Sort != "" && !knownSort(s.Sort) {
+			return invalidf("section %d: unknown sort %q", i, s.Sort)
 		}
 		for _, a := range s.Agents {
 			if strings.TrimSpace(a) == "" {

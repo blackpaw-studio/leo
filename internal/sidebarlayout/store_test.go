@@ -400,3 +400,53 @@ func TestObserver_ReportsAFailedWrite(t *testing.T) {
 		t.Fatalf("a failed write changed the layout: %+v", got)
 	}
 }
+
+func TestValidateRejectsUnknownSort(t *testing.T) {
+	s := sec(idA, "Pinned", DensityRows)
+	s.Sort = "bogus"
+
+	err := Validate([]Section{s})
+
+	var ve *ValidationError
+	if !errors.As(err, &ve) {
+		t.Fatalf("err = %v, want *ValidationError", err)
+	}
+}
+
+func TestOpenReadsMissingSortAsManual(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, "state")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	old := `{"rev":1,"sections":[{"id":"` + idA + `","name":"Pinned","density":"rows","agents":["a"]}]}`
+	if err := os.WriteFile(filepath.Join(dir, "sidebar_layout.json"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(home, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := s.Get().Sections[0].Sort; got != SortManual {
+		t.Fatalf("sort = %q, want manual", got)
+	}
+}
+
+func TestPutUnsetSortKeepsStoredValueOrDefaultsManual(t *testing.T) {
+	s, _, _ := openStore(t)
+	named := sec(idA, "Pinned", DensityRows)
+	named.Sort = SortName
+	mustPut(t, s, 0, named)
+
+	// Same id (different case) with sort unset keeps name; new id gets manual.
+	got := mustPut(t, s, 1, sec(strings.ToLower(idA), "Pinned", DensityRows), sec(idB, "Other", DensityRows))
+
+	if got.Sections[0].Sort != SortName {
+		t.Fatalf("existing section sort = %q, want name", got.Sections[0].Sort)
+	}
+	if got.Sections[1].Sort != SortManual {
+		t.Fatalf("new section sort = %q, want manual", got.Sections[1].Sort)
+	}
+}

@@ -74,7 +74,10 @@ func (s *Store) Get() Layout {
 }
 
 // Put replaces the sections when baseRev is the stored revision, returning
-// the layout as stored (names trimmed). A stale baseRev is a *ConflictError
+// the layout as stored (names trimmed). A section whose Sort is empty keeps
+// the stored sort of the section with the same id (case-insensitive), or
+// becomes manual when the id is new, so an older client that never sends
+// sort cannot reset it. A stale baseRev is a *ConflictError
 // carrying the current layout and an invalid layout a *ValidationError;
 // neither changes anything.
 func (s *Store) Put(baseRev int, sections []Section) (Layout, error) {
@@ -86,11 +89,33 @@ func (s *Store) Put(baseRev int, sections []Section) (Layout, error) {
 	if baseRev != s.layout.Rev {
 		return Layout{}, &ConflictError{Current: clone(s.layout)}
 	}
-	next := clone(Layout{Sections: sections})
+	// Fill before clone: clone's normalize would turn an unset sort into
+	// manual and lose the stored one.
+	filled := slices.Clone(sections)
+	fillUnsetSorts(filled, s.layout.Sections)
+	next := clone(Layout{Sections: filled})
 	for i := range next.Sections {
 		next.Sections[i].Name = strings.TrimSpace(next.Sections[i].Name)
 	}
 	return s.commitLocked(next)
+}
+
+// fillUnsetSorts gives every section with an empty Sort its stored sort, or
+// manual for an id not in stored.
+func fillUnsetSorts(sections, stored []Section) {
+	byID := make(map[string]string, len(stored))
+	for _, st := range stored {
+		byID[strings.ToLower(st.ID)] = st.Sort
+	}
+	for i := range sections {
+		if sections[i].Sort != "" {
+			continue
+		}
+		sections[i].Sort = SortManual
+		if prev, ok := byID[strings.ToLower(sections[i].ID)]; ok && prev != "" {
+			sections[i].Sort = prev
+		}
+	}
 }
 
 // RemoveAgent takes name out of whichever section holds it, as a stored
@@ -173,7 +198,8 @@ func (s *Store) commitLocked(next Layout) (Layout, error) {
 }
 
 // normalize makes every section's agents a non-nil slice and the sections
-// list non-nil, so the layout always encodes as arrays, never null.
+// list non-nil, so the layout always encodes as arrays, never null, and reads
+// a missing sort as manual.
 func normalize(l Layout) Layout {
 	if l.Sections == nil {
 		l.Sections = []Section{}
@@ -181,6 +207,9 @@ func normalize(l Layout) Layout {
 	for i := range l.Sections {
 		if l.Sections[i].Agents == nil {
 			l.Sections[i].Agents = []string{}
+		}
+		if l.Sections[i].Sort == "" {
+			l.Sections[i].Sort = SortManual
 		}
 	}
 	return l

@@ -2143,3 +2143,45 @@ func TestDeleteDropsFailedProgressTasks(t *testing.T) {
 		t.Fatalf("failed task leaked past deletion: %+v", got)
 	}
 }
+
+// spawned_at is the first spawn; started_at moves with every restart, so a
+// consumer ordering by creation needs the separate field.
+func TestListReportsSpawnedAtForRestartedLiveAndStoppedAgents(t *testing.T) {
+	home := t.TempDir()
+	cfg := &config.Config{HomePath: home}
+	spawned := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	restarted := spawned.Add(48 * time.Hour)
+	sup := &capturingSupervisor{agents: map[string]ProcessState{
+		"leo-live": {Name: "leo-live", Status: "running", StartedAt: restarted, Restarts: 2},
+	}}
+	_ = agentstore.Save(home, agentstore.Record{Name: "leo-live", Workspace: "/w", SpawnedAt: spawned})
+	_ = agentstore.Save(home, agentstore.Record{Name: "leo-stopped", Workspace: "/w2", Stopped: true, SpawnedAt: spawned})
+	m := New(func() (*config.Config, error) { return cfg, nil }, sup, "", "tok")
+
+	got := map[string]Record{}
+	for _, r := range m.List() {
+		got[r.Name] = r
+	}
+
+	for _, name := range []string{"leo-live", "leo-stopped"} {
+		if sa := got[name].SpawnedAt; sa == nil || !sa.Equal(spawned) {
+			t.Errorf("%s spawned_at = %v, want %v", name, sa, spawned)
+		}
+	}
+	if !got["leo-live"].StartedAt.Equal(restarted) {
+		t.Errorf("live started_at = %v, want the restart time", got["leo-live"].StartedAt)
+	}
+}
+
+func TestListOmitsSpawnedAtWhenUnrecorded(t *testing.T) {
+	home := t.TempDir()
+	cfg := &config.Config{HomePath: home}
+	_ = agentstore.Save(home, agentstore.Record{Name: "leo-old", Workspace: "/w", Stopped: true})
+	m := New(func() (*config.Config, error) { return cfg, nil }, &capturingSupervisor{}, "", "tok")
+
+	for _, r := range m.List() {
+		if r.SpawnedAt != nil {
+			t.Fatalf("%s spawned_at = %v, want nil", r.Name, r.SpawnedAt)
+		}
+	}
+}
