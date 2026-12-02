@@ -44,6 +44,8 @@ tasks:
     notify_on_fail: <bool>    # On failure: post a Leo Chat card; also notify configured channels, if any (optional)
     enabled: <bool>           # Whether cron runs this task (default: true)
     silent: <bool>            # Suppress narration, output NO_REPLY if nothing to report (optional)
+    runtime: <string>         # "oneshot" (default) or "persistent" (deliver into a supervised agent)
+    owner: <string>           # Persistent task with no template: run inside this existing agent (resumed if stopped, never spawned). Otherwise: the Leo Chat thread for the task's cards
 ```
 
 `templates.*` (ephemeral agent blueprints) and `sessions.*` (persistent task sessions) also support `harness` and `harness_options`. Sessions do NOT inherit `defaults.harness_options` — only processes, templates, and tasks merge defaults in (same-harness scopes only; scope key wins on conflict).

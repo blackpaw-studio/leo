@@ -60,6 +60,35 @@ Both tasks target the same agent, named `daily` after the template. They share t
 
 Task `channels:` must be a subset of the resolved template's `channels:` — validation enforces this at config load, but only when `template:` is set explicitly. Implicit targets have no such constraint (there's nothing to be a subset of).
 
+## Owner target — run inside an existing agent
+
+To have a task's prompts land in an agent you already run (say `marketing`), set `owner:` and leave out `template:`:
+
+```yaml
+tasks:
+  promo:
+    runtime: persistent
+    owner: marketing
+    schedule: "0 9 * * 1-5"
+    prompt_file: prompts/promo.md
+```
+
+| `template` | `owner` | Target |
+| ---------- | ------- | ------ |
+| set | unset | the template's agent |
+| unset | unset | implicit agent named after the task |
+| unset | set | the **existing** agent named `owner` |
+| set | set | allowed only when `owner` equals the template's name; otherwise a validation error |
+
+An owner target shares the agent's FIFO queue, `queue_max`, and completion path with every other task and message aimed at it. Differences from the other targets:
+
+- **Resumed, never spawned.** A running agent gets the prompt directly. A suspended or stopped agent — including one stopped by hand with `leo agent stop` — is resumed from its stored record first. If no agent has that name, the firing fails with `persistent task "promo": owner agent "marketing" does not exist`, recorded in history. Leo never creates the agent for you. (Template targets, by contrast, refuse an agent stopped by hand.)
+- **Failures post a Leo Chat card.** With `notify_on_fail: true`, a failed firing posts a failure card to the owner's thread. The follow-up notice into the agent that other persistent targets get is skipped: it would go through the same must-exist step and fail the same way.
+- **The agent keeps its own setup.** `workspace`, `model`, `harness`, `harness_options`, `env` and `environments` on the task do not apply, and `leo validate` warns when they are set. `channels`/`dev_channels` still choose the delivery footer on claude agents, but they are not checked against the agent's plugins (its channels are runtime state, not config), so there is no subset check. The prompt format follows the owner agent's own harness.
+- **No template switch.** Like a template's agent, an owner-targeted agent can't be switched to another template while a task targets it.
+- **Local agents only.** `owner: agent@host` is rejected.
+- **Upgrade note.** A persistent task that already had `owner:` and no `template:` used to run in an implicit agent named after the task; it now runs in the owner agent. The daemon must be restarted after upgrading so it knows the must-exist rule.
+
 ## Ensure-exists
 
 Unlike the old dedicated-session model, persistent-task agents are **not** started at `leo service` boot. Instead, each firing runs an ensure-exists step before delivery:
@@ -126,6 +155,7 @@ leo agent reset daily
 | ----------- | ------ | ------------------------------------------------------------------------------------------------ |
 | `runtime`   | enum   | `oneshot` (default) or `persistent`.                                                            |
 | `template`  | string | `<name>` references `templates:`. Optional — omit for an implicit agent synthesized from this task's own fields. |
+| `owner`     | string | With no `template`: the existing agent the task runs in ([Owner target](#owner-target--run-inside-an-existing-agent)). Also picks the Leo Chat thread for the task's cards. |
 | `queue_max` | int    | Max queued firings per target agent (default 5; overflow rejected with "queue full").           |
 
 `session: fresh` and `session_rotate_after` are oneshot-only: `leo validate` rejects them on a `runtime: persistent` task, because a persistent task's session lives on an agent that may be shared through `template:`. Use `leo agent reset <name>` to start that conversation over.
