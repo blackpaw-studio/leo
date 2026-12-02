@@ -621,6 +621,23 @@ func TestMovePersistentTaskWarns(t *testing.T) {
 	t.Fatalf("notes = %+v, want a persistent-task warning", res.Notes)
 }
 
+// Moving an owner-targeted agent is allowed, but the warning names the owner
+// binding (not template/environments advice that does not apply to it).
+func TestMoveOwnerTargetedAgentWarnsAboutOwner(t *testing.T) {
+	f := newMoveFixture(t)
+	f.cfg.Tasks = map[string]config.TaskConfig{"promo": {Runtime: "persistent", Owner: "web"}}
+	res, err := f.move(t, false)
+	if err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	for _, n := range res.Notes {
+		if n.Code == NotePersistentTaskWarned && strings.Contains(n.Message, "promo") && strings.Contains(n.Message, "owner") {
+			return
+		}
+	}
+	t.Fatalf("notes = %+v, want a persistent-task warning that names the owner", res.Notes)
+}
+
 func TestOneJobPerAgent(t *testing.T) {
 	f := newMoveFixture(t)
 	gate := make(chan struct{})

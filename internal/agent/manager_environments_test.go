@@ -252,6 +252,47 @@ func TestSetEnvironmentsRefusesAgentBackingPersistentTask(t *testing.T) {
 	}
 }
 
+// An owner target is an ordinary, independently configured agent: the task's
+// own environments are ignored for it, so its environments stay settable.
+func TestSetEnvironmentsAllowedForOwnerTargetedAgent(t *testing.T) {
+	home, tws, a, b := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	cfg := envTestConfig(home, tws, a, b)
+	cfg.Tasks = map[string]config.TaskConfig{"promo": {Runtime: "persistent", Owner: "coding"}}
+	_, sup := savedLayeredAgent(t, cfg, nil)
+	rec := loadRec(t, home, "leo-x")
+	rec.Name = "coding"
+	_ = agentstore.Save(home, rec)
+	sup.agents["coding"] = ProcessState{Name: "coding", Status: "running"}
+	var bound *PersistentTaskError
+	_, err := envManager(cfg, sup).SetEnvironments("coding", []string{"acct-b"})
+	if errors.As(err, &bound) {
+		t.Fatalf("err = %v, an owner-targeted agent must not be refused as backing a persistent task", err)
+	}
+	if err != nil {
+		t.Fatalf("SetEnvironments: %v", err)
+	}
+}
+
+// Template/implicit binding wins over an owner binding when both name the
+// agent, whatever order the tasks are visited in.
+func TestSetEnvironmentsStillRefusedWhenATemplateTaskAlsoTargetsTheAgent(t *testing.T) {
+	home, tws, a, b := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	cfg := envTestConfig(home, tws, a, b)
+	cfg.Tasks = map[string]config.TaskConfig{
+		"a-promo":   {Runtime: "persistent", Owner: "coding"},
+		"z-nightly": {Runtime: "persistent", Template: "coding"},
+	}
+	_, sup := savedLayeredAgent(t, cfg, nil)
+	rec := loadRec(t, home, "leo-x")
+	rec.Name = "coding"
+	_ = agentstore.Save(home, rec)
+	sup.agents["coding"] = ProcessState{Name: "coding", Status: "running"}
+	_, err := envManager(cfg, sup).SetEnvironments("coding", []string{"acct-b"})
+	if err == nil || !strings.Contains(err.Error(), "z-nightly") {
+		t.Fatalf("err = %v, want a refusal naming the template task", err)
+	}
+}
+
 func TestRestartReResolvesNamedEnvironmentsFromCurrentConfig(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	home, tws, a, b := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()

@@ -390,9 +390,15 @@ func (t *transfer) sessionIDs() []string {
 }
 
 func (t *transfer) notePersistentTask() {
-	task, bound := agent.PersistentTaskFor(t.cfg, t.rec.Name)
+	task, kind, bound := agent.PersistentTaskBinding(t.cfg, t.rec.Name)
 	switch {
 	case !bound:
+	case kind == config.TargetOwner && t.isCopy():
+		t.note(Problem{Code: NotePersistentTaskWarned, Message: fmt.Sprintf(
+			"the copy is not the owner of persistent task %q (tasks.%s.owner), which keeps delivering to %s", task, task, t.rec.Name)})
+	case kind == config.TargetOwner:
+		t.note(Problem{Code: NotePersistentTaskWarned, Message: fmt.Sprintf(
+			"%s is the owner of persistent task %q (tasks.%s.owner): its deliveries fail on this host until the agent moves back", t.rec.Name, task, task)})
 	case t.isCopy():
 		t.note(Problem{Code: NotePersistentTaskWarned, Message: fmt.Sprintf(
 			"the copy is not wired to persistent task %q, which keeps delivering to %s", task, t.rec.Name)})

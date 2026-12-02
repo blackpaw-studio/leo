@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"sort"
 	"time"
 
 	"github.com/blackpaw-studio/leo/internal/agentstore"
@@ -107,10 +108,15 @@ func (m *Manager) SwitchTemplate(name, template string) (SwitchResult, error) {
 			Status: status, Unchanged: true,
 		}, nil
 	}
-	if task, bound := persistentTaskFor(cfg, name); bound {
+	if task, kind, bound := persistentBindingFor(cfg, name); bound {
+		if kind == config.TargetOwner {
+			return SwitchResult{}, fmt.Errorf(
+				"agent %q is the owner target of persistent task %q, which binds to it by name — change tasks.%s.owner in config instead of switching the agent",
+				name, task, task)
+		}
 		return SwitchResult{}, fmt.Errorf(
-			"agent %q backs persistent task %q, which binds to it by name — change tasks.%s.template or tasks.%s.owner in config instead of switching the agent",
-			name, task, task, task)
+			"agent %q backs persistent task %q, which binds to it by name — change tasks.%s.template in config instead of switching the agent",
+			name, task, task)
 	}
 
 	// resumeIDFor, not rec.SessionID: a /clear starts a session the store never
@@ -310,25 +316,52 @@ func PersistentTaskFor(cfg *config.Config, name string) (string, bool) {
 	return persistentTaskFor(cfg, name)
 }
 
+// PersistentTaskBinding is PersistentTaskFor plus how the task targets name
+// (template, implicit, or owner).
+func PersistentTaskBinding(cfg *config.Config, name string) (string, config.TargetKind, bool) {
+	return persistentBindingFor(cfg, name)
+}
+
 // persistentTaskFor reports the first `runtime: persistent` task whose target
 // agent is name. Those tasks bind to their agent by name (config.ResolveTaskTarget),
 // so switching that agent's template would silently redirect a scheduled task's
 // prompts into a template it was never configured for — including, when the
 // harness changes, one that cannot deliver its channels at all.
 func persistentTaskFor(cfg *config.Config, name string) (string, bool) {
+	task, _, ok := persistentBindingFor(cfg, name)
+	return task, ok
+}
+
+// persistentBindingFor finds the persistent task targeting name and how. A
+// template or implicit binding outranks an owner binding (it also owns the
+// agent's wiring), and ties break by task name, so the answer does not depend
+// on map order.
+func persistentBindingFor(cfg *config.Config, name string) (string, config.TargetKind, bool) {
+	taskNames := make([]string, 0, len(cfg.Tasks))
 	for taskName, task := range cfg.Tasks {
-		if task.Runtime != "persistent" {
-			continue
-		}
-		target, err := cfg.ResolveTaskTarget(taskName)
-		if err != nil {
-			continue
-		}
-		if target.Agent == name {
-			return taskName, true
+		if task.Runtime == "persistent" {
+			taskNames = append(taskNames, taskName)
 		}
 	}
-	return "", false
+	sort.Strings(taskNames)
+
+	owned := ""
+	for _, taskName := range taskNames {
+		target, err := cfg.ResolveTaskTarget(taskName)
+		if err != nil || target.Agent != name {
+			continue
+		}
+		if target.Kind != config.TargetOwner {
+			return taskName, target.Kind, true
+		}
+		if owned == "" {
+			owned = taskName
+		}
+	}
+	if owned != "" {
+		return owned, config.TargetOwner, true
+	}
+	return "", config.TargetTemplate, false
 }
 
 // templateOf returns the template an existing agent's wiring is rebuilt from.

@@ -358,7 +358,7 @@ func TestSwitchTemplateRefusedForOwnerTargetedAgent(t *testing.T) {
 	if err == nil {
 		t.Fatal("switching an agent that a persistent task targets via owner must error")
 	}
-	for _, want := range []string{"promo", "owner"} {
+	for _, want := range []string{"promo", "tasks.promo.owner", "owner target"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q should mention %q", err, want)
 		}
