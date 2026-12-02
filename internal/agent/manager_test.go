@@ -552,6 +552,34 @@ func TestStoppedReportsAgentstoreState(t *testing.T) {
 	}
 }
 
+func TestKnownReportsAgentsThatAreNeitherLiveNorDormant(t *testing.T) {
+	home := t.TempDir()
+	cfg := &config.Config{HomePath: home}
+	for _, rec := range []agentstore.Record{
+		{Name: "dormant", Stopped: true},
+		{Name: "unsupervised"},
+	} {
+		if err := agentstore.Save(home, rec); err != nil {
+			t.Fatalf("seeding agentstore: %v", err)
+		}
+	}
+	sup := &capturingSupervisor{agents: map[string]ProcessState{"backoff": {Name: "backoff", Status: "restarting"}}}
+	m := New(func() (*config.Config, error) { return cfg, nil }, sup, "", "")
+
+	if status, ok := m.Known("backoff"); !ok || status != "restarting" {
+		t.Errorf("Known(backoff) = %q, %v; want restarting, true", status, ok)
+	}
+	if _, ok := m.Known("unsupervised"); !ok {
+		t.Errorf("Known(unsupervised) = false; a persisted, non-stopped record is known")
+	}
+	if _, ok := m.Known("dormant"); ok {
+		t.Errorf("Known(dormant) = true; dormant agents are the Stopped path")
+	}
+	if _, ok := m.Known("unknown"); ok {
+		t.Errorf("Known(unknown) = true")
+	}
+}
+
 func TestStoppedFalseWhenLive(t *testing.T) {
 	home := t.TempDir()
 	cfg := &config.Config{HomePath: home}

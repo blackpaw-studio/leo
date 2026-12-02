@@ -702,6 +702,28 @@ func (m *Manager) Stopped(name string) bool {
 	return ok && rec.Stopped
 }
 
+// Known reports whether name exists in some state other than live-and-running
+// or dormant: listed by the supervisor with another status (restoring, crash
+// backoff), or persisted in the agentstore without being stopped (not yet
+// re-supervised). It returns that status. Unreadable state reads as unknown.
+func (m *Manager) Known(name string) (string, bool) {
+	if info, ok := m.sup.EphemeralAgents()[name]; ok {
+		return info.Status, true
+	}
+	cfg, err := m.cfgLoader()
+	if err != nil {
+		return "", false
+	}
+	stored, err := agentstore.Load(agentstore.FilePath(cfg.HomePath))
+	if err != nil {
+		return "", false
+	}
+	if rec, ok := stored[name]; ok && !rec.Stopped {
+		return "not supervised", true
+	}
+	return "", false
+}
+
 // Wakeable reports whether name has a persisted, dormant agentstore record
 // with WakeOnMessage=true — the one signal that permits an inbound message
 // (routed channel message, or a persistent task's ensure-exists delivery) to

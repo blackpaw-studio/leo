@@ -51,6 +51,10 @@ type EnsureAgentManager interface {
 	// Start clears a dormant agent's flags and respawns it, rejoining its
 	// prior session.
 	Start(name string) error
+	// Known reports whether the manager knows name in some state other than
+	// live or dormant — listed by the supervisor (restoring, crash backoff) or
+	// persisted without being stopped — and that state's status.
+	Known(name string) (status string, ok bool)
 	// SpawnFromTemplate spawns a repo-less agent named `name` directly from
 	// an already-resolved TemplateConfig.
 	SpawnFromTemplate(ctx context.Context, name string, tmpl config.TemplateConfig) (agent.Record, error)
@@ -117,6 +121,9 @@ func (e *managerEnsurer) Ensure(ctx context.Context, spec EnsureSpec) error {
 // spawn one. Live agents and moved agents are handled by the caller.
 func (e *managerEnsurer) ensureExisting(spec EnsureSpec) error {
 	if !e.mgr.Stopped(spec.Name) {
+		if status, known := e.mgr.Known(spec.Name); known {
+			return fmt.Errorf("persistent task %q: owner agent %q is not running (status %s)", spec.Task, spec.Name, status)
+		}
 		return fmt.Errorf("persistent task %q: owner agent %q does not exist", spec.Task, spec.Name)
 	}
 	if err := e.mgr.Start(spec.Name); err != nil {

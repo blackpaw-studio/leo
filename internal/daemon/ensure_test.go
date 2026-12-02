@@ -26,6 +26,14 @@ type fakeEnsureMgr struct {
 	spawnName string
 	// moved holds the refusal MovedErr reports for an agent moved away.
 	moved map[string]error
+	// known holds the status Known reports for an agent the manager knows
+	// about without it being live or dormant (restoring, crash backoff).
+	known map[string]string
+}
+
+func (f *fakeEnsureMgr) Known(name string) (string, bool) {
+	status, ok := f.known[name]
+	return status, ok
 }
 
 func (f *fakeEnsureMgr) MovedErr(name string) error { return f.moved[name] }
@@ -250,5 +258,27 @@ func TestEnsureMustExistStartFailurePropagates(t *testing.T) {
 	}
 	if len(f.spawned) != 0 {
 		t.Fatalf("spawned=%v, want none after a failed start", f.spawned)
+	}
+}
+
+// A record that exists but is neither live nor dormant (restoring after a
+// restart, crash-loop backoff) is not "missing": the error says it is not
+// running and carries its status, and the agent is never spawned or started.
+func TestEnsureMustExistKnownButNotRunningReportsStatus(t *testing.T) {
+	f := &fakeEnsureMgr{known: map[string]string{"marketing": "restarting"}}
+	err := NewAgentEnsurer(f).Ensure(context.Background(), ownerSpec("marketing"))
+	if err == nil {
+		t.Fatal("expected an error for an owner agent that is not running")
+	}
+	for _, want := range []string{`"marketing"`, "not running", "restarting"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %q should contain %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "does not exist") {
+		t.Fatalf("error %q must not claim the agent does not exist", err)
+	}
+	if len(f.spawned)+len(f.started) != 0 {
+		t.Fatalf("started=%v spawned=%v, want none", f.started, f.spawned)
 	}
 }
