@@ -1214,6 +1214,9 @@ func defaultSupervisedExec(opts RunSupervisedOptions) error {
 	} else {
 		restoreOpts = append(restoreOpts, WithRestoreConfig(cfg))
 	}
+	if obs.Sidebar != nil {
+		restoreOpts = append(restoreOpts, WithRestoreNameObserver(sidebarObserver(obs.Sidebar)))
+	}
 	restoring := pendingRestores(homePath)
 	restored := RestoreAgents(homePath, tmuxPath, webToken, supervisor, leoMCP, restoreOpts...)
 	stepDone()
@@ -1410,10 +1413,16 @@ func (o observability) wireManager(m *agent.Manager) {
 	m.SetProgress(o.Progress)
 	if o.Sidebar != nil {
 		// A deleted agent leaves its sidebar section; a renamed one keeps it.
-		m.SetNameObserver(sidebarlayout.Observer{Store: o.Sidebar, Logf: func(format string, args ...any) {
-			fmt.Fprintf(os.Stderr, "warning: "+format+"\n", args...)
-		}})
+		m.SetNameObserver(sidebarObserver(o.Sidebar))
 	}
+}
+
+// sidebarObserver prunes and renames agents in the sidebar layout, logging a
+// failed write.
+func sidebarObserver(store *sidebarlayout.Store) sidebarlayout.Observer {
+	return sidebarlayout.Observer{Store: store, Logf: func(format string, args ...any) {
+		fmt.Fprintf(os.Stderr, "warning: "+format+"\n", args...)
+	}}
 }
 
 // observability bundles what wireObservability builds for daemon boot.

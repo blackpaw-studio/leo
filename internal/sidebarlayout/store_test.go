@@ -180,6 +180,8 @@ func TestStore_PutRejectsInvalidLayoutsWithoutStoring(t *testing.T) {
 		"unknown density":    {sec(idA, "n", "grid")},
 		"empty density":      {sec(idA, "n", "")},
 		"empty agent":        {sec(idA, "n", DensityRows, " ")},
+		"padded agent":       {sec(idA, "n", DensityRows, " foo")},
+		"trailing pad agent": {sec(idA, "n", DensityRows, "foo\n")},
 		"agent in two":       {sec(idA, "a", DensityRows, "x"), sec(idB, "b", DensityRows, "x")},
 		"agent twice in one": {sec(idA, "a", DensityRows, "x", "x")},
 		"too many sections":  tooManySections,

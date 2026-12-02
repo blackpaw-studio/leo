@@ -42,6 +42,8 @@ type mailDropper interface {
 type restoreOptions struct {
 	cfg *config.Config
 	env config.Expander
+	// names is told of every record restore drops for good.
+	names agent.NameObserver
 }
 
 // RestoreOption configures RestoreAgents.
@@ -51,6 +53,13 @@ type RestoreOption func(*restoreOptions)
 // fresh launch whose named environments no longer exist.
 func WithRestoreConfig(cfg *config.Config) RestoreOption {
 	return func(o *restoreOptions) { o.cfg = cfg }
+}
+
+// WithRestoreNameObserver tells o about each agent RestoreAgents drops for
+// good (a worktree record whose workspace is gone), as agent.Manager does for
+// a delete, so state kept by agent name elsewhere is pruned too.
+func WithRestoreNameObserver(o agent.NameObserver) RestoreOption {
+	return func(opts *restoreOptions) { opts.names = o }
 }
 
 // WithRestoreExpander supplies the resolver for records' secret references
@@ -135,6 +144,9 @@ func RestoreAgents(homePath, tmuxPath, webToken string, sv agentSpawner, mcp leo
 			// the `git worktree prune` pass below.
 			fmt.Fprintf(os.Stderr, "restore: dropping worktree record %q (workspace missing: %s)\n", name, rec.Workspace)
 			agentstore.Remove(homePath, name)
+			if o.names != nil {
+				o.names.AgentRemoved(name)
+			}
 			if d, ok := sv.(mailDropper); ok {
 				d.DropAgentMail(name)
 			}

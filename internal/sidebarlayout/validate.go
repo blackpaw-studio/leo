@@ -31,7 +31,7 @@ func invalidf(format string, args ...any) error {
 
 // Validate checks sections against the layout rules: UUID ids, unique
 // case-insensitively; names of 1 to MaxNameLength characters once trimmed; a
-// known density; non-empty agent names, each in at most one place; and at
+// known density; non-empty, unpadded agent names, each in at most one place; and at
 // most MaxSections sections and MaxAgents agents in all. Agent names are not
 // checked against existing agents: one can be deleted while a write is in
 // flight.
@@ -59,6 +59,9 @@ func Validate(sections []Section) error {
 		for _, a := range s.Agents {
 			if strings.TrimSpace(a) == "" {
 				return invalidf("section %d: agent name must not be empty", i)
+			}
+			if a != strings.TrimSpace(a) {
+				return invalidf("section %d: agent name %q has leading or trailing whitespace", i, a)
 			}
 			if _, dup := agents[a]; dup {
 				return invalidf("agent %q is in more than one place", a)
