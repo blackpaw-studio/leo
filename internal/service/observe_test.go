@@ -431,3 +431,21 @@ func TestSpawnedEventCarriesAppearance(t *testing.T) {
 		t.Fatalf("no record or config resolved to %+v, want nil", bare.Appearance)
 	}
 }
+
+func TestSpawnedAgentViewCarriesSpawnedAtFromRecord(t *testing.T) {
+	home := t.TempDir()
+	at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	if err := agentstore.Save(home, agentstore.Record{Name: "a", SpawnedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	sv := &Supervisor{homePath: home}
+
+	got := sv.spawnedAgentView(daemon.AgentSpawnSpec{Name: "a"}, time.Now())
+
+	if got.SpawnedAt == nil || !got.SpawnedAt.Equal(at) {
+		t.Fatalf("SpawnedAt = %v, want %v", got.SpawnedAt, at)
+	}
+	if none := sv.spawnedAgentView(daemon.AgentSpawnSpec{Name: "unknown"}, time.Now()); none.SpawnedAt != nil {
+		t.Fatalf("no record: SpawnedAt = %v, want nil", none.SpawnedAt)
+	}
+}

@@ -17,7 +17,7 @@ func TestSidebarLayoutChangedWireShape(t *testing.T) {
 		t.Fatalf("event name = %q", EventSidebarLayoutChanged)
 	}
 	p := &SidebarLayoutChangedPayload{Rev: 8, Sections: []SidebarSection{
-		{ID: "5C1E0000-0000-4000-8000-000000000000", Name: "Assistants", Density: "tiles", Agents: []string{"home", "health"}},
+		{ID: "5C1E0000-0000-4000-8000-000000000000", Name: "Assistants", Density: "tiles", Agents: []string{"home", "health"}, Sort: "name"},
 	}}
 	p.stamp(1234, busNow())
 	raw, err := json.Marshal(p)
@@ -33,7 +33,7 @@ func TestSidebarLayoutChangedWireShape(t *testing.T) {
 			t.Errorf("payload %s lacks %q", raw, key)
 		}
 	}
-	if string(got["sections"]) != `[{"id":"5C1E0000-0000-4000-8000-000000000000","name":"Assistants","density":"tiles","agents":["home","health"]}]` {
+	if string(got["sections"]) != `[{"id":"5C1E0000-0000-4000-8000-000000000000","name":"Assistants","density":"tiles","agents":["home","health"],"sort":"name"}]` {
 		t.Errorf("sections = %s", got["sections"])
 	}
 }

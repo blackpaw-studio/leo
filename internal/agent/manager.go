@@ -512,7 +512,11 @@ type Record struct {
 	CanonicalPath string    `json:"canonical_path,omitempty"`
 	Status        string    `json:"status,omitempty"`
 	StartedAt     time.Time `json:"started_at,omitempty"`
-	Restarts      int       `json:"restarts,omitempty"`
+	// SpawnedAt is when the agent was first created (agentstore.Record.SpawnedAt).
+	// StartedAt moves with every restart; this does not. A pointer so
+	// omitempty drops it for a record with no recorded spawn time.
+	SpawnedAt *time.Time `json:"spawned_at,omitempty"`
+	Restarts  int        `json:"restarts,omitempty"`
 	// Environments mirrors agentstore.Record.Environments: the names the agent
 	// was given at spawn or by set-environment. Names are not secrets (their
 	// values are, and stay off this struct).
@@ -1327,6 +1331,7 @@ func (m *Manager) List() []Record {
 			Environments:  rec.Environments,
 			Status:        m.notLiveStatus(rec),
 			StartedAt:     rec.SpawnedAt,
+			SpawnedAt:     spawnedAtPtr(rec),
 			StoppedReason: rec.StoppedReason,
 			WakeOnMessage: rec.WakeOnMessage,
 			MovedTo:       rec.MovedTo,
@@ -2410,6 +2415,7 @@ func (m *Manager) announceRename(cfg *config.Config, rec Record, oldName, newNam
 		Repo:      rec.Repo,
 		Workspace: rec.Workspace,
 		Branch:    rec.Branch,
+		SpawnedAt: rec.SpawnedAt,
 	}
 	agent.Status, agent.WakeOnMessage = observe.AgentDormancy("stopped", rec.WakeOnMessage)
 	agent.Environments, agent.EnvironmentsSource, agent.EnvironmentError = EnvironmentsView(cfg, newName, rec.Template, rec.Environments)

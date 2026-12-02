@@ -276,12 +276,15 @@ type AgentBriefPayload struct {
 
 // SidebarSection is one named group of agents in a machine's sidebar layout,
 // as stored and as sent on the wire. Density is "rows" or "tiles"; Agents is
-// the member names in display order (never null).
+// the member names in manual display order (never null). Sort is how the
+// apps order the members: "manual" (Agents order), "name", "activity",
+// "status" or "created"; sorting never rewrites Agents.
 type SidebarSection struct {
 	ID      string   `json:"id"`
 	Name    string   `json:"name"`
 	Density string   `json:"density"`
 	Agents  []string `json:"agents"`
+	Sort    string   `json:"sort"`
 }
 
 // SidebarLayoutChangedPayload carries the whole layout at revision Rev, so a

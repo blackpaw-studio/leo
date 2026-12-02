@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -98,5 +99,19 @@ func TestObserveAgentCarriesMovedAt(t *testing.T) {
 	}
 	if got := buildAgent(agent.Record{Name: "leo-here", Status: "running"}, nil, agentViews{}, nil); got.MovedAt != nil {
 		t.Fatalf("unmoved agent moved_at = %v", got.MovedAt)
+	}
+}
+
+func TestBuildAgentCarriesSpawnedAt(t *testing.T) {
+	at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+
+	got := buildAgent(agent.Record{Name: "leo-a", Status: "running", SpawnedAt: &at}, nil, agentViews{}, nil)
+
+	if got.SpawnedAt == nil || !got.SpawnedAt.Equal(at) {
+		t.Fatalf("SpawnedAt = %v, want %v", got.SpawnedAt, at)
+	}
+	raw, _ := json.Marshal(buildAgent(agent.Record{Name: "leo-b"}, nil, agentViews{}, nil))
+	if strings.Contains(string(raw), "spawned_at") {
+		t.Fatalf("spawned_at present for an agent without one: %s", raw)
 	}
 }

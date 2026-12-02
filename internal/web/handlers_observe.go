@@ -307,6 +307,7 @@ func buildAgent(rec agent.Record, states map[string]ProcessStateInfo, views agen
 		Activity:  observe.ActivityUnknown,
 	}
 	a.Status, a.WakeOnMessage = observe.AgentDormancy(rawStatus, rec.WakeOnMessage)
+	a.SpawnedAt = rec.SpawnedAt
 	a.MovedTo = rec.MovedTo
 	a.MovedAt = rec.MovedAt
 

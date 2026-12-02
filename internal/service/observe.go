@@ -238,6 +238,10 @@ func (s *Supervisor) spawnedAgentView(spec daemon.AgentSpawnSpec, spawnedAt time
 			a.Template = rec.Template
 			a.Repo = rec.Repo
 			a.Branch = rec.Branch
+			if !rec.SpawnedAt.IsZero() {
+				at := rec.SpawnedAt
+				a.SpawnedAt = &at
+			}
 			override = rec.Environments
 			manual = rec.Appearance
 		}
