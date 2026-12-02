@@ -278,6 +278,7 @@ Event types:
 | `agent_activity` | `agent`, `activity`, `current_action` |
 | `agent_stopped` | `agent`, `wake_on_message` |
 | `agent_appearance_changed` | `agent`, `appearance` (`null` when nothing is set) |
+| `sidebar_layout_changed` | `rev`, `sections` (the whole [sidebar layout](2026-12-01-sidebar-layout.md)) |
 | `task_run_started` | `TaskRun` |
 | `task_run_succeeded` | `TaskRun` |
 | `task_run_failed` | `TaskRun` (with `error`) |
@@ -400,6 +401,20 @@ resolution order and the routes.
   follower using its lead's list, via follow-lead) or `"local"`. On a follower `PUT`
   writes a local list that overrides the lead's and `DELETE` reverts to it; `PUT /api/v1/agents/{name}/appearance` `{"emoji"?, "color"?}` sets an agent's
   manual values (`null` clears, absent is unchanged).
+
+## Sidebar layout
+
+Advertised on the SSE `hello` as the `sidebar_layout` feature. The machine stores the
+user's named sidebar sections; the routes, the validation rules and the revision rules
+are in [Sidebar Layout](2026-12-01-sidebar-layout.md).
+
+- **`sidebar_layout_changed`** — `rev` and the whole `sections` array, published after
+  every stored change: a `PUT`, an agent's removal (which prunes it) and an agent's
+  rename (which keeps its section). A prune of an agent in no section changes nothing and
+  publishes nothing. Drop an event whose `rev` is not greater than the one you hold; no
+  refetch is needed.
+- Operator-class readers only: the event is withheld from the agent token's stream, like
+  the `GET` route refuses that token.
 
 ## Addendum: codex agent usage (2026-11-12)
 
