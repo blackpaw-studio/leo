@@ -1,6 +1,7 @@
 package sidebarlayout
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -58,7 +59,7 @@ func sec(id, name, density string, agents ...string) Section {
 
 func mustPut(t *testing.T, s *Store, base int, sections ...Section) Layout {
 	t.Helper()
-	l, err := s.Put(base, sections)
+	l, err := s.Put(base, sections, nil)
 	if err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -70,7 +71,7 @@ func TestStore_PutStaleBaseRevReturnsConflictWithCurrent(t *testing.T) {
 	mustPut(t, s, 0, sec(idA, "Pinned", DensityRows, "a"))
 	current := mustPut(t, s, 1, sec(idA, "Pinned", DensityRows, "a", "b"))
 
-	_, err := s.Put(1, []Section{sec(idA, "Other", DensityRows)})
+	_, err := s.Put(1, []Section{sec(idA, "Other", DensityRows)}, nil)
 
 	var conflict *ConflictError
 	if !errors.As(err, &conflict) {
@@ -190,7 +191,7 @@ func TestStore_PutRejectsInvalidLayoutsWithoutStoring(t *testing.T) {
 	for name, sections := range cases {
 		t.Run(name, func(t *testing.T) {
 			s, pub, _ := openStore(t)
-			_, err := s.Put(0, sections)
+			_, err := s.Put(0, sections, nil)
 			var invalid *ValidationError
 			if !errors.As(err, &invalid) {
 				t.Fatalf("err = %v, want *ValidationError", err)
@@ -327,7 +328,7 @@ func TestStore_ConcurrentPutsOneWinsPerRevision(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := s.Put(0, []Section{sec(idC, "n", DensityRows)}); err == nil {
+			if _, err := s.Put(0, []Section{sec(idC, "n", DensityRows)}, nil); err == nil {
 				mu.Lock()
 				wins++
 				mu.Unlock()
@@ -448,5 +449,99 @@ func TestPutUnsetSortKeepsStoredValueOrDefaultsManual(t *testing.T) {
 	}
 	if got.Sections[1].Sort != SortManual {
 		t.Fatalf("new section sort = %q, want manual", got.Sections[1].Sort)
+	}
+}
+
+func TestValidateStyleToken(t *testing.T) {
+	for _, style := range []string{"", "focus", "cards-2"} {
+		s := sec(idA, "Pinned", DensityRows)
+		s.Style = style
+		if err := Validate([]Section{s}); err != nil {
+			t.Errorf("style %q rejected: %v", style, err)
+		}
+	}
+	for _, style := range []string{"Focus", "1x", "a_b", strings.Repeat("a", 25)} {
+		s := sec(idA, "Pinned", DensityRows)
+		s.Style = style
+		var ve *ValidationError
+		if err := Validate([]Section{s}); !errors.As(err, &ve) {
+			t.Errorf("style %q: err = %v, want *ValidationError", style, err)
+		}
+	}
+}
+
+func styled(id, density, style string) Section {
+	s := sec(id, "S", density)
+	s.Style = style
+	return s
+}
+
+func TestPutStyleFill(t *testing.T) {
+	s, _, _ := openStore(t)
+	mustPut(t, s, 0, styled(idA, DensityRows, "focus"), styled(idB, DensityRows, "focus"))
+
+	got := mustPut(t, s, 1,
+		sec(strings.ToLower(idA), "S", DensityRows), // omitted, same density: keep
+		sec(idB, "S", DensityTiles),                 // omitted, density changed: clear
+		sec(idC, "S", DensityRows),                  // new id: ""
+	)
+
+	for i, want := range []string{"focus", "", ""} {
+		if got.Sections[i].Style != want {
+			t.Errorf("section %d style = %q, want %q", i, got.Sections[i].Style, want)
+		}
+	}
+}
+
+func TestPutExplicitEmptyStyleClears(t *testing.T) {
+	s, _, _ := openStore(t)
+	mustPut(t, s, 0, styled(idA, DensityRows, "focus"))
+
+	got, err := s.Put(1, []Section{sec(idA, "S", DensityRows)}, []bool{true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Sections[0].Style != "" {
+		t.Fatalf("style = %q, want cleared", got.Sections[0].Style)
+	}
+}
+
+func TestOpenReadsMissingStyleAsEmptyAndEmitsIt(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, "state")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	old := `{"rev":1,"sections":[{"id":"` + idA + `","name":"Pinned","density":"rows","agents":["a"],"sort":"manual"}]}`
+	if err := os.WriteFile(filepath.Join(dir, "sidebar_layout.json"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(home, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(s.Get())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"style":""`) {
+		t.Fatalf("encoded layout lacks style: %s", data)
+	}
+}
+
+func TestRemoveAndRenameAgentKeepStyle(t *testing.T) {
+	s, _, _ := openStore(t)
+	in := styled(idA, DensityTiles, "focus")
+	in.Agents = []string{"a", "b"}
+	mustPut(t, s, 0, in)
+
+	if err := s.RenameAgent("a", "z"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemoveAgent("b"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Get().Sections[0].Style; got != "focus" {
+		t.Fatalf("style = %q, want focus", got)
 	}
 }

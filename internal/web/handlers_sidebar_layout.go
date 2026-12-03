@@ -27,7 +27,7 @@ const maxSidebarLayoutBody = 64 << 10
 // *sidebarlayout.Store implements it.
 type SidebarLayoutService interface {
 	Get() sidebarlayout.Layout
-	Put(baseRev int, sections []sidebarlayout.Section) (sidebarlayout.Layout, error)
+	Put(baseRev int, sections []sidebarlayout.Section, styleGiven []bool) (sidebarlayout.Layout, error)
 }
 
 // WithSidebarLayout wires the layout store the sidebar routes serve. Without
@@ -59,12 +59,12 @@ func SidebarLayoutPutHandler(svc func() SidebarLayoutService) http.HandlerFunc {
 			writeJSON(w, http.StatusServiceUnavailable, apiResponse{Error: "sidebar layout not available"})
 			return
 		}
-		baseRev, sections, err := decodeSidebarLayoutPut(w, r)
+		baseRev, sections, styleGiven, err := decodeSidebarLayoutPut(w, r)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, apiResponse{Error: err.Error(), Code: CodeInvalidLayout})
 			return
 		}
-		layout, err := s.Put(baseRev, sections)
+		layout, err := s.Put(baseRev, sections, styleGiven)
 		if err != nil {
 			writeSidebarLayoutError(w, err)
 			return
@@ -89,7 +89,7 @@ func writeSidebarLayoutError(w http.ResponseWriter, err error) {
 // decodeSidebarLayoutPut reads {base_rev, sections}, refusing unknown fields,
 // a body over maxSidebarLayoutBody, and a missing base_rev or sections (so a
 // malformed client can never wipe the layout by omission).
-func decodeSidebarLayoutPut(w http.ResponseWriter, r *http.Request) (int, []sidebarlayout.Section, error) {
+func decodeSidebarLayoutPut(w http.ResponseWriter, r *http.Request) (int, []sidebarlayout.Section, []bool, error) {
 	var body struct {
 		BaseRev  *int                 `json:"base_rev"`
 		Sections *[]sidebarLayoutWire `json:"sections"`
@@ -99,38 +99,44 @@ func decodeSidebarLayoutPut(w http.ResponseWriter, r *http.Request) (int, []side
 	if err := dec.Decode(&body); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			return 0, nil, fmt.Errorf("body exceeds %d bytes", maxSidebarLayoutBody)
+			return 0, nil, nil, fmt.Errorf("body exceeds %d bytes", maxSidebarLayoutBody)
 		}
-		return 0, nil, fmt.Errorf("malformed JSON body: %v", err)
+		return 0, nil, nil, fmt.Errorf("malformed JSON body: %v", err)
 	}
 	if body.BaseRev == nil || *body.BaseRev < 0 {
-		return 0, nil, errors.New("base_rev must be a non-negative integer")
+		return 0, nil, nil, errors.New("base_rev must be a non-negative integer")
 	}
 	if body.Sections == nil {
-		return 0, nil, errors.New("sections must be an array")
+		return 0, nil, nil, errors.New("sections must be an array")
 	}
 	sections := make([]sidebarlayout.Section, len(*body.Sections))
+	styleGiven := make([]bool, len(sections))
 	for i, ws := range *body.Sections {
 		if ws.Sort != nil && *ws.Sort == "" {
-			return 0, nil, fmt.Errorf("section %d: sort must not be empty", i)
+			return 0, nil, nil, fmt.Errorf("section %d: sort must not be empty", i)
 		}
 		sections[i] = sidebarlayout.Section{ID: ws.ID, Name: ws.Name, Density: ws.Density, Agents: ws.Agents}
 		if ws.Sort != nil {
 			sections[i].Sort = *ws.Sort
 		}
+		if ws.Style != nil {
+			sections[i].Style, styleGiven[i] = *ws.Style, true
+		}
 	}
-	return *body.BaseRev, sections, nil
+	return *body.BaseRev, sections, styleGiven, nil
 }
 
 // sidebarLayoutWire is a section as a client sends it. Sort is a pointer so
 // an omitted sort reaches the store as unset (keep the stored value) rather
-// than as a value.
+// than as a value. Style is a pointer too, but an explicit "" is meaningful
+// there: it clears the style.
 type sidebarLayoutWire struct {
 	ID      string   `json:"id"`
 	Name    string   `json:"name"`
 	Density string   `json:"density"`
 	Agents  []string `json:"agents"`
 	Sort    *string  `json:"sort"`
+	Style   *string  `json:"style"`
 }
 
 // sidebarLayoutService is the attached store, nil when none is.

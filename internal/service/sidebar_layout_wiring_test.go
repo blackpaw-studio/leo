@@ -27,7 +27,7 @@ func TestSidebarLayoutBootWiringFollowsAgentDelete(t *testing.T) {
 	defer cancelSub()
 
 	const id = "5C1E0000-0000-4000-8000-00000000000A"
-	if _, err := obs.Sidebar.Put(0, []sidebarlayout.Section{{ID: id, Name: "Pinned", Density: "rows", Agents: []string{"leo-x"}}}); err != nil {
+	if _, err := obs.Sidebar.Put(0, []sidebarlayout.Section{{ID: id, Name: "Pinned", Density: "rows", Agents: []string{"leo-x"}}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := agentstore.Save(home, agentstore.Record{Name: "leo-x", Workspace: "/w", SessionID: "sid", Stopped: true}); err != nil {

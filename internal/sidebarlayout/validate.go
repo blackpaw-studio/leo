@@ -31,6 +31,10 @@ func knownSort(sort string) bool {
 	return false
 }
 
+// stylePattern is the shape of a section style token; which tokens mean
+// something is the apps' business.
+var stylePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,23}$`)
+
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // ValidationError is a layout the store refuses; its message is for the
@@ -45,7 +49,7 @@ func invalidf(format string, args ...any) error {
 
 // Validate checks sections against the layout rules: UUID ids, unique
 // case-insensitively; names of 1 to MaxNameLength characters once trimmed; a
-// known density; a known sort (empty means unset, which Store.Put fills in); non-empty, unpadded agent names, each in at most one place; and at
+// known density; a known sort (empty means unset, which Store.Put fills in); an empty style or a lowercase token of at most 24 characters; non-empty, unpadded agent names, each in at most one place; and at
 // most MaxSections sections and MaxAgents agents in all. Agent names are not
 // checked against existing agents: one can be deleted while a write is in
 // flight.
@@ -72,6 +76,9 @@ func Validate(sections []Section) error {
 		}
 		if s.Sort != "" && !knownSort(s.Sort) {
 			return invalidf("section %d: unknown sort %q", i, s.Sort)
+		}
+		if s.Style != "" && !stylePattern.MatchString(s.Style) {
+			return invalidf("section %d: style must be empty or match %s", i, stylePattern)
 		}
 		for _, a := range s.Agents {
 			if strings.TrimSpace(a) == "" {
