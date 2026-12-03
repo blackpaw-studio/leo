@@ -278,13 +278,16 @@ type AgentBriefPayload struct {
 // as stored and as sent on the wire. Density is "rows" or "tiles"; Agents is
 // the member names in manual display order (never null). Sort is how the
 // apps order the members: "manual" (Agents order), "name", "activity",
-// "status" or "created"; sorting never rewrites Agents.
+// "status" or "created"; sorting never rewrites Agents. Style is a
+// presentation token ("" or [a-z][a-z0-9-]{0,23}); it is always emitted, and
+// "" means the apps' default for Density.
 type SidebarSection struct {
 	ID      string   `json:"id"`
 	Name    string   `json:"name"`
 	Density string   `json:"density"`
 	Agents  []string `json:"agents"`
 	Sort    string   `json:"sort"`
+	Style   string   `json:"style"`
 }
 
 // SidebarLayoutChangedPayload carries the whole layout at revision Rev, so a

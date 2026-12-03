@@ -33,7 +33,7 @@ func TestSidebarLayoutChangedWireShape(t *testing.T) {
 			t.Errorf("payload %s lacks %q", raw, key)
 		}
 	}
-	if string(got["sections"]) != `[{"id":"5C1E0000-0000-4000-8000-000000000000","name":"Assistants","density":"tiles","agents":["home","health"],"sort":"name"}]` {
+	if string(got["sections"]) != `[{"id":"5C1E0000-0000-4000-8000-000000000000","name":"Assistants","density":"tiles","agents":["home","health"],"sort":"name","style":""}]` {
 		t.Errorf("sections = %s", got["sections"])
 	}
 }

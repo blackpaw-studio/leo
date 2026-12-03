@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -55,7 +56,7 @@ func putLayout(t *testing.T, s *Server, token, body string) (int, string) {
 
 func TestSidebarLayoutPut_StaleRev409CarriesCurrentLayout(t *testing.T) {
 	s, store := newSidebarServer(t)
-	if _, err := store.Put(0, []sidebarlayout.Section{{ID: layoutIDA, Name: "Pinned", Density: "rows", Agents: []string{"a"}}}); err != nil {
+	if _, err := store.Put(0, []sidebarlayout.Section{{ID: layoutIDA, Name: "Pinned", Density: "rows", Agents: []string{"a"}}}, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -214,5 +215,56 @@ func TestSidebarLayoutPut_OmittedSortKeepsStoredAndBogusIs400(t *testing.T) {
 	code, body = putLayout(t, s, testAPIToken, `{"base_rev":2,"sections":[{"id":"`+layoutIDA+`","name":"A","density":"rows","agents":[],"sort":"bogus"}]}`)
 	if code != http.StatusBadRequest || decodeLayout(t, body).Code != "invalid_layout" {
 		t.Fatalf("bogus = %d %s, want 400 invalid_layout", code, body)
+	}
+}
+
+func TestSidebarLayoutPut_StyleSemantics(t *testing.T) {
+	s, _ := newSidebarServer(t)
+	sec := func(id, density, extra string) string {
+		return `{"id":"` + id + `","name":"S","density":"` + density + `","agents":[]` + extra + `}`
+	}
+	put := func(rev int, sections ...string) layoutEnvelope {
+		t.Helper()
+		code, body := putLayout(t, s, testAPIToken, `{"base_rev":`+strconv.Itoa(rev)+`,"sections":[`+strings.Join(sections, ",")+`]}`)
+		if code != http.StatusOK {
+			t.Fatalf("PUT = %d: %s", code, body)
+		}
+		return decodeLayout(t, body)
+	}
+	put(0, sec(layoutIDA, "rows", `,"style":"focus"`), sec(layoutIDB, "rows", `,"style":"focus"`))
+
+	// (a) omitted keeps, (b) omitted + density change clears, (c) new id gets "".
+	got := put(1, sec(layoutIDA, "rows", ""), sec(layoutIDB, "tiles", ""), sec("11110000-0000-4000-8000-00000000000C", "rows", ""))
+	for i, want := range []string{"focus", "", ""} {
+		if got.Data.Sections[i].Style != want {
+			t.Errorf("section %d style = %q, want %q", i, got.Data.Sections[i].Style, want)
+		}
+	}
+
+	// (d) explicit "" clears.
+	put(2, sec(layoutIDA, "rows", `,"style":"focus"`))
+	if got := put(3, sec(layoutIDA, "rows", `,"style":""`)); got.Data.Sections[0].Style != "" {
+		t.Errorf("explicit empty style = %q, want cleared", got.Data.Sections[0].Style)
+	}
+
+	// (e) bad token is 400, (f) unknown field still rejected.
+	code, body := putLayout(t, s, testAPIToken, `{"base_rev":4,"sections":[`+sec(layoutIDA, "rows", `,"style":"Bad"`)+`]}`)
+	if env := decodeLayout(t, body); code != http.StatusBadRequest || env.Code != "invalid_layout" {
+		t.Errorf("bad style: %d %s", code, body)
+	}
+	code, _ = putLayout(t, s, testAPIToken, `{"base_rev":4,"sections":[`+sec(layoutIDA, "rows", `,"bogus":1`)+`]}`)
+	if code != http.StatusBadRequest {
+		t.Errorf("unknown field: %d, want 400", code)
+	}
+}
+
+func TestSidebarLayoutGet_LegacySectionEmitsEmptyStyle(t *testing.T) {
+	s, store := newSidebarServer(t)
+	if _, err := store.Put(0, []sidebarlayout.Section{{ID: layoutIDA, Name: "P", Density: "rows"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	w := chatRequest(t, s, http.MethodGet, "/api/v1/sidebar/layout", testAPIToken, "")
+	if !strings.Contains(w.Body.String(), `"style":""`) {
+		t.Fatalf("GET lacks style: %s", w.Body.String())
 	}
 }

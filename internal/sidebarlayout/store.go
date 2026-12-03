@@ -77,10 +77,14 @@ func (s *Store) Get() Layout {
 // the layout as stored (names trimmed). A section whose Sort is empty keeps
 // the stored sort of the section with the same id (case-insensitive), or
 // becomes manual when the id is new, so an older client that never sends
-// sort cannot reset it. A stale baseRev is a *ConflictError
+// sort cannot reset it. styleGiven, aligned by index with sections (nil or
+// short means false), says which sections sent a style, since "" is a valid
+// explicit value that clears it. A section that did not send one (and has none
+// set) keeps the stored style of the same id when its density is unchanged,
+// and is "" otherwise. A stale baseRev is a *ConflictError
 // carrying the current layout and an invalid layout a *ValidationError;
 // neither changes anything.
-func (s *Store) Put(baseRev int, sections []Section) (Layout, error) {
+func (s *Store) Put(baseRev int, sections []Section, styleGiven []bool) (Layout, error) {
 	if err := Validate(sections); err != nil {
 		return Layout{}, err
 	}
@@ -93,6 +97,7 @@ func (s *Store) Put(baseRev int, sections []Section) (Layout, error) {
 	// manual and lose the stored one.
 	filled := slices.Clone(sections)
 	fillUnsetSorts(filled, s.layout.Sections)
+	fillUnsetStyles(filled, styleGiven, s.layout.Sections)
 	next := clone(Layout{Sections: filled})
 	for i := range next.Sections {
 		next.Sections[i].Name = strings.TrimSpace(next.Sections[i].Name)
@@ -114,6 +119,24 @@ func fillUnsetSorts(sections, stored []Section) {
 		sections[i].Sort = SortManual
 		if prev, ok := byID[strings.ToLower(sections[i].ID)]; ok && prev != "" {
 			sections[i].Sort = prev
+		}
+	}
+}
+
+// fillUnsetStyles keeps the stored style for each section that did not send
+// one, unless its id is new or its density changed (a style belongs to a
+// density), in which case it is cleared.
+func fillUnsetStyles(sections []Section, given []bool, stored []Section) {
+	byID := make(map[string]Section, len(stored))
+	for _, st := range stored {
+		byID[strings.ToLower(st.ID)] = st
+	}
+	for i := range sections {
+		if sections[i].Style != "" || (i < len(given) && given[i]) {
+			continue
+		}
+		if prev, ok := byID[strings.ToLower(sections[i].ID)]; ok && prev.Density == sections[i].Density {
+			sections[i].Style = prev.Style
 		}
 	}
 }
