@@ -115,7 +115,7 @@ func LeoNudge(cfg *config.Config) string {
 // (which Claude Code adds to the system prompt); Leo also appends it to a
 // Codex agent's developer instructions, since Codex may not surface MCP
 // instructions.
-const ProgressGuidance = "For work you expect to take more than a minute or two (builds, deploys, test sweeps, migrations), report it with `leo_progress`: start it with a title, update percent or status at milestones, and always end it with succeeded, failed or cancelled. Long shell commands already appear automatically; use `leo_progress` when you can say how far along you are."
+const ProgressGuidance = "Report work of known size (N files, tests, items or steps) with `leo_progress` from the start: give a title and progress as done and total (or percent), put counts in status (\"Item 12/40\"), and always finish with succeeded, failed or cancelled. Prefer determinate over indeterminate progress. The automatic shell task is only an elapsed-time spinner; your own report replaces it. Don't wait to be asked: report anything you expect to take longer than about 30 seconds."
 
 // Delimiters of the delegation block inside the nudge. A bridged claude
 // launch strips the block from its --append-system-prompt (the leo-bridge
