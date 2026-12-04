@@ -8,9 +8,9 @@ import (
 	"net/http"
 )
 
-const progressDescription = "Advertise progress of a long-running task (a build, a deploy, a test sweep) so the user sees it next to you in Leo. " +
+const progressDescription = "Advertise progress of a task of known size or one expected to take over ~30 seconds (a build, a deploy, a test sweep, N files or items) so the user sees it next to you in Leo. " +
 	"id is your own stable key for the task (a-z, 0-9, . _ -; up to 64); the first call for an id needs title (up to 80 characters). " +
-	"Later calls change only what you pass: percent (0-100) for a determinate bar, or indeterminate: true when you cannot say how far along it is; " +
+	"Later calls change only what you pass: for a determinate bar give done and total (e.g. 12 and 40; the percent is computed for you) or percent (0-100), and use indeterminate: true only when you cannot say how far along it is; " +
 	"status is a short line (up to 120), e.g. \"Compiling 412/980\"; eta_seconds is how long you expect it to take from now. " +
 	"End the task with state: succeeded, failed or cancelled; a failed task stays visible until the user dismisses it. " +
 	"You may have at most 8 running tasks, and a task you stop updating is marked stale after 15 minutes. " +
@@ -36,6 +36,8 @@ func (r *registry) registerProgress(client *daemonClient, schema func(map[string
 			"id":            map[string]any{"type": "string", "description": "Your key for this task."},
 			"title":         map[string]any{"type": "string", "description": "Task title; required on the first call for an id."},
 			"percent":       map[string]any{"type": "number", "minimum": 0, "maximum": 100},
+			"done":          map[string]any{"type": "integer", "minimum": 0, "description": "Units finished; needs total. Percent is computed as done/total. Not with percent or indeterminate."},
+			"total":         map[string]any{"type": "integer", "minimum": 1, "description": "Total units; needs done."},
 			"indeterminate": map[string]any{"type": "boolean", "description": "Show an indeterminate bar instead of a percentage. Not with percent."},
 			"status":        map[string]any{"type": "string", "description": "Short status line."},
 			"eta_seconds":   map[string]any{"type": "number", "minimum": 0, "description": "Expected seconds remaining."},
@@ -101,9 +103,12 @@ func parseProgressArgs(args map[string]any) (map[string]any, error) {
 		}
 		req["indeterminate"] = b
 	}
+	if err := applyDoneTotal(args, req); err != nil {
+		return nil, err
+	}
 	if b, _ := req["indeterminate"].(bool); b {
 		if _, has := req["percent"]; has {
-			return nil, fmt.Errorf("percent and indeterminate are mutually exclusive")
+			return nil, fmt.Errorf("percent (or done/total) and indeterminate are mutually exclusive")
 		}
 	}
 	if v, ok := args["state"]; ok {
@@ -114,6 +119,47 @@ func parseProgressArgs(args map[string]any) (map[string]any, error) {
 		req["state"] = s
 	}
 	return req, nil
+}
+
+// applyDoneTotal turns done/total into the percent the daemon stores, so the
+// downstream API is unchanged. Both must be given together; combining them
+// with an explicit percent is rejected rather than silently picking one.
+func applyDoneTotal(args, req map[string]any) error {
+	_, hasDone := args["done"]
+	_, hasTotal := args["total"]
+	if !hasDone && !hasTotal {
+		return nil
+	}
+	if hasDone != hasTotal {
+		return fmt.Errorf("done and total must be given together")
+	}
+	done, err := wholeNumberArg(args, "done")
+	if err != nil {
+		return err
+	}
+	total, err := wholeNumberArg(args, "total")
+	if err != nil {
+		return err
+	}
+	if total <= 0 {
+		return fmt.Errorf("argument %q must be greater than 0", "total")
+	}
+	if done < 0 || done > total {
+		return fmt.Errorf("argument %q must be between 0 and total (%v), got %v", "done", total, done)
+	}
+	if _, has := req["percent"]; has {
+		return fmt.Errorf("percent conflicts with done/total: pass one or the other")
+	}
+	req["percent"] = math.Min(100, math.Max(0, done*100/total))
+	return nil
+}
+
+func wholeNumberArg(args map[string]any, key string) (float64, error) {
+	n, ok := args[key].(float64)
+	if !ok || math.IsNaN(n) || math.IsInf(n, 0) || n != math.Trunc(n) {
+		return 0, fmt.Errorf("argument %q must be a whole number", key)
+	}
+	return n, nil
 }
 
 func containsAny(values []any, s string) bool {

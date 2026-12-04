@@ -137,6 +137,15 @@ func TestLeoProgressValidatesArguments(t *testing.T) {
 		"eta negative":    `{"id":"a","eta_seconds":-1}`,
 		"both modes":      `{"id":"a","percent":5,"indeterminate":true}`,
 		"indeterminate s": `{"id":"a","indeterminate":"yes"}`,
+		"done only":       `{"id":"a","done":3}`,
+		"total only":      `{"id":"a","total":3}`,
+		"total zero":      `{"id":"a","done":0,"total":0}`,
+		"done negative":   `{"id":"a","done":-1,"total":4}`,
+		"done over total": `{"id":"a","done":5,"total":4}`,
+		"fractional done": `{"id":"a","done":1.5,"total":4}`,
+		"done string":     `{"id":"a","done":"1","total":4}`,
+		"done+percent":    `{"id":"a","done":1,"total":4,"percent":25}`,
+		"done+indet":      `{"id":"a","done":1,"total":4,"indeterminate":true}`,
 	} {
 		if _, err := reg.call("leo_progress", json.RawMessage(args)); err == nil {
 			t.Errorf("%s: want an error", name)
@@ -154,6 +163,34 @@ func TestLeoProgressIsDeniedByTemplatePermissions(t *testing.T) {
 	for _, def := range reg.defs {
 		if def.Name == "leo_progress" {
 			t.Fatal("a denied tool must not be listed")
+		}
+	}
+}
+
+func TestLeoProgressComputesPercentFromDoneAndTotal(t *testing.T) {
+	for _, tc := range []struct {
+		args string
+		want float64
+	}{
+		{`{"id":"b","title":"T","done":12,"total":40}`, 30},
+		{`{"id":"b","done":0,"total":7}`, 0},
+		{`{"id":"b","done":7,"total":7}`, 100},
+		{`{"id":"b","done":1,"total":3}`, 100.0 / 3},
+	} {
+		d := progressDaemon(t, 200, progressReply)
+		if _, err := progressRegistry(d).call("leo_progress", json.RawMessage(tc.args)); err != nil {
+			t.Fatalf("%s: %v", tc.args, err)
+		}
+		_, body := lastBody(t, d)
+		got, _ := body["percent"].(float64)
+		if d := got - tc.want; d > 1e-9 || d < -1e-9 {
+			t.Errorf("%s: percent = %v, want %v", tc.args, body["percent"], tc.want)
+		}
+		if _, has := body["done"]; has {
+			t.Errorf("%s: done leaked downstream: %v", tc.args, body)
+		}
+		if _, has := body["total"]; has {
+			t.Errorf("%s: total leaked downstream: %v", tc.args, body)
 		}
 	}
 }
