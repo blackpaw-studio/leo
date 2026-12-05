@@ -6,7 +6,7 @@ An agent can advertise long-running work (a build, a deploy, a test sweep) as **
 
 From inside the agent's own session, either:
 
-- the `leo_progress` MCP tool: `{id, title?, percent?, indeterminate?, status?, eta_seconds?, state?}`
+- the `leo_progress` MCP tool: `{id, title?, percent?, done?, total?, indeterminate?, status?, eta_seconds?, state?}`
 - the CLI, for scripts in the agent's pane:
 
 ```bash
@@ -43,6 +43,7 @@ Codex: its shell tool names are matched against a fixed list (`shell`, `local_sh
 | `id` | 1–64 characters of `[a-z0-9._-]`; the agent's own key |
 | `title` | required on the first report, at most 80 characters |
 | `percent` | 0–100 (clamped); implies a determinate bar. `indeterminate: true` is the alternative, not both |
+| `done` / `total` | `leo_progress` only: whole numbers, given together, `total` ≥ 1 and 0 ≤ `done` ≤ `total`. Leo computes `percent = done*100/total`; clients only see `percent`. Rejected alongside `percent` or `indeterminate` |
 | `status` | at most 120 characters, e.g. `Compiling 412/980` |
 | `eta_seconds` | seconds from now, stored as an absolute `eta_at` |
 | `state` | `running` (default), `succeeded`, `failed` or `cancelled` |
