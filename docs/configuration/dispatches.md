@@ -408,6 +408,21 @@ work worth keeping, and records written by earlier versions as `kept` are
 re-checked against the disk rather than trusted. Run
 `leo dispatch prune --dry-run` to see what is still on disk and why.
 
+##### Leftover processes
+
+Once a run's pane is gone, cleanup also terminates every process whose
+executable lives inside the worktree, before it decides whether to remove or
+keep the checkout. This catches what escapes a pane or process-group kill: a
+debug app that `xcodebuild` launches through launchd, or test helpers left
+behind. Each gets `SIGTERM`, and `SIGKILL` if it is still running after a
+3 second grace. A process whose executable is outside the worktree is never
+signalled, nor is the daemon itself. The reap runs whether the worktree is
+removed or kept (a released dispatch's processes are leftovers either way) and
+never blocks the release. Each kill is logged to the daemon's stderr as
+`dispatch <id>: reaped pid <n> <exe> (SIGTERM|SIGKILL)`. `leo dispatch prune`
+does the same before removing a worktree. Linux and macOS only; other
+platforms skip it.
+
 A template can make this the default with `isolation: worktree` (see
 [templates](config-reference.md#templates)); an explicit `isolation` argument
 still wins. An isolated run's prompt names its worktree and states that

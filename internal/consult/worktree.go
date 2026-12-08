@@ -229,6 +229,11 @@ func (d *Dispatcher) cleanupPrecheck(rec Record, state *runState) (Record, bool)
 // whose writers are known to be gone. assess runs the read-only checks and
 // mutate the removal.
 func (d *Dispatcher) applyWorktreeAssessment(assess, mutate gitFunc, rec Record, state *runState) Record {
+	// Every caller has established the run's writers are gone, so whatever
+	// still runs from the worktree is a leftover, whether the checkout is
+	// about to be removed or kept. The reap comes first: once git removes the
+	// checkout, the processes' executable paths no longer resolve.
+	d.reapWorktree(rec)
 	keep := func() Record { return d.setWorktreeState(rec, state, WorktreeKept) }
 	switch assessWorktree(assess, rec).Verdict {
 	case verdictRemove:

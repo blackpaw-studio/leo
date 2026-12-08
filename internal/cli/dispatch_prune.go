@@ -7,6 +7,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/blackpaw-studio/leo/internal/consult"
+	"github.com/blackpaw-studio/leo/internal/procreap"
 	"github.com/spf13/cobra"
 )
 
@@ -39,7 +40,9 @@ the total reclaimable, without changing anything.`,
 				if err != nil {
 					return consult.PruneReport{}, err
 				}
-				return pruneWorktreesFn(cfg.StatePath(), consult.PruneOptions{DryRun: dryRun})
+				reaper := procreap.New(nil)
+				reap := func(label, worktree string) { reaper.Reap(label, worktree) }
+				return pruneWorktreesFn(cfg.StatePath(), consult.PruneOptions{DryRun: dryRun, Reaper: reap})
 			}
 			if asJSON {
 				return runJSON(cmd.OutOrStdout(), func() (any, error) {

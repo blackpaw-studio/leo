@@ -2,6 +2,7 @@ package procreap
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -162,8 +163,11 @@ func (r *Reaper) logf(format string, args ...any) {
 
 // New returns a Reaper wired to the host OS: a real process lister, kill(2),
 // the default grace, and the daemon's own pids and executable spared. A nil
-// logf discards logs.
+// logf logs to stderr.
 func New(logf func(format string, args ...any)) *Reaper {
+	if logf == nil {
+		logf = stderrLogf
+	}
 	exe, _ := os.Executable()
 	return &Reaper{
 		Lister: newLister(),
@@ -180,4 +184,9 @@ func New(logf func(format string, args ...any)) *Reaper {
 			return exe
 		}(),
 	}
+}
+
+// stderrLogf is the default log sink, matching the dispatcher's stderr lines.
+func stderrLogf(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, format+"\n", args...)
 }
