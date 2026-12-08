@@ -49,6 +49,9 @@ type PruneOptions struct {
 	ProcessCommand func(ctx context.Context, name string, args ...string) *exec.Cmd
 	// Workers bounds the concurrent assessments; 0 uses a default.
 	Workers int
+	// Reaper, when set, terminates processes running from a worktree just
+	// before prune removes it. A dry run never calls it.
+	Reaper WorktreeReaper
 	// now and processCwds are test seams: the clock, and the process
 	// working-directory scan (nil uses the OS's).
 	now         func() time.Time
@@ -124,7 +127,7 @@ func PruneWorktrees(stateDir string, opts PruneOptions) (PruneReport, error) {
 	pruneAssess(git, probe, items, opts.Workers)
 	report := summarizePrune(opts.DryRun, items)
 	if !opts.DryRun {
-		report = pruneApply(git, probe, stateDir, items, report)
+		report = pruneApply(git, probe, opts.Reaper, stateDir, items, report)
 	}
 	return report, nil
 }
@@ -275,7 +278,7 @@ func pruneAssess(git gitFunc, probe writerProbe, entries []*pruneEntry, workers 
 // assessment of a large state dir takes long enough for a dispatch to come
 // back to life. It then runs `git worktree prune` once in each repository
 // still on disk and returns the report with the outcomes folded in.
-func pruneApply(git gitFunc, probe writerProbe, stateDir string, entries []*pruneEntry, report PruneReport) PruneReport {
+func pruneApply(git gitFunc, probe writerProbe, reap WorktreeReaper, stateDir string, entries []*pruneEntry, report PruneReport) PruneReport {
 	pruned := map[string]bool{}
 	pruneRepo := func(repo string) {
 		if _, done := pruned[repo]; !done {
@@ -297,6 +300,8 @@ func pruneApply(git gitFunc, probe writerProbe, stateDir string, entries []*prun
 			continue
 		}
 		var tip string
+		// Before removal, while the processes' executable paths still resolve.
+		callWorktreeReaper(reap, rec.ID, filepath.Join(stateDir, worktreesDirName), rec.Worktree)
 		switch action {
 		case PruneRemove:
 			if err := removeWorktreeCheckout(git, rec); err != nil {

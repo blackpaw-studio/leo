@@ -52,6 +52,6 @@ Sizes are allocated disk space. `--json` carries the same data: `items` (with `s
 
 ## Removing
 
-Without `--dry-run`, each `remove` worktree is re-read and re-assessed immediately before it is removed, so a dispatch that came back to life since the listing is skipped. After removal the dispatch record is marked `removed`, and `git worktree prune` runs once in each repository that was touched. Per-worktree failures are reported in the item (`error`), not fatal.
+Without `--dry-run`, each `remove` worktree is re-read and re-assessed immediately before it is removed, so a dispatch that came back to life since the listing is skipped. After removal the dispatch record is marked `removed`, and `git worktree prune` runs once in each repository that was touched. Per-worktree failures are reported in the item (`error`), not fatal. Before each removal, processes still running from inside the worktree are terminated (`SIGTERM`, then `SIGKILL` after 3 seconds), as at release; see [Leftover processes](../configuration/dispatches.md#leftover-processes).
 
 Remote hosts (`--host`) are not supported: run it on the machine that owns the state.

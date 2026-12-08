@@ -11,6 +11,7 @@ import (
 	"github.com/blackpaw-studio/leo/internal/config"
 	"github.com/blackpaw-studio/leo/internal/consult"
 	"github.com/blackpaw-studio/leo/internal/observe"
+	"github.com/blackpaw-studio/leo/internal/procreap"
 	"github.com/blackpaw-studio/leo/internal/startup"
 	"github.com/blackpaw-studio/leo/internal/tmux"
 )
@@ -141,6 +142,9 @@ func (s *Server) setupConsultRuntime(opts Options, resolveCallerSession func(str
 		s.dispatches = dispatchObserver
 	}
 	s.consults.SetInteractiveRuntime(runtime)
+	// Released dispatches must not leave processes running from their worktree.
+	reaper := procreap.New(nil)
+	s.consults.SetWorktreeReaper(func(label, worktree string) { reaper.Reap(label, worktree) })
 	// Adopting surviving dispatches re-opens their bridge keys, so it must
 	// run before the agents' restore settles adoption (Hub.AwaitAdoption):
 	// after that, a key nobody opened refuses its mod for good.

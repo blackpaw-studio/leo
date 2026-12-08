@@ -124,6 +124,9 @@ type Dispatcher struct {
 	// slot is granted, just before the process is started. Tests use it to
 	// land a cancel between admission and launch.
 	beforeHeadlessStart func()
+	// worktreeReaper kills processes left running in a worktree that cleanup
+	// is about to decide; nil leaves them.
+	worktreeReaper WorktreeReaper
 	// paneOpWait bounds how long a cancellation waits for its queued pane
 	// kill (see defaultPaneOpWait).
 	paneOpWait time.Duration
