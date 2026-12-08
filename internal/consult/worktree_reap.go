@@ -1,8 +1,10 @@
 package consult
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 )
 
 // WorktreeReaper terminates the processes still running from inside
@@ -25,13 +27,19 @@ func (d *Dispatcher) reapWorktree(rec Record) {
 	d.mu.Lock()
 	reap := d.worktreeReaper
 	d.mu.Unlock()
-	callWorktreeReaper(reap, rec.ID, rec.Worktree)
+	callWorktreeReaper(reap, rec.ID, d.worktreesDir(), rec.Worktree)
 }
 
-// callWorktreeReaper runs reap, containing a panic: a broken reaper must
-// never stop the cleanup or release that called it.
-func callWorktreeReaper(reap WorktreeReaper, label, worktree string) {
+// callWorktreeReaper runs reap for a worktree directly under managedDir,
+// containing a panic: a broken reaper must never stop the cleanup or release
+// that called it. A path that is not a real managed worktree is skipped and
+// logged, since reaping is keyed on a persisted path that may be corrupt.
+func callWorktreeReaper(reap WorktreeReaper, label, managedDir, worktree string) {
 	if reap == nil || worktree == "" {
+		return
+	}
+	if err := checkManagedWorktree(managedDir, worktree); err != nil {
+		fmt.Fprintf(os.Stderr, "dispatch %s: not reaping worktree processes: %v\n", label, err)
 		return
 	}
 	defer func() {
@@ -40,4 +48,31 @@ func callWorktreeReaper(reap WorktreeReaper, label, worktree string) {
 		}
 	}()
 	reap(label, worktree)
+}
+
+// checkManagedWorktree accepts worktree only when it is an absolute path
+// directly under managedDir and is either a real directory (not a symlink)
+// or already gone: the deleted-executable case still needs its processes
+// reaped.
+func checkManagedWorktree(managedDir, worktree string) error {
+	if managedDir == "" {
+		return errors.New("no managed worktrees directory")
+	}
+	clean := filepath.Clean(worktree)
+	if !filepath.IsAbs(clean) {
+		return fmt.Errorf("%q is not an absolute path", worktree)
+	}
+	if filepath.Dir(clean) != filepath.Clean(managedDir) {
+		return fmt.Errorf("%q is not directly under %s", worktree, managedDir)
+	}
+	info, err := os.Lstat(clean)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	case err != nil:
+		return fmt.Errorf("inspecting %q: %w", worktree, err)
+	case !info.IsDir():
+		return fmt.Errorf("%q is not a real directory (symlink or file)", worktree)
+	}
+	return nil
 }

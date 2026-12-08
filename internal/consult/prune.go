@@ -301,7 +301,7 @@ func pruneApply(git gitFunc, probe writerProbe, reap WorktreeReaper, stateDir st
 		}
 		var tip string
 		// Before removal, while the processes' executable paths still resolve.
-		callWorktreeReaper(reap, rec.ID, rec.Worktree)
+		callWorktreeReaper(reap, rec.ID, filepath.Join(stateDir, worktreesDirName), rec.Worktree)
 		switch action {
 		case PruneRemove:
 			if err := removeWorktreeCheckout(git, rec); err != nil {

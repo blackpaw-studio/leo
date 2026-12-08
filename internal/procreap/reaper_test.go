@@ -193,3 +193,16 @@ func TestReapLogsNothingWhenNothingMatches(t *testing.T) {
 		t.Fatalf("logs=%q sent=%v, want none", h.logs, h.sent)
 	}
 }
+
+func TestReapRefusesEmptyRelativeAndRootPaths(t *testing.T) {
+	for _, path := range []string{"", "relative/dir", ".", "/"} {
+		l := &fakeLister{snapshots: [][]Proc{{{PID: 70, Exe: "/anything"}, {PID: 71, Exe: "relative/dir/x"}}}}
+		h := newHarness(l, nil)
+
+		results := h.reaper.Reap("d-1", path)
+
+		if len(results) != 0 || len(h.sent) != 0 || l.calls != 0 {
+			t.Fatalf("path %q: results=%v sent=%v listed=%d, want a refusal", path, results, h.sent, l.calls)
+		}
+	}
+}

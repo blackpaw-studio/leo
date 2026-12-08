@@ -47,6 +47,10 @@ type Reaper struct {
 // error: a failure is logged and the caller carries on. label names the
 // dispatch in log lines.
 func (r *Reaper) Reap(label, worktree string) []Result {
+	if !reapablePath(worktree) {
+		r.logf("dispatch %s: refusing to reap %q: not an absolute non-root path", label, worktree)
+		return nil
+	}
 	roots := Roots(worktree)
 	if len(roots) == 0 {
 		return nil
@@ -75,6 +79,14 @@ func (r *Reaper) Reap(label, worktree string) []Result {
 		}
 	}
 	return results
+}
+
+// reapablePath reports whether path is specific enough to reap under: an
+// absolute path other than the filesystem root. Anything looser could match
+// every process on the machine.
+func reapablePath(path string) bool {
+	clean := filepath.Clean(path)
+	return path != "" && filepath.IsAbs(clean) && clean != filepath.Dir(clean)
 }
 
 // survivors waits up to Grace for the signalled processes to exit and

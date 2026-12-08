@@ -220,3 +220,86 @@ func TestPruneDryRunDoesNotReap(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// reapGuardCases are worktree values a record must never get reaped for.
+func TestReleaseSkipsTheReapForAnUnmanagedWorktreePath(t *testing.T) {
+	home := t.TempDir()
+	outside := filepath.Join(home, "elsewhere")
+	if err := os.Mkdir(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{
+		"home directory": home,
+		"relative path":  "worktrees/d-guard",
+		"outside dir":    outside,
+		"root":           "/",
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, reaper, rec, _, stateDir := seedReleasable(t, "d-guard", nil)
+			rewriteWorktree(t, stateDir, rec, path)
+
+			if _, err := d.Release(rec.ID); err != nil {
+				t.Fatal(err)
+			}
+
+			if calls := reaper.snapshot(); len(calls) != 0 {
+				t.Fatalf("reaped %+v for an unmanaged worktree path", calls)
+			}
+		})
+	}
+}
+
+func TestReleaseSkipsTheReapWhenTheWorktreeDirIsASymlink(t *testing.T) {
+	d, reaper, rec, _, stateDir := seedReleasable(t, "d-guard-link", nil)
+	target := t.TempDir()
+	link := filepath.Join(stateDir, worktreesDirName, "d-guard-link-sym")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	rewriteWorktree(t, stateDir, rec, link)
+
+	if _, err := d.Release(rec.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if calls := reaper.snapshot(); len(calls) != 0 {
+		t.Fatalf("reaped through a symlinked worktree dir: %+v", calls)
+	}
+}
+
+func TestReleaseStillReapsAManagedWorktreeThatIsAlreadyGone(t *testing.T) {
+	d, reaper, rec, _, _ := seedReleasable(t, "d-guard-gone", nil)
+	if err := os.RemoveAll(rec.Worktree); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := d.Release(rec.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	calls := reaper.snapshot()
+	if len(calls) != 1 || calls[0].worktree != rec.Worktree {
+		t.Fatalf("reap calls = %+v, want one for the deleted managed path", calls)
+	}
+}
+
+func TestPruneSkipsTheReapForAnUnmanagedWorktreePath(t *testing.T) {
+	repo, stateDir := gitTestRepo(t), t.TempDir()
+	rec := seedIsolated(t, repo, stateDir, "d-guard-prune", func(r *Record) { r.Status = StatusReleased })
+	rewriteWorktree(t, stateDir, rec, t.TempDir())
+	reap := func(label, worktree string) { t.Errorf("pruned reap of %q %q", label, worktree) }
+
+	if _, err := PruneWorktrees(stateDir, PruneOptions{Reaper: reap}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// rewriteWorktree points rec's persisted worktree at path, as a corrupt or
+// hand-edited record would.
+func rewriteWorktree(t *testing.T, stateDir string, rec Record, path string) {
+	t.Helper()
+	rec.Worktree = path
+	if err := writeRecord(Dir(stateDir), rec); err != nil {
+		t.Fatal(err)
+	}
+}
