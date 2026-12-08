@@ -22,7 +22,8 @@ The reap runs even when the worktree is kept (dirty or unmerged): a released dis
   (`terminateReapAndCleanup`), Start failure paths, `launchWhenSlotFree` failure, `closeRecordedPane`, and
   `ReconcileRestart` → `cleanupRestartWorktree`. The reap goes after the "pane still alive → defer" guard and
   before the keep/remove assessment, so it runs whether the worktree is removed, kept or deferred.
-- `consult.pruneApply` (`leo dispatch prune`), before each `removeWorktreeCheckout`, orphan dirs included.
+- `consult.pruneApply` (`leo dispatch prune`), before each `removeWorktreeCheckout`, for removed and stale-record
+  entries only. Orphan dirs (no record) are reported and left alone, so they are not reaped.
 - Never while the dispatch's own pane or harness is alive.
 - The reap must not run while holding the dispatcher-wide `d.mu` lock (a SIGTERM-ignoring process would stall
   every dispatch operation for the grace period).
