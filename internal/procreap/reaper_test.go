@@ -15,11 +15,16 @@ type fakeLister struct {
 	// snapshots[i] answers the i-th List call; the last one repeats.
 	snapshots [][]Proc
 	err       error
+	// onList runs on every call, to model a lister that takes time.
+	onList func()
 }
 
 func (f *fakeLister) List() ([]Proc, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.onList != nil {
+		f.onList()
+	}
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -38,10 +43,12 @@ type harness struct {
 	sent   []sent
 	logs   []string
 	slept  time.Duration
+	// now is the fake clock; Sleep advances it.
+	now time.Time
 }
 
 func newHarness(l Lister, signal func(h *harness, pid int, sig syscall.Signal) error) *harness {
-	h := &harness{}
+	h := &harness{now: time.Unix(1_000_000, 0)}
 	h.reaper = &Reaper{
 		Lister: l,
 		Signal: func(pid int, sig syscall.Signal) error {
@@ -53,7 +60,8 @@ func newHarness(l Lister, signal func(h *harness, pid int, sig syscall.Signal) e
 		},
 		Grace: 300 * time.Millisecond,
 		Poll:  100 * time.Millisecond,
-		Sleep: func(d time.Duration) { h.slept += d },
+		Sleep: func(d time.Duration) { h.slept += d; h.now = h.now.Add(d) },
+		Now:   func() time.Time { return h.now },
 		Logf:  func(format string, args ...any) { h.logs = append(h.logs, fmt.Sprintf(format, args...)) },
 		Self:  func() []int { return []int{500, 501} },
 	}
@@ -204,5 +212,24 @@ func TestReapRefusesEmptyRelativeAndRootPaths(t *testing.T) {
 		if len(results) != 0 || len(h.sent) != 0 || l.calls != 0 {
 			t.Fatalf("path %q: results=%v sent=%v listed=%d, want a refusal", path, results, h.sent, l.calls)
 		}
+	}
+}
+
+func TestReapKillsAnIgnoredTermOnceTheDeadlinePassesHoweverSlowTheLister(t *testing.T) {
+	stubborn := Proc{PID: 80, Exe: wt + "/stubborn"}
+	l := &fakeLister{snapshots: [][]Proc{{stubborn}}} // ignores SIGTERM forever
+	h := newHarness(l, nil)
+	// Every listing costs ten times the grace, so counting Poll increments
+	// would wait for a hundred polls; the wall clock must cut it short.
+	l.onList = func() { h.now = h.now.Add(10 * h.reaper.Grace) }
+
+	h.reaper.Reap("d-1", wt)
+
+	want := []sent{{80, syscall.SIGTERM}, {80, syscall.SIGKILL}}
+	if fmt.Sprint(h.sent) != fmt.Sprint(want) {
+		t.Fatalf("signals = %v, want %v", h.sent, want)
+	}
+	if h.slept > h.reaper.Poll {
+		t.Fatalf("slept %v after the deadline had already passed", h.slept)
 	}
 }

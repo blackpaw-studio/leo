@@ -3,6 +3,7 @@
 package procreap
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,22 +35,46 @@ func Roots(worktree string) []string {
 	return dedupe([]string{filepath.Clean(abs), resolveNearest(abs)})
 }
 
-// Matches reports whether exe, or the path it resolves to, is root or lies
-// under one of roots. The path-separator boundary keeps /wt/run-1 from
-// matching /wt/run-10.
+// evalSymlinks is filepath.EvalSymlinks, a seam so tests can prove how often
+// the matcher resolves paths.
+var evalSymlinks = filepath.EvalSymlinks
+
+// Matches reports whether exe is root or lies under one of roots. The
+// path-separator boundary keeps /wt/run-1 from matching /wt/run-10. The
+// match is a plain prefix test: the OS reports a running process's real
+// path, so symlinks are resolved only for an exe that carries " (deleted)"
+// or no longer exists, where the recorded spelling may differ from the real
+// one.
 func Matches(exe string, roots []string) bool {
+	deleted := strings.HasSuffix(exe, deletedSuffix)
 	exe = strings.TrimSuffix(exe, deletedSuffix)
 	if exe == "" || len(roots) == 0 {
 		return false
 	}
-	for _, candidate := range dedupe([]string{filepath.Clean(exe), resolveNearest(exe)}) {
-		for _, root := range roots {
-			if candidate == root || strings.HasPrefix(candidate, root+string(filepath.Separator)) {
-				return true
-			}
+	clean := filepath.Clean(exe)
+	if underAny(clean, roots) {
+		return true
+	}
+	if !deleted && !isMissing(clean) {
+		return false
+	}
+	resolved := resolveNearest(clean)
+	return resolved != clean && underAny(resolved, roots)
+}
+
+func underAny(path string, roots []string) bool {
+	for _, root := range roots {
+		if path == root || strings.HasPrefix(path, root+string(filepath.Separator)) {
+			return true
 		}
 	}
 	return false
+}
+
+// isMissing reports whether path does not exist.
+func isMissing(path string) bool {
+	_, err := os.Lstat(path)
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // resolveNearest resolves symlinks in path. When path does not exist it
@@ -59,7 +84,7 @@ func resolveNearest(path string) string {
 	path = filepath.Clean(path)
 	var rest []string
 	for cur := path; ; {
-		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+		if resolved, err := evalSymlinks(cur); err == nil {
 			return filepath.Join(append([]string{resolved}, rest...)...)
 		}
 		if _, err := os.Lstat(cur); err == nil {

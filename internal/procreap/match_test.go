@@ -44,13 +44,16 @@ func TestMatchesResolvesSymlinks(t *testing.T) {
 	if err := os.WriteFile(exe, nil, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// The OS reports the canonical path of a running executable.
+	exe, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// A worktree named through the symlink still matches an exe reported by
-	// its real path, and the reverse (macOS /var vs /private/var).
+	// its real path (macOS /var vs /private/var). The OS reports real exe
+	// paths, so an exe spelled through a symlink is deliberately not resolved.
 	if !Matches(exe, Roots(link)) {
 		t.Fatalf("exe %s should match root named via symlink %s", exe, link)
-	}
-	if !Matches(filepath.Join(link, "bin", "app"), Roots(real)) {
-		t.Fatalf("exe via symlink should match real root")
 	}
 	if Matches(filepath.Join(base, "other", "app"), Roots(link)) {
 		t.Fatalf("an exe outside the worktree must not match")
@@ -75,5 +78,55 @@ func TestRootsOfRemovedWorktreeUseNearestExistingAncestor(t *testing.T) {
 	}
 	if Matches(filepath.Join(real, "worktrees", "run-10", "app"), roots) {
 		t.Fatalf("sibling must not match")
+	}
+}
+
+func TestMatchesDoesNotResolveCanonicalExes(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	inside := filepath.Join(base, "wt", "run-1", "app")
+	outside := filepath.Join(base, "other", "app")
+	for _, p := range []string{inside, outside} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	roots := Roots(filepath.Join(base, "wt", "run-1"))
+
+	var resolved []string
+	prev := evalSymlinks
+	evalSymlinks = func(path string) (string, error) {
+		resolved = append(resolved, path)
+		return prev(path)
+	}
+	t.Cleanup(func() { evalSymlinks = prev })
+
+	if !Matches(inside, roots) || Matches(outside, roots) {
+		t.Fatal("canonical exes matched wrongly")
+	}
+	if len(resolved) != 0 {
+		t.Fatalf("EvalSymlinks called for canonical exes: %v", resolved)
+	}
+}
+
+func TestMatchesResolvesDeletedAndMissingExes(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(base, link); err != nil {
+		t.Fatal(err)
+	}
+	roots := Roots(filepath.Join(base, "wt"))
+	missing := filepath.Join(link, "wt", "app") // spelled via the symlink, never created
+
+	if !Matches(missing, roots) || !Matches(missing+" (deleted)", roots) {
+		t.Fatal("a missing or deleted exe spelled through a symlink should resolve and match")
 	}
 }

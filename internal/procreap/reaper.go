@@ -33,6 +33,9 @@ type Reaper struct {
 	// through Sleep.
 	Grace, Poll time.Duration
 	Sleep       func(time.Duration)
+	// Now is the wall clock the grace deadline is measured on; nil means
+	// time.Now.
+	Now func() time.Time
 	// Logf receives one line per kill and per error, without a newline.
 	Logf func(format string, args ...any)
 	// Self lists pids that must never be signalled (the daemon and its
@@ -89,11 +92,12 @@ func reapablePath(path string) bool {
 	return path != "" && filepath.IsAbs(clean) && clean != filepath.Dir(clean)
 }
 
-// survivors waits up to Grace for the signalled processes to exit and
-// returns those still running from inside the roots. A pid now running
-// something else (reuse) is not a survivor.
+// survivors waits until a wall-clock deadline of Grace for the signalled
+// processes to exit and returns those still running from inside the roots.
+// A pid now running something else (reuse) is not a survivor. The deadline
+// is real elapsed time, so a slow lister cannot stretch the wait.
 func (r *Reaper) survivors(signalled []Result, roots []string) []Proc {
-	var waited time.Duration
+	deadline := r.now().Add(r.Grace)
 	for {
 		procs, err := r.Lister.List()
 		if err != nil {
@@ -101,12 +105,18 @@ func (r *Reaper) survivors(signalled []Result, roots []string) []Proc {
 			return nil
 		}
 		alive := r.stillRunning(procs, signalled, roots)
-		if len(alive) == 0 || waited >= r.Grace {
+		if len(alive) == 0 || !r.now().Before(deadline) {
 			return alive
 		}
 		r.Sleep(r.Poll)
-		waited += r.Poll
 	}
+}
+
+func (r *Reaper) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
 }
 
 func (r *Reaper) stillRunning(procs []Proc, signalled []Result, roots []string) []Proc {
@@ -130,18 +140,18 @@ func (r *Reaper) targets(procs []Proc, roots []string) []Proc {
 	for _, pid := range r.Self() {
 		protected[pid] = true
 	}
+	var selfRoots []string
+	if r.SelfExe != "" {
+		selfRoots = Roots(r.SelfExe) // once per pass, not once per process
+	}
 	var out []Proc
 	for _, p := range procs {
-		if p.PID <= 1 || protected[p.PID] || !Matches(p.Exe, roots) || r.isDaemonExe(p.Exe) {
+		if p.PID <= 1 || protected[p.PID] || !Matches(p.Exe, roots) || Matches(p.Exe, selfRoots) {
 			continue
 		}
 		out = append(out, p)
 	}
 	return out
-}
-
-func (r *Reaper) isDaemonExe(exe string) bool {
-	return r.SelfExe != "" && Matches(exe, Roots(r.SelfExe))
 }
 
 // send signals p and reports whether the signal was delivered. A process
@@ -187,6 +197,7 @@ func New(logf func(format string, args ...any)) *Reaper {
 		Grace:  DefaultReapGrace,
 		Poll:   DefaultReapPoll,
 		Sleep:  time.Sleep,
+		Now:    time.Now,
 		Logf:   logf,
 		Self:   func() []int { return []int{os.Getpid(), os.Getppid()} },
 		SelfExe: func() string {
