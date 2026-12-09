@@ -1,7 +1,6 @@
 package consult
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -57,34 +56,12 @@ func (l *lastAssistantText) line(raw []byte) {
 // Stop that would have carried it was lost. A missing transcript has none.
 func lastAssistantTextSince(read TranscriptReader, path string, since time.Time) (string, error) {
 	last := lastAssistantText{since: since}
-	var offset int64
-	var partial []byte
-	for {
-		data, size, err := read(path, offset)
-		if errors.Is(err, fs.ErrNotExist) {
-			return "", nil
-		}
-		if err != nil {
-			return "", err
-		}
-		offset += int64(len(data))
-		buf := append(append([]byte(nil), partial...), data...)
-		for {
-			i := bytes.IndexByte(buf, '\n')
-			if i < 0 {
-				break
-			}
-			last.line(buf[:i])
-			buf = buf[i+1:]
-		}
-		if len(buf) > maxTranscriptLine {
-			buf = nil
-		}
-		partial = append([]byte(nil), buf...)
-		if len(data) == 0 || offset >= size {
-			break
-		}
+	err := eachTranscriptLine(read, path, last.line)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
 	}
-	last.line(partial)
+	if err != nil {
+		return "", err
+	}
 	return strings.Join(last.texts, "\n"), nil
 }

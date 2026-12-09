@@ -922,6 +922,7 @@ func (d *Dispatcher) Report(id string, r HookReport) error {
 		return nil
 	}
 	usage := d.readSessionUsage(s, r)
+	folds := d.readSteerFolds(s, r.Payload)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if s.record.Mode != ModeInteractive || s.record.Status.Terminal() || s.releasing {
@@ -1014,10 +1015,10 @@ func (d *Dispatcher) Report(id string, r HookReport) error {
 		var delivered *Turn
 		if !injected && s.armedTurn != "" && d.now().Before(s.armedUntil) {
 			delivered = d.deliverTurnLocked(s, s.armedTurn, "")
-			s.record.OpenTools = nil
+			d.noteSubmittedLocked(s, delivered)
 		} else if matched := d.matchSubmitLocked(s, prompt, "", injected); matched != nil {
 			delivered = matched
-			s.record.OpenTools = nil
+			d.noteSubmittedLocked(s, delivered)
 		} else {
 			// Only a prompt a human typed steers the run; Claude Code's own
 			// injections (background-task notifications) do not.
@@ -1077,10 +1078,10 @@ func (d *Dispatcher) Report(id string, r HookReport) error {
 		}
 		if key := harnessKey(p); key != "" {
 			s.idMode = true
-			d.stopKeyedLocked(s, key, event, p, out, text)
+			d.stopKeyedLocked(s, key, event, p, out, text, folds)
 			break
 		}
-		d.stopUnkeyedLocked(s, event, p, out, text, effort)
+		d.stopUnkeyedLocked(s, event, p, out, text, effort, folds)
 	case "sessionend":
 		s.record.OpenTools = nil
 		d.beginCloseLocked(s, closeReasonSessionEnded, finalReportGrace)
@@ -1108,6 +1109,11 @@ func (d *Dispatcher) deliverTurnLocked(s *runState, turnID, harnessTurnID string
 		if s.record.Turns[i].TurnID == turnID {
 			s.record.Turns[i].Delivered = true
 			s.record.Turns[i].HarnessTurnID = harnessTurnID
+			if s.record.Turns[i].Steer && harnessTurnID != "" {
+				// Its submit started a harness turn of its own: the session
+				// runs the steer as its own turn, not inside another.
+				s.record.Turns[i].SteerFate = steerDrained
+			}
 			s.armedTurn = ""
 			s.armedUntil = time.Time{}
 			if s.pendingSteer == turnID {
@@ -1254,6 +1260,10 @@ func (d *Dispatcher) confirmArmedLocked(s *runState) {
 		}
 		if t.Source == TurnSourceOrchestrator && !t.Delivered && !t.armedAt.IsZero() {
 			if delivered := d.deliverTurnLocked(s, t.TurnID, ""); delivered != nil {
+				if delivered.Steer {
+					// Nothing was working: it ran as its own turn.
+					delivered.SteerFate = steerDrained
+				}
 				d.persistTurnLocked(s, *delivered)
 			}
 		}
@@ -1420,6 +1430,7 @@ func (d *Dispatcher) Sweep(now time.Time) {
 			continue
 		}
 		d.expireArmedLocked(s)
+		d.expireUnseenSteerLocked(s, now)
 		for k, p := range s.pendingCloses {
 			if strings.HasPrefix(k, "@") {
 				continue

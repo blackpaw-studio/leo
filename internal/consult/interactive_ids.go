@@ -224,6 +224,13 @@ func (d *Dispatcher) noteKnownSubmitLocked(s *runState, t *Turn, prompt string, 
 	if norm == "" || injected {
 		return
 	}
+	if st := pendingSteerMatchingLocked(s, norm); st != nil {
+		// leo's own steer, queued into the turn this id names: it rides
+		// that turn, and is no person steering.
+		st.SteeredInto = t.TurnID
+		d.deliverTurnLocked(s, st.TurnID, "")
+		return
+	}
 	if t.submitted == "" {
 		t.submitted = norm
 		return
@@ -310,7 +317,7 @@ func (d *Dispatcher) claimSentTurnLocked(s *runState, key, prompt, commandID str
 			return nil
 		}
 		for i := range s.record.Turns {
-			if t := &s.record.Turns[i]; t.Outcome == "" && !t.Delivered && t.Source == TurnSourceOrchestrator && t.commandID == commandID {
+			if t := &s.record.Turns[i]; t.Outcome == "" && (!t.Delivered || t.ridingSteer()) && t.Source == TurnSourceOrchestrator && t.commandID == commandID {
 				return d.deliverTurnLocked(s, t.TurnID, hid)
 			}
 		}
@@ -330,8 +337,13 @@ func (d *Dispatcher) claimSentTurnLocked(s *runState, key, prompt, commandID str
 // id already names. With a sent turn armed for a submit that has not
 // arrived, the Stop waits for that submit before it may close the turn (see
 // adoptHeldStopLocked): it could just as well end a turn a person queued.
-func (d *Dispatcher) stopKeyedLocked(s *runState, key, event string, p map[string]any, out TurnOutcome, text string) {
+func (d *Dispatcher) stopKeyedLocked(s *runState, key, event string, p map[string]any, out TurnOutcome, text string, folds steerFolds) {
 	if isKeyClosedLocked(s, key) {
+		if st := drainedSteerOfClosedKeyLocked(s, key); st != nil {
+			d.bindKeyLocked(s, st.TurnID, key)
+			d.finishKeyedLocked(s, st, out, text, pendingWorkFromStop(p))
+			return
+		}
 		fmt.Fprintf(os.Stderr, "dispatch %s: ignoring close for closed harness turn %s\n", s.record.ID, key)
 		return
 	}
@@ -357,7 +369,10 @@ func (d *Dispatcher) stopKeyedLocked(s *runState, key, event string, p map[strin
 		return
 	}
 	idx := turnIndexByID(s.record.Turns, t.TurnID)
+	into := t.TurnID
+	drained := d.settleSteersOnStopLocked(s, event, []string{into}, folds, out, text)
 	d.finishKeyedLocked(s, t, out, text, work)
+	d.drainSteersLocked(s, drained)
 	d.applyObservedEffortLocked(s, effortFromPayload(p), idx)
 }
 
@@ -416,6 +431,9 @@ func (d *Dispatcher) adoptStopLocked(s *runState, key string) *Turn {
 	if isBridgeKey(key) {
 		return nil
 	}
+	if st := d.adoptSteerStopLocked(s, key); st != nil {
+		return st
+	}
 	var working, oldest *Turn
 	workingUnbound := 0
 	for i := range s.record.Turns {
@@ -457,9 +475,9 @@ func (d *Dispatcher) setCommandIDLocked(s *runState, turnID, commandID string) {
 // since turns drained in one agent loop share a single Stop. A run that has
 // shown ids closes only the one working turn (see stopOneLocked): an id-less
 // payload amid ids is not evidence about the others.
-func (d *Dispatcher) stopUnkeyedLocked(s *runState, event string, p map[string]any, out TurnOutcome, text, effort string) {
+func (d *Dispatcher) stopUnkeyedLocked(s *runState, event string, p map[string]any, out TurnOutcome, text, effort string, folds steerFolds) {
 	if s.idMode {
-		d.stopOneLocked(s, event, p, out, text, effort)
+		d.stopOneLocked(s, event, p, out, text, effort, folds)
 		return
 	}
 	if event == "stop" && !hasWorkingTurnLocked(s) {
@@ -467,6 +485,12 @@ func (d *Dispatcher) stopUnkeyedLocked(s *runState, event string, p map[string]a
 		// turn ran before anything else reads the turn as working.
 		d.confirmArmedLocked(s)
 	}
+	var into []string
+	for _, t := range workingTurnsLocked(s) {
+		into = append(into, t.TurnID)
+	}
+	drained := d.settleSteersOnStopLocked(s, event, into, folds, out, text)
+	defer d.drainSteersLocked(s, drained)
 	if event == "stop" && hasWorkingTurnLocked(s) {
 		if w := withTrackedTasks(pendingWorkFromStop(p), s.record.BackgroundTasks); w != nil {
 			d.applyObservedEffortLocked(s, effort, currentTurnIndex(s.record.Turns))
@@ -480,7 +504,7 @@ func (d *Dispatcher) stopUnkeyedLocked(s *runState, event string, p map[string]a
 
 // stopOneLocked closes the working turn an id-less Stop must mean: the
 // only one, else the oldest open one. With none open it does nothing.
-func (d *Dispatcher) stopOneLocked(s *runState, event string, p map[string]any, out TurnOutcome, text, effort string) {
+func (d *Dispatcher) stopOneLocked(s *runState, event string, p map[string]any, out TurnOutcome, text, effort string, folds steerFolds) {
 	var target *Turn
 	for i := range s.record.Turns {
 		t := &s.record.Turns[i]
@@ -503,6 +527,8 @@ func (d *Dispatcher) stopOneLocked(s *runState, event string, p map[string]any, 
 		work = pendingWorkFromStop(p)
 	}
 	idx := turnIndexByID(s.record.Turns, target.TurnID)
+	drained := d.settleSteersOnStopLocked(s, event, []string{target.TurnID}, folds, out, text)
 	d.finishKeyedLocked(s, target, out, text, work)
+	d.drainSteersLocked(s, drained)
 	d.applyObservedEffortLocked(s, effort, idx)
 }

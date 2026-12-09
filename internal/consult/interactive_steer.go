@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"time"
 
 	"github.com/blackpaw-studio/leo/internal/bridge"
 )
@@ -164,6 +166,13 @@ func (d *Dispatcher) deliverSteer(ctx context.Context, s *runState, turnID, stee
 		d.closeTurnLocked(s, turnID, TurnRejected, err.Error())
 		return result, err
 	}
+	if !acked {
+		// A paste, armed before its Enter, is acked by the submit that
+		// follows at once.
+		if i := turnIndexByID(s.record.Turns, turnID); i >= 0 && !s.record.Turns[i].Delivered && !s.record.Turns[i].armedAt.IsZero() {
+			s.record.Turns[i].steerAckDue = d.now().Add(ackTimeout)
+		}
+	}
 	if acked && turnByID(s.record, turnID).Outcome == "" {
 		// The runtime saw the steer taken: it rides the turn it steered.
 		if t := d.deliverTurnLocked(s, turnID, ""); t != nil {
@@ -172,4 +181,144 @@ func (d *Dispatcher) deliverSteer(ctx context.Context, s *runState, turnID, stee
 	}
 	result.Delivered = turnByID(s.record, turnID).Delivered
 	return result, nil
+}
+
+// expireUnseenSteerLocked resolves the run's unseen steer lost once its ack
+// window has passed with no submit seen: it was not delivered, so it is
+// safe to retry. A steer still in the runtime's hands (a bridge waiting on
+// its ack) has no window yet.
+func (d *Dispatcher) expireUnseenSteerLocked(s *runState, now time.Time) {
+	i := turnIndexByID(s.record.Turns, s.pendingSteer)
+	if i < 0 {
+		return
+	}
+	t := s.record.Turns[i]
+	if t.Outcome != "" || t.Delivered || t.steerAckDue.IsZero() || now.Before(t.steerAckDue) {
+		return
+	}
+	d.closeTurnLocked(s, t.TurnID, TurnLost, steerUndeliveredText)
+}
+
+// pendingSteerMatchingLocked is the run's unseen steer when norm, a
+// normalized submit, is its text.
+func pendingSteerMatchingLocked(s *runState, norm string) *Turn {
+	i := turnIndexByID(s.record.Turns, s.pendingSteer)
+	if i < 0 {
+		return nil
+	}
+	if t := &s.record.Turns[i]; t.Outcome == "" && !t.Delivered && normalizePrompt(t.Text) == norm {
+		return t
+	}
+	return nil
+}
+
+// noteSubmittedLocked places t, a sent turn an id-less submit just
+// delivered. Tools open in an earlier turn are over, unless t is a steer
+// queued into the turn still running; one submitted with nothing running
+// is a turn of its own.
+func (d *Dispatcher) noteSubmittedLocked(s *runState, t *Turn) {
+	if t.Steer && t.SteerFate == "" {
+		if hasWorkingTurnLocked(s) {
+			return
+		}
+		t.SteerFate = steerDrained
+		d.recomputeStatusLocked(s, d.now())
+	}
+	s.record.OpenTools = nil
+}
+
+// settleSteersOnStopLocked resolves the steers riding the turns in into, on
+// the Stop that ends them. Folded ones close with that Stop's outcome and
+// text, before the turns they rode, so the turns' completions can name them
+// (see completionHeader). It returns the drained ones, which the caller
+// marks once those turns are closed: the session runs each next, as a turn
+// of its own.
+func (d *Dispatcher) settleSteersOnStopLocked(s *runState, event string, into []string, folds steerFolds, out TurnOutcome, text string) []string {
+	if event != "stop" {
+		return nil
+	}
+	var drained []string
+	for i := range s.record.Turns {
+		t := &s.record.Turns[i]
+		if !t.ridingSteer() || !slices.Contains(into, t.SteeredInto) {
+			continue
+		}
+		if folded, known := folds[t.TurnID]; known && !folded {
+			drained = append(drained, t.TurnID)
+			continue
+		}
+		t.SteerFate = steerFolded
+		d.closeTurnLocked(s, t.TurnID, out, text)
+	}
+	return drained
+}
+
+// drainSteersLocked marks steers the session runs as their own turns: they
+// work from here, and own the Stop that ends them.
+func (d *Dispatcher) drainSteersLocked(s *runState, ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	for _, id := range ids {
+		if i := turnIndexByID(s.record.Turns, id); i >= 0 && s.record.Turns[i].ridingSteer() {
+			s.record.Turns[i].SteerFate = steerDrained
+		}
+	}
+	old := s.record.Status
+	d.recomputeStatusLocked(s, d.now())
+	s.record.startActive(d.now())
+	if s.record.Status != old {
+		d.persistLocked(s, "status")
+	} else {
+		d.persistLocked(s, "")
+	}
+}
+
+// adoptSteerStopLocked binds key, a shell-hook Stop's id no submit
+// announced, to the steer it ends: a drained steer no id names yet (claude
+// fires no submit for a queued prompt it runs next), else a steer still
+// riding its turn. The latter means the turn it steered ended with no Stop
+// of its own, as an Escape does (claude then runs the queued steer next):
+// that turn closes interrupted, and the steer drains.
+func (d *Dispatcher) adoptSteerStopLocked(s *runState, key string) *Turn {
+	var riding *Turn
+	for i := range s.record.Turns {
+		t := &s.record.Turns[i]
+		if t.Steer && t.Outcome == "" && t.SteerFate == steerDrained && !t.isBound() {
+			d.bindKeyLocked(s, t.TurnID, key)
+			return t
+		}
+		if riding == nil && t.ridingSteer() {
+			riding = t
+		}
+	}
+	if riding == nil {
+		return nil
+	}
+	id, into := riding.TurnID, riding.SteeredInto
+	if turnByID(s.record, into).Outcome == "" {
+		d.closeTurnLocked(s, into, TurnInterrupted, fmt.Sprintf("interrupted: the steer sent into this turn (%s) ran as the next turn", id))
+	}
+	d.drainSteersLocked(s, []string{id})
+	d.bindKeyLocked(s, id, key)
+	return &s.record.Turns[turnIndexByID(s.record.Turns, id)]
+}
+
+// drainedSteerOfClosedKeyLocked is the drained steer a shell-hook Stop under
+// key, the closed id of the turn it steered, can only be: claude ran it next
+// under that turn's id.
+func drainedSteerOfClosedKeyLocked(s *runState, key string) *Turn {
+	if isBridgeKey(key) {
+		return nil
+	}
+	for i := range s.record.Turns {
+		t := &s.record.Turns[i]
+		if !t.Steer || t.Outcome != "" || t.SteerFate != steerDrained || t.isBound() {
+			continue
+		}
+		if into := turnIndexByID(s.record.Turns, t.SteeredInto); into >= 0 && s.record.Turns[into].hasKey(key) {
+			return t
+		}
+	}
+	return nil
 }

@@ -121,6 +121,9 @@ type Turn struct {
 	// that started it.
 	commandID string
 	submitted string
+	// steerAckDue is when an unseen steer the runtime handed over without
+	// an ack of its own (a paste) must have shown its submit by.
+	steerAckDue time.Time
 }
 
 // InvocationUsage keeps a native invocation's provisional/final accounting
