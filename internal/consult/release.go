@@ -47,7 +47,12 @@ func (d *Dispatcher) endWaitingTurnsForReleaseLocked(s *runState) {
 		if len(t.WaitText) == 0 {
 			t.Outcome, closing = TurnReleased, releasedNoResultText
 		}
-		if t.Steer && !t.working() {
+		switch into := turnByID(s.record, t.SteeredInto); {
+		case t.Steer && t.SteerFate == steerFolded && into.Outcome != "":
+			// It folded into a turn that just ended for the release: it
+			// resolves with that turn's result.
+			t.Outcome, t.Text, closing = into.Outcome, "", into.Text
+		case t.Steer && !t.working():
 			// A steer waited on nothing: it was never seen to run.
 			t.Outcome, closing = TurnReleased, endedSteerText(t.Text, "released while waiting on background work,")
 		}

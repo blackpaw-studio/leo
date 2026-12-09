@@ -235,13 +235,13 @@ func (d *Dispatcher) noteSubmittedLocked(s *runState, t *Turn) {
 	s.record.OpenTools = nil
 }
 
-// settleSteersOnStopLocked resolves the steers riding the turns in into, on
-// the Stop that ends them. Folded ones close with that Stop's outcome and
-// text, before the turns they rode, so the turns' completions can name them
-// (see completionHeader). It returns the drained ones, which the caller
-// marks once those turns are closed: the session runs each next, as a turn
-// of its own.
-func (d *Dispatcher) settleSteersOnStopLocked(s *runState, event string, into []string, folds steerFolds, out TurnOutcome, text string) []string {
+// settleSteersOnStopLocked places the steers riding the turns in into, on
+// a Stop of theirs. Folded ones are marked so: they close with the turn they
+// folded into, when it closes (a Stop may only pause it on background work;
+// see resolveFoldedSteersLocked). It returns the drained ones, which the
+// caller marks once those turns are closed: the session runs each next, as
+// a turn of its own.
+func (d *Dispatcher) settleSteersOnStopLocked(s *runState, event string, into []string, folds steerFolds) []string {
 	if event == "interrupt" {
 		// The turn ended early: a steer it never took went with it (the
 		// mod's submit resolves {drop}, whose report is then moot).
@@ -265,9 +265,20 @@ func (d *Dispatcher) settleSteersOnStopLocked(s *runState, event string, into []
 			continue
 		}
 		t.SteerFate = steerFolded
-		d.closeTurnLocked(s, t.TurnID, out, text)
 	}
 	return drained
+}
+
+// resolveFoldedSteersLocked closes the steers folded into turn into, which
+// just closed with outcome and text: they resolve with its final result.
+// The caller runs this before the turn's completion is recorded, so that
+// completion can name them (see completionHeader).
+func (d *Dispatcher) resolveFoldedSteersLocked(s *runState, into string, outcome TurnOutcome, text string) {
+	for i := range s.record.Turns {
+		if t := s.record.Turns[i]; t.Steer && t.Outcome == "" && t.SteerFate == steerFolded && t.SteeredInto == into {
+			d.closeTurnLocked(s, t.TurnID, outcome, text)
+		}
+	}
 }
 
 // drainSteersLocked marks steers the session runs as their own turns: they

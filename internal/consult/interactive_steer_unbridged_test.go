@@ -85,7 +85,7 @@ func isSteerPrompt(prompt string) bool { return strings.HasPrefix(prompt, "STEER
 func hookPayload(t *testing.T, row map[string]any, transcript string) HookReport {
 	t.Helper()
 	p := map[string]any{"hook_event_name": row["event"], "transcript_path": transcript}
-	for _, k := range []string{"session_id", "prompt_id", "prompt", "last_assistant_message", "tool_name"} {
+	for _, k := range []string{"session_id", "prompt_id", "prompt", "last_assistant_message", "tool_name", "background_tasks"} {
 		if v, ok := row[k]; ok {
 			p[k] = v
 		}

@@ -610,6 +610,7 @@ func (d *Dispatcher) closeTurnLocked(s *runState, id string, outcome TurnOutcome
 			t.Queued = false
 			d.dequeueSendLocked(s, id)
 		}
+		d.resolveFoldedSteersLocked(s, id, outcome, t.Text)
 		if s.armedTurn == id {
 			s.armedTurn = ""
 			s.armedUntil = time.Time{}

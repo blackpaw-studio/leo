@@ -376,7 +376,7 @@ func (d *Dispatcher) stopKeyedLocked(s *runState, key, event string, p map[strin
 	}
 	idx := turnIndexByID(s.record.Turns, t.TurnID)
 	into := t.TurnID
-	drained := d.settleSteersOnStopLocked(s, event, []string{into}, folds, out, text)
+	drained := d.settleSteersOnStopLocked(s, event, []string{into}, folds)
 	d.finishKeyedLocked(s, t, out, text, work)
 	d.drainSteersLocked(s, drained)
 	d.applyObservedEffortLocked(s, effortFromPayload(p), idx)
@@ -495,7 +495,7 @@ func (d *Dispatcher) stopUnkeyedLocked(s *runState, event string, p map[string]a
 	for _, t := range workingTurnsLocked(s) {
 		into = append(into, t.TurnID)
 	}
-	drained := d.settleSteersOnStopLocked(s, event, into, folds, out, text)
+	drained := d.settleSteersOnStopLocked(s, event, into, folds)
 	defer d.drainSteersLocked(s, drained)
 	if event == "stop" && hasWorkingTurnLocked(s) {
 		if w := withTrackedTasks(pendingWorkFromStop(p), s.record.BackgroundTasks); w != nil {
@@ -533,7 +533,7 @@ func (d *Dispatcher) stopOneLocked(s *runState, event string, p map[string]any, 
 		work = pendingWorkFromStop(p)
 	}
 	idx := turnIndexByID(s.record.Turns, target.TurnID)
-	drained := d.settleSteersOnStopLocked(s, event, []string{target.TurnID}, folds, out, text)
+	drained := d.settleSteersOnStopLocked(s, event, []string{target.TurnID}, folds)
 	d.finishKeyedLocked(s, target, out, text, work)
 	d.drainSteersLocked(s, drained)
 	d.applyObservedEffortLocked(s, effort, idx)
