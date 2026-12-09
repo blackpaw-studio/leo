@@ -10,6 +10,8 @@ import {
   parseCommand,
   REPORT_RETRY_DELAYS_MS,
   splitLines,
+  steerSubmitArgs,
+  supportsSteer,
   touchedEntry,
 } from '../hooks/protocol.js'
 
@@ -127,4 +129,31 @@ test('report shapes', () => {
   expect(ackReport('a', false, 'why')).toEqual({ type: 'ack', id: 'a', ok: false, error: 'why' })
   expect(eventReport('turn.start')).toEqual({ type: 'event', name: 'turn.start' })
   expect(eventReport('session.end', { reason: 'clear' })).toEqual({ type: 'event', name: 'session.end', reason: 'clear' })
+})
+
+test('parseCommand reads a steer, and rejects one without text', () => {
+  expect(parseCommand('{"id":"s","op":"steer","text":"also BANANA"}')).toEqual({
+    kind: 'command',
+    command: { id: 's', op: 'steer', text: 'also BANANA' },
+  })
+  expect(parseCommand('{"id":"s","op":"steer"}')).toEqual({ kind: 'invalid', id: 's', error: 'steer: text must be a non-empty string' })
+  expect(parseCommand('{"id":"s","op":"steer","text":""}')).toEqual({ kind: 'invalid', id: 's', error: 'steer: text must be a non-empty string' })
+})
+
+test('supportsSteer gates on the verified claude version', () => {
+  expect(supportsSteer('2.1.340')).toBe(true)
+  expect(supportsSteer('2.1.341')).toBe(true)
+  expect(supportsSteer('2.2.0')).toBe(true)
+  expect(supportsSteer('3.0.0')).toBe(true)
+  expect(supportsSteer('2.1.339')).toBe(false)
+  expect(supportsSteer('2.0.999')).toBe(false)
+  // A version the mod cannot read is not refused; the rejection check covers it.
+  expect(supportsSteer('dev')).toBe(true)
+  expect(supportsSteer(undefined)).toBe(true)
+})
+
+// The one place the steer's engine call is spelled: wait:false is what lets
+// the prompt into the running turn (the default waits for idle).
+test('steerSubmitArgs asks the engine not to wait for idle', () => {
+  expect(steerSubmitArgs('also BANANA')).toEqual({ text: 'also BANANA', wait: false })
 })

@@ -36,6 +36,9 @@ import {
   reportText,
   splitLines,
   REJECTED_REPORT_EXIT_CODE,
+  STEER_MIN_VERSION,
+  steerSubmitArgs,
+  supportsSteer,
   STALE_LAUNCH_EXIT_CODE,
   questionSummary,
   toolActivity,
@@ -80,7 +83,18 @@ const GUARD_FAILED = 'delegation guard failed, allowing: '
 
 // Ops whose engine call queues the work: the engine runs it even if this
 // module is hot-reloaded before the call returns.
-const HANDED_OFF_OPS = ['deliver', 'clear']
+const HANDED_OFF_OPS = ['deliver', 'clear', 'steer']
+
+// Ops that run at once, off the in-order command chain: an interrupt must
+// reach a turn that queued commands wait behind, and a steer is meant for the
+// turn running now, not the one after the queue.
+const UNCHAINED_OPS = ['interrupt', 'steer']
+
+// How many microtask yields a steer's submit gets to reject before it is
+// acked: an engine that refuses wait:false does so at the call, though a
+// rejection can take many promise hops to arrive. Microtasks only: a timer
+// would leave the ack waiting on a clock the mod does not own.
+const STEER_REJECT_TICKS = 2000
 
 // Bridge identity, read from the environment at session.start; null = disabled.
 let config = null
@@ -115,9 +129,16 @@ let turnStartWaiters = []
 // turn's next step (folded: no turn of its own) or the turn completes (it
 // runs as a turn of its own, next). Each entry has an id that survives the
 // entry being replaced, so what made it can forget it. See takeTurnOwner.
+// A steer is an entry like a deliver's ({ stamp, queuedOver, steer }): queued
+// over the running turn until that turn's next step folds it in, or the turn
+// completes and releases it to run as the next turn.
 let pendingSubmits = []
 let lastSubmitId = 0
 const MAX_OBSERVED_SUBMITS = 32
+
+// The steer command ids folded into each turn at one of its steps, kept
+// until that turn's complete reports them.
+let foldedSteers = []
 
 // Serial chains: reports keep per-process order; commands run one at a time;
 // store entry rewrites never interleave (an interrupt settles off the
@@ -287,10 +308,11 @@ async function readSessionUsage($) {
 // in the daemon, which a lost turn.complete would leave stuck busy.
 // tokens is the turn's own usage (TurnUsage) as the engine reported it;
 // pending is the background work its Stop hook left in flight, if any.
-async function turnCompleteReport($, e, tokens) {
+async function turnCompleteReport($, e, tokens, folded) {
   const fields = {
     event_id: eventId('turn.complete', e.turnId),
     turn_id: turnIdField(e.turnId),
+    folded: folded.length > 0 ? folded : undefined,
     message: reportText(e.answer),
     reason: e.isAborted === true ? 'aborted' : undefined,
     tokens: turnTokens(tokens),
@@ -389,6 +411,7 @@ function forgetSubmit(id) {
 // daemon's armed-binding fallback to place.
 function forgetAllSubmits() {
   pendingSubmits = []
+  foldedSteers = []
 }
 
 // An origin kind the daemon accepts as a report's origin, or undefined.
@@ -411,7 +434,19 @@ function noteObservedSubmit(e) {
 // The turn a step begins is the one prompts typed over it enter: they have
 // folded into it and start no turn of their own.
 function foldQueuedInto(turnId) {
+  const steers = pendingSubmits.filter((p) => p.steer === true && p.queuedOver !== undefined && p.queuedOver === turnId)
+  if (steers.length > 0) {
+    foldedSteers = [...foldedSteers, ...steers.map((p) => ({ turnId, commandId: p.stamp.commandId }))]
+  }
   pendingSubmits = pendingSubmits.filter((p) => p.queuedOver === undefined || p.queuedOver !== turnId)
+}
+
+// The steer ids that folded into turnId, taken (and forgotten) for its
+// turn.complete report.
+function takeFoldedSteers(turnId) {
+  const mine = foldedSteers.filter((f) => f.turnId === turnId)
+  foldedSteers = foldedSteers.filter((f) => f.turnId !== turnId)
+  return mine.map((f) => f.commandId)
 }
 
 // Prompts typed over a turn that completed without folding them run next, as
@@ -558,6 +593,59 @@ async function runDeliver($, command) {
   }
 }
 
+// A steer enters the running turn: $.prompt.submit({ wait: false }) lets the
+// prompt in after the tool calls under way, where a deliver's submit waits for
+// idle. The command acks once the submit has been *called*: its promise
+// settles only when the prompt enters the session, which can be the end of a
+// tool call (minutes) away, so that settling is not the ack. A call the
+// engine refuses at once (a claude without wait:false) acks as unsupported;
+// one that fails or is dropped after the ack is reported as steer.drop. The
+// entry stays tracked after a normal settle: a drained steer's submit
+// resolves just before its turn.start, which must still find the stamp (the
+// fold or that turn.start takes it).
+async function runSteer($, command) {
+  const version = (await $.session.version()).version
+  if (!supportsSteer(version)) {
+    return { ok: false, error: `unsupported: steering needs Claude Code ${STEER_MIN_VERSION} or newer (running ${version})` }
+  }
+  await markHandedOff($, command.id)
+  const id = ++lastSubmitId
+  pendingSubmits = [
+    ...pendingSubmits,
+    { id, stamp: { commandId: command.id, origin: 'plugin' }, queuedOver: turnIdField(runningTurn), steer: true },
+  ]
+  let outcome = null
+  let isAcked = false
+  const settle = (next) => {
+    outcome = next
+    if (next.why !== null) forgetSubmit(id)
+    // Past the ack, a failure can only be reported as an event.
+    if (next.why !== null && isAcked) reportSteerDrop($, command, next.why)
+  }
+  try {
+    Promise.resolve($.prompt.submit(steerSubmitArgs(command.text))).then(
+      (result) => settle({ why: result && typeof result.drop === 'string' ? result.drop : null, isRejected: false }),
+      (err) => settle({ why: errorText(err), isRejected: true }),
+    )
+  } catch (err) {
+    forgetSubmit(id)
+    return { ok: false, error: 'unsupported: ' + errorText(err) }
+  }
+  for (let tick = 0; tick < STEER_REJECT_TICKS && outcome === null; tick++) await Promise.resolve()
+  if (outcome !== null && outcome.why !== null) {
+    return { ok: false, error: outcome.isRejected ? 'unsupported: ' + outcome.why : outcome.why }
+  }
+  isAcked = true
+  return { ok: true }
+}
+
+// Tells the daemon an acked steer's submit was dropped or failed.
+function reportSteerDrop($, command, why) {
+  if (!isBridging()) return
+  const fields = { event_id: eventId('steer.drop', command.id), command_id: command.id, message: reportText(why) }
+  enqueueReport($, () => eventReport('steer.drop', defined(fields)))
+}
+
 async function runCompact($, command) {
   const args = command.instructions === undefined ? undefined : { instructions: command.instructions }
   let lastError = null
@@ -622,6 +710,7 @@ async function execute($, command) {
     if (command.op === 'compact') return await runCompact($, command)
     if (command.op === 'clear') return await runClear($, command)
     if (command.op === 'interrupt') return await runInterrupt($)
+    if (command.op === 'steer') return await runSteer($, command)
     return { ok: false, error: 'unknown op: ' + command.op }
   } catch (err) {
     return { ok: false, error: errorText(err) }
@@ -646,19 +735,19 @@ async function handleCommand($, command) {
   enqueueReport($, () => ackReport(command.id, result.ok, result.error))
 }
 
-// deliver/compact/clear run strictly in order on commandChain; interrupt runs
-// at once so it can abort a turn that queued commands are waiting behind.
+// deliver/compact/clear run strictly in order on commandChain; interrupt and
+// steer run at once (see UNCHAINED_OPS).
 function enqueueCommand($, command) {
   if (pendingIds.has(command.id)) return
   pendingIds = new Set([...pendingIds, command.id])
   const run = () => handleCommand($, command)
-  const started = command.op === 'interrupt' ? run() : commandChain.then(run)
+  const started = UNCHAINED_OPS.includes(command.op) ? run() : commandChain.then(run)
   const finished = started
     .catch((err) => $.ui.log('command ' + command.id + ' failed: ' + errorText(err)))
     .then(() => {
       pendingIds = new Set([...pendingIds].filter((id) => id !== command.id))
     })
-  if (command.op !== 'interrupt') commandChain = finished
+  if (!UNCHAINED_OPS.includes(command.op)) commandChain = finished
 }
 
 function receiveLine($, line, epoch) {
@@ -1006,6 +1095,7 @@ export function register(on) {
   on('turn.complete', async ($, e, next) => {
     if (e.agentId) return next(e)
     markIdle()
+    const folded = takeFoldedSteers(e.turnId)
     releaseQueuedAfter(e.turnId)
     if (!isBridging()) return next(e)
     clearAttention($)
@@ -1018,7 +1108,7 @@ export function register(on) {
       }
     })
     enqueueReport($, async () => {
-      return turnCompleteReport($, e, await settled)
+      return turnCompleteReport($, e, await settled, folded)
     })
     touchEntry($)
     try {
