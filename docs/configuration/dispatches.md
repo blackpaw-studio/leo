@@ -614,16 +614,55 @@ Interactive statuses are `queued`, `running`, `needs_input`, `waiting`,
 `interrupted`, `lost`, and `rejected`. A user submission opens a free user
 turn and marks the record `steered: true`; orchestrator turns consume a
 concurrency slot until they settle. Slots are per orchestrator turn, so idle
-sessions and user turns are free.
+sessions and user turns are free. A steer turn (`steer: true`, with
+`steered_into` and, once claude took it, `steer_fate` `folded` or `drained`)
+holds no slot of its own; a `running` claude run accepts one.
 
 Use `leo_send_dispatch {id, message}` or `leo dispatch send <id> <message>`
-only while the run is `idle`. A send returns `{turn_id, delivered, queued}`; `delivered`
+while the run is `idle` for a follow-up, or while it is `running` to steer it
+(see [Steering a running turn](#steering-a-running-turn)). A send returns
+`{turn_id, delivered, queued, steered_into}`; `delivered`
 is usually `false` at that moment because the harness acknowledges the paste
 asynchronously through its prompt-submit hook, so never re-send on that alone:
-wait on the turn id and trust its outcome. A send is
+wait on the turn id and trust its outcome. A follow-up is
 rejected if the composer is busy or unknown, pasting
-fails, the body contains disallowed control characters, or the run is not
-idle.
+fails, the body contains disallowed control characters, or the run is
+`needs_input`, `waiting`, queued for a slot, or being released.
+
+### Steering a running turn
+
+A send to a `running` claude interactive dispatch is a *steer*: the message
+reaches the subagent during its current turn instead of waiting for it to end.
+It opens no harness turn and takes no slot; it rides the running turn's. The
+call returns the steer's own turn id (`d-…#K`, for `leo_wait` and
+notifications as usual) and `steered_into`, the turn it went into. It is
+framed exactly as a follow-up is.
+
+- **Delivery.** Over the leo-bridge mod the steer is the mod's `steer`
+  command (`$.prompt.submit` with `wait: false`): no composer, no paste, and a
+  human draft in the composer is untouched. Without the bridge it is pasted
+  into the running claude's composer, which claude queues; a draft in the
+  composer refuses it (transient: wait and retry).
+- **Acknowledgement.** The steer is *delivered* once the mod acks that it
+  submitted it, or (pasted) once claude's prompt-submit hook for its text is
+  seen. Missing that window resolves it `lost` ("not delivered: safe to
+  retry"); a bridged steer the mod never acked is withdrawn, never left
+  queued. Never re-send on `delivered` alone.
+- **Resolution.** *Folded*: claude saw it at a tool boundary of the running
+  turn N, so it resolves with N's result. The caller gets one notification,
+  N's, whose header ends `· covers steer d-…#K`; `leo_wait` on the steer id
+  still returns. *Drained*: turn N ended before a tool boundary, so claude
+  runs the steer as the next turn, and it resolves (and notifies) with that
+  turn's result. An Escape with a pasted steer queued interrupts N and drains
+  the steer the same way. *Dropped*: a bridged turn that is aborted, or a
+  submit the mod reports dropped, resolves the steer `interrupted`.
+- **Limits.** One unseen steer per run: a second one before the first is
+  delivered is refused ("a steer is already pending; wait and retry"). A run
+  that reads `running` only because a sent turn has yet to start refuses as
+  before ("dispatch is running"). A steer is leo's send, not human typing, so
+  it never marks the record `steered`. A run that ends, or is released, with a
+  steer not yet a turn of its own resolves it like an unsent follow-up, with
+  a "may not have run" notice; so does a daemon restart that adopts the run.
 
 When every slot is busy a follow-up is not rejected: it queues
 (`queued: true`, and the turn carries `queued` until it starts) and the turn
@@ -782,6 +821,13 @@ a human submit inside that window can claim the send. Claude also fires a
 prompt queued into a running turn under that running turn's id and gives the
 queued turn its own id only on its Stop, so without the bridge a human-queued
 prompt that runs as its own turn after the Stop is not tracked as a turn.
+Steering is claude-only: a send to a running codex, pi, antigravity or
+headless dispatch is refused ("steering is not supported for …"), and a
+bridged claude whose version rejects `wait: false` refuses it as unsupported.
+An unbridged steer's fold is read from the session transcript at the turn's
+Stop; a transcript that cannot say resolves the steer with that Stop. While a
+bridged run's mod is reconnecting, a steer is refused as transient (its paste
+could not be acknowledged).
 Also, opencode is unsupported; hook reports are accepted even if forged.
 
 An orchestrator flow looks like this:
