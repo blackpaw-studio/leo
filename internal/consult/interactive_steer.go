@@ -182,9 +182,13 @@ func (d *Dispatcher) deliverSteer(ctx context.Context, s *runState, turnID, stee
 		}
 	}
 	if acked && turnByID(s.record, turnID).Outcome == "" {
-		// The runtime saw the steer taken: it rides the turn it steered.
+		// The runtime saw the steer taken: it rides the turn it steered,
+		// unless that turn already closed without placing it.
 		if t := d.deliverTurnLocked(s, turnID, ""); t != nil {
 			d.persistTurnLocked(s, *t)
+			if t.ridingSteer() && turnByID(s.record, t.SteeredInto).Outcome != "" {
+				d.loseOrphanedSteerLocked(s, *t)
+			}
 		}
 	}
 	result.Delivered = turnByID(s.record, turnID).Delivered
@@ -254,10 +258,19 @@ func (d *Dispatcher) settleSteersOnStopLocked(s *runState, event string, into []
 	var drained []string
 	for i := range s.record.Turns {
 		t := &s.record.Turns[i]
-		if !t.ridingSteer() || !slices.Contains(into, t.SteeredInto) {
+		if !t.Steer || t.Outcome != "" || t.SteerFate != "" || !slices.Contains(into, t.SteeredInto) {
 			continue
 		}
-		if folded, known := folds[t.TurnID]; known && !folded {
+		folded, known := folds[t.TurnID]
+		if !t.Delivered {
+			// Unseen until now; a turn that names it folded took it (its
+			// ack is still on the way).
+			if !known || !folded {
+				continue
+			}
+			d.deliverTurnLocked(s, t.TurnID, "")
+		}
+		if known && !folded {
 			// It runs a whole turn next: it takes the slot of the turn
 			// it steered before that turn's close frees it.
 			d.moveSlotToSteerLocked(s, t)
@@ -266,19 +279,36 @@ func (d *Dispatcher) settleSteersOnStopLocked(s *runState, event string, into []
 		}
 		t.SteerFate = steerFolded
 	}
+	s.drainingSteers = append(s.drainingSteers, drained...)
 	return drained
 }
 
-// resolveFoldedSteersLocked closes the steers folded into turn into, which
-// just closed with outcome and text: they resolve with its final result.
-// The caller runs this before the turn's completion is recorded, so that
-// completion can name them (see completionHeader).
-func (d *Dispatcher) resolveFoldedSteersLocked(s *runState, into string, outcome TurnOutcome, text string) {
+// resolveSteersOfLocked closes the steers left on turn into, which just
+// closed with outcome and text, by whatever path. Folded ones resolve with
+// its final result; the caller runs this before the turn's completion is
+// recorded, so that completion can name them (see completionHeader). One
+// still riding it, never seen to fold or drain, would otherwise hold the run
+// running for good: it resolves lost, as may have run. A drained steer is a
+// turn of its own, and an unseen one still has its ack window.
+func (d *Dispatcher) resolveSteersOfLocked(s *runState, into string, outcome TurnOutcome, text string) {
 	for i := range s.record.Turns {
-		if t := s.record.Turns[i]; t.Steer && t.Outcome == "" && t.SteerFate == steerFolded && t.SteeredInto == into {
+		t := s.record.Turns[i]
+		if !t.Steer || t.Outcome != "" || t.SteeredInto != into || slices.Contains(s.drainingSteers, t.TurnID) {
+			continue
+		}
+		switch {
+		case t.SteerFate == steerFolded:
 			d.closeTurnLocked(s, t.TurnID, outcome, text)
+		case t.ridingSteer():
+			d.loseOrphanedSteerLocked(s, t)
 		}
 	}
+}
+
+// loseOrphanedSteerLocked resolves t, a steer riding a turn that closed
+// without placing it, lost: it may still have run.
+func (d *Dispatcher) loseOrphanedSteerLocked(s *runState, t Turn) {
+	d.closeTurnLocked(s, t.TurnID, TurnLost, endedSteerText(t.Text, fmt.Sprintf("the turn it steered (%s) ended", t.SteeredInto)))
 }
 
 // drainSteersLocked marks steers the session runs as their own turns: they
@@ -287,6 +317,7 @@ func (d *Dispatcher) drainSteersLocked(s *runState, ids []string) {
 	if len(ids) == 0 {
 		return
 	}
+	s.drainingSteers = slices.DeleteFunc(s.drainingSteers, func(id string) bool { return slices.Contains(ids, id) })
 	for _, id := range ids {
 		if i := turnIndexByID(s.record.Turns, id); i >= 0 && s.record.Turns[i].ridingSteer() {
 			d.markDrainedLocked(s, &s.record.Turns[i])
@@ -324,7 +355,9 @@ func (d *Dispatcher) adoptSteerStopLocked(s *runState, key string) *Turn {
 		return nil
 	}
 	id, into := riding.TurnID, riding.SteeredInto
-	d.moveSlotToSteerLocked(s, riding)
+	// Drained before the turn it steered closes, so that close does not
+	// take it for orphaned.
+	d.markDrainedLocked(s, riding)
 	if turnByID(s.record, into).Outcome == "" {
 		d.closeTurnLocked(s, into, TurnInterrupted, fmt.Sprintf("interrupted: the steer sent into this turn (%s) ran as the next turn", id))
 	}
@@ -394,7 +427,8 @@ func bridgeSteerFoldsLocked(s *runState, p map[string]any) steerFolds {
 	listed, _ := p["folded_command_ids"].([]any)
 	folds := steerFolds{}
 	for _, t := range s.record.Turns {
-		if !t.ridingSteer() {
+		// Unseen ones too: a turn.complete can beat the steer's ack.
+		if !t.Steer || t.Outcome != "" || t.SteerFate != "" || t.commandID == "" {
 			continue
 		}
 		folds[t.TurnID] = slices.ContainsFunc(listed, func(v any) bool { id, _ := v.(string); return id != "" && id == t.commandID })

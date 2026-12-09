@@ -238,6 +238,10 @@ type runState struct {
 	// pendingSteer is the turn id of the run's steer that its session has
 	// not been seen to take: at most one at a time (see sendSteerLocked).
 	pendingSteer string
+	// drainingSteers are the steers a Stop found drained, from that Stop
+	// until drainSteersLocked marks them once the turn they steered has
+	// closed: that close must not resolve them as orphaned.
+	drainingSteers []string
 	// agyInterrupted is set when the sweep closed an agy turn from its
 	// screen, until agy submits again (see dropLateAgyStopLocked).
 	agyInterrupted bool
