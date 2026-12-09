@@ -83,8 +83,12 @@ func TestSendGateMatrix(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("send error = %v, want it to contain %q", err, want)
 			}
-			if len(rt.steers()) != 0 || len(rt.injected) != 0 {
-				t.Fatalf("a refused send reached the pane: steers %v, injected %v", rt.steers(), rt.injected)
+			// The run's own opening prompt may still be on its way in.
+			rt.mu.Lock()
+			injected := strings.Join(rt.injected, "\n")
+			rt.mu.Unlock()
+			if len(rt.steers()) != 0 || strings.Contains(injected, "go left") {
+				t.Fatalf("a refused send reached the pane: steers %v, injected %q", rt.steers(), injected)
 			}
 		}
 	}
@@ -140,8 +144,11 @@ func TestSendGateIdleIsAFollowUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec, _ := d.Get(id)
-	if res.SteeredInto != "" || turnByID(rec, res.TurnID).Steer || len(rt.steers()) != 0 || len(rt.injected) != 1 {
-		t.Fatalf("idle send = %+v, steers %v, injected %v; want an ordinary follow-up", res, rt.steers(), rt.injected)
+	rt.mu.Lock()
+	injected := append([]string(nil), rt.injected...)
+	rt.mu.Unlock()
+	if res.SteeredInto != "" || turnByID(rec, res.TurnID).Steer || len(rt.steers()) != 0 || len(injected) == 0 || !strings.Contains(injected[len(injected)-1], "next") {
+		t.Fatalf("idle send = %+v, steers %v, injected %v; want an ordinary follow-up", res, rt.steers(), injected)
 	}
 }
 
