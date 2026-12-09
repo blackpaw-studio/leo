@@ -47,6 +47,10 @@ func (d *Dispatcher) endWaitingTurnsForReleaseLocked(s *runState) {
 		if len(t.WaitText) == 0 {
 			t.Outcome, closing = TurnReleased, releasedNoResultText
 		}
+		if t.Steer && !t.Delivered {
+			// A steer waited on nothing: it was never seen to run.
+			t.Outcome, closing = TurnReleased, endedSteerText(t.Text, "released while waiting on background work,")
+		}
 		t.mergeWaitText(closing)
 		t.Pending, t.PendingTaskIDs = nil, nil
 		t.EndedAt = boundary
@@ -60,6 +64,9 @@ func (d *Dispatcher) endWaitingTurnsForReleaseLocked(s *runState) {
 		}
 		if s.armedTurn == t.TurnID {
 			s.armedTurn, s.armedUntil = "", time.Time{}
+		}
+		if s.pendingSteer == t.TurnID {
+			s.pendingSteer = ""
 		}
 		d.recordTurnNoticeLocked(s, t.TurnID, turnNotificationStatus(s.record, t.TurnID), true)
 		d.persistTurnLocked(s, *t)

@@ -71,7 +71,14 @@ type Turn struct {
 	SlotHeld  bool       `json:"slot_held"`
 	// Queued marks an orchestrator follow-up accepted while every slot was
 	// busy: it is open but has not been sent to the pane yet.
-	Queued        bool        `json:"queued,omitempty"`
+	Queued bool `json:"queued,omitempty"`
+	// Steer marks a message sent into the turn already running (see
+	// SteeredInto) rather than as a follow-up of its own: it opens no
+	// harness turn and holds no slot, and resolves with the Stop that
+	// covered it.
+	Steer bool `json:"steer,omitempty"`
+	// SteeredInto is the turn a steer was sent into.
+	SteeredInto   string      `json:"steered_into,omitempty"`
 	Outcome       TurnOutcome `json:"outcome,omitempty"`
 	Status        Status      `json:"status,omitempty"`
 	Error         string      `json:"error,omitempty"`

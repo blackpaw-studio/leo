@@ -138,6 +138,9 @@ type SendResult struct {
 	// Queued reports a follow-up accepted while every slot was busy: it is
 	// sent when its turn in line comes.
 	Queued bool `json:"queued,omitempty"`
+	// SteeredInto names the running turn a steer was sent into; set only for
+	// a steer, whose TurnID is its own.
+	SteeredInto string `json:"steered_into,omitempty"`
 }
 type pendingClose struct {
 	outcome TurnOutcome
@@ -559,13 +562,17 @@ func (d *Dispatcher) appendTurnLocked(s *runState, source TurnSource, text strin
 	return t
 }
 
+// newTurnLocked is the next turn of s, not yet appended.
+func (d *Dispatcher) newTurnLocked(s *runState, source TurnSource, text string, held bool) Turn {
+	return Turn{TurnID: fmt.Sprintf("%s#%d", s.record.ID, len(s.record.Turns)+1), Source: source, StartedAt: d.now(), Text: text, SlotHeld: held, ObservedEffort: s.record.ObservedEffort}
+}
+
 // buildTurnLocked appends the turn and updates run status without touching
 // the pane.
 func (d *Dispatcher) buildTurnLocked(s *runState, source TurnSource, text string, held bool) *Turn {
 	// The mod reports effort only when it changes: a turn starts at the
 	// run's last observed one.
-	t := Turn{TurnID: fmt.Sprintf("%s#%d", s.record.ID, len(s.record.Turns)+1), Source: source, StartedAt: d.now(), Text: text, SlotHeld: held, ObservedEffort: s.record.ObservedEffort}
-	s.record.Turns = append(s.record.Turns, t)
+	s.record.Turns = append(s.record.Turns, d.newTurnLocked(s, source, text, held))
 	d.recomputeStatusLocked(s, d.now())
 	if source == TurnSourceUser {
 		s.record.startActive(d.now())
@@ -606,6 +613,9 @@ func (d *Dispatcher) closeTurnLocked(s *runState, id string, outcome TurnOutcome
 		if s.armedTurn == id {
 			s.armedTurn = ""
 			s.armedUntil = time.Time{}
+		}
+		if s.pendingSteer == id {
+			s.pendingSteer = ""
 		}
 		if !s.record.Status.Terminal() && s.record.Status != StatusSettling {
 			d.recomputeStatusLocked(s, boundary)
@@ -687,7 +697,8 @@ func (d *Dispatcher) interactiveStatusLocked(s *runState, boundary time.Time) St
 			waiting = true
 		case t.Source == TurnSourceUser || t.Delivered:
 			return StatusRunning
-		case !t.SlotHeld:
+		case !t.SlotHeld && !t.Steer:
+			// A steer holds no slot of its own: it rides the running turn's.
 			unadmitted = true
 		}
 	}
@@ -709,7 +720,9 @@ func (d *Dispatcher) interactiveStatusLocked(s *runState, boundary time.Time) St
 func startPendingLocked(s *runState) bool {
 	open := false
 	for _, t := range s.record.Turns {
-		if t.Outcome != "" {
+		if t.Outcome != "" || (t.Steer && !t.Delivered) {
+			// An unseen steer is no sent turn awaiting its start: nothing
+			// is injected into the pane on its account.
 			continue
 		}
 		if t.Pending != nil || t.Source == TurnSourceUser || t.Delivered {
@@ -805,14 +818,17 @@ func (d *Dispatcher) sendInteractive(ctx context.Context, cfg *config.Config, id
 		d.mu.Unlock()
 		return SendResult{}, fmt.Errorf("dispatch is waiting on background work (%s), which may never wake it; leo_wait on it, or leo_release or leo_cancel it", pending)
 	}
-	if s.record.Status != StatusIdle {
-		st := s.record.Status
-		d.mu.Unlock()
-		return SendResult{}, fmt.Errorf("dispatch is %s", st)
-	}
 	if s.releasing {
 		d.mu.Unlock()
 		return SendResult{}, errors.New("dispatch is being released")
+	}
+	switch st := s.record.Status; st {
+	case StatusIdle:
+	case StatusRunning:
+		return d.sendSteerLocked(ctx, s, message)
+	default:
+		d.mu.Unlock()
+		return SendResult{}, fmt.Errorf("dispatch is %s", st)
 	}
 	if f, ok := d.interactiveRuntime.(messageFramer); ok {
 		// Record what the pane will receive: its submit echoes that text,
@@ -1094,6 +1110,9 @@ func (d *Dispatcher) deliverTurnLocked(s *runState, turnID, harnessTurnID string
 			s.record.Turns[i].HarnessTurnID = harnessTurnID
 			s.armedTurn = ""
 			s.armedUntil = time.Time{}
+			if s.pendingSteer == turnID {
+				s.pendingSteer = ""
+			}
 			d.recomputeStatusLocked(s, d.now())
 			s.record.startActive(d.now())
 			return &s.record.Turns[i]
@@ -1161,8 +1180,10 @@ func (d *Dispatcher) closeWorkingLocked(s *runState, o TurnOutcome, text string)
 	}
 	// A queued follow-up was never sent, so no Stop can be its own.
 	for i := range s.record.Turns {
-		if s.record.Turns[i].Outcome == "" && !s.record.Turns[i].Queued {
-			d.closeTurnLocked(s, s.record.Turns[i].TurnID, o, text)
+		// An unseen steer is no Stop's own either: it resolves with the Stop
+		// that covers it, or when the run ends.
+		if t := s.record.Turns[i]; t.Outcome == "" && !t.Queued && !t.Steer {
+			d.closeTurnLocked(s, t.TurnID, o, text)
 			return
 		}
 	}
@@ -1354,6 +1375,9 @@ const undeliveredPreviewRunes = 200
 func endedTurnText(id string, t Turn) string {
 	if t.Source != TurnSourceOrchestrator || t.Delivered {
 		return ""
+	}
+	if t.Steer {
+		return endedSteerText(t.Text, "dispatch "+id+" ended")
 	}
 	if t.Queued {
 		return fmt.Sprintf("dispatch %s ended before a concurrency slot freed, so this queued follow-up was never sent.", id)

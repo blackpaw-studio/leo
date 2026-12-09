@@ -1,0 +1,15 @@
+{"kind": "meta", "scenario": "escape-queued", "claude": "2.1.340"}
+{"kind": "hook", "ms": 0, "event": "UserPromptSubmit", "session_id": "SESSION", "transcript_path": "/home/user/.claude/projects/proj/SESSION.jsonl", "prompt_id": "prompt-1", "prompt": "Run `sleep 20` in bash three times, one call each, sequentially, then say DONE.", "permission_mode": "bypassPermissions"}
+{"kind": "hook", "ms": 1002, "event": "PreToolUse", "session_id": "SESSION", "transcript_path": "/home/user/.claude/projects/proj/SESSION.jsonl", "prompt_id": "prompt-1", "tool_name": "Bash", "permission_mode": "bypassPermissions"}
+{"kind": "hook", "ms": 5697, "event": "UserPromptSubmit", "session_id": "SESSION", "transcript_path": "/home/user/.claude/projects/proj/SESSION.jsonl", "prompt_id": "prompt-1", "prompt": "STEER-D: also say CHERRY before DONE.", "permission_mode": "bypassPermissions"}
+{"kind": "hook", "ms": 12329, "event": "Stop", "session_id": "SESSION", "transcript_path": "/home/user/.claude/projects/proj/SESSION.jsonl", "prompt_id": "prompt-2", "last_assistant_message": "I haven't run the sleeps. Your first `sleep 20` was declined, so I stopped instead of retrying it. Your new note says to add CHERRY before DONE, but it doesn't say whether you want the three sleeps to run now. Should I run them, one call at a time, and then reply \"CHERRY\" followed by \"DONE\"?", "stop_hook_active": false, "permission_mode": "bypassPermissions"}
+{"type": "user", "text": "Run `sleep 20` in bash three times, one call each, sequentially, then say DONE.", "promptId": "prompt-1", "kind": "transcript"}
+{"type": "assistant", "text": "", "kind": "transcript"}
+{"type": "assistant", "text": "[tool_use Bash]", "kind": "transcript"}
+{"type": "queue-operation", "operation": "enqueue", "content": "STEER-D: also say CHERRY before DONE.", "kind": "transcript"}
+{"type": "queue-operation", "operation": "dequeue", "kind": "transcript"}
+{"type": "user", "text": "[tool_result]", "promptId": "prompt-2", "kind": "transcript"}
+{"type": "user", "text": "[Request interrupted by user for tool use]", "promptId": "prompt-2", "kind": "transcript"}
+{"type": "user", "text": "STEER-D: also say CHERRY before DONE.", "promptId": "prompt-2", "kind": "transcript"}
+{"type": "assistant", "text": "", "kind": "transcript"}
+{"type": "assistant", "text": "I haven't run the sleeps. Your first `sleep 20` was declined, so I stopped instead of retrying it. Your new note says to add CHERRY before DONE, but it doesn't say whether you want the three sleeps to run now. Should I run them, one call at a time, and then reply \"CHERRY\" followed by \"DONE\"?", "kind": "transcript"}

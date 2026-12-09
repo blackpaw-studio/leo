@@ -235,6 +235,9 @@ type runState struct {
 	// awaitingSlot marks an interactive run accepted while the limiter was
 	// full: it has no pane until launchWhenSlotFree claims a slot.
 	awaitingSlot bool
+	// pendingSteer is the turn id of the run's steer that its session has
+	// not been seen to take: at most one at a time (see sendSteerLocked).
+	pendingSteer string
 	// agyInterrupted is set when the sweep closed an agy turn from its
 	// screen, until agy submits again (see dropLateAgyStopLocked).
 	agyInterrupted bool

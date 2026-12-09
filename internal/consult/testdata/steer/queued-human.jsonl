@@ -1,0 +1,26 @@
+{"kind": "meta", "scenario": "queued-human", "claude": "2.1.340"}
+{"kind": "hook", "ms": 0, "event": "UserPromptSubmit", "session_id": "SESSION", "transcript_path": "/home/user/.claude/projects/proj/SESSION.jsonl", "prompt_id": "prompt-1", "prompt": "Run `sleep 12` in bash three times, one call each, sequentially, then say DONE.", "permission_mode": "bypassPermissions"}
+{"kind": "hook", "ms": 943, "event": "PreToolUse", "session_id": "SESSION", "transcript_path": "/home/user/.claude/projects/proj/SESSION.jsonl", "prompt_id": "prompt-1", "tool_name": "Bash", "permission_mode": "bypassPermissions"}
+{"kind": "hook", "ms": 5830, "event": "UserPromptSubmit", "session_id": "SESSION", "transcript_path": "/home/user/.claude/projects/proj/SESSION.jsonl", "prompt_id": "prompt-1", "prompt": "HUMAN-Q: also say APPLE before DONE.", "permission_mode": "bypassPermissions"}
+{"kind": "hook", "ms": 9687, "event": "UserPromptSubmit", "session_id": "SESSION", "transcript_path": "/home/user/.claude/projects/proj/SESSION.jsonl", "prompt_id": "prompt-1", "prompt": "STEER-C: also say PLUM before DONE.", "permission_mode": "bypassPermissions"}
+{"kind": "hook", "ms": 13475, "event": "PostToolUse", "session_id": "SESSION", "transcript_path": "/home/user/.claude/projects/proj/SESSION.jsonl", "prompt_id": "prompt-1", "tool_name": "Bash", "permission_mode": "bypassPermissions"}
+{"kind": "hook", "ms": 14610, "event": "PreToolUse", "session_id": "SESSION", "transcript_path": "/home/user/.claude/projects/proj/SESSION.jsonl", "prompt_id": "prompt-1", "tool_name": "Bash", "permission_mode": "bypassPermissions"}
+{"kind": "hook", "ms": 26733, "event": "PostToolUse", "session_id": "SESSION", "transcript_path": "/home/user/.claude/projects/proj/SESSION.jsonl", "prompt_id": "prompt-1", "tool_name": "Bash", "permission_mode": "bypassPermissions"}
+{"kind": "hook", "ms": 27448, "event": "PreToolUse", "session_id": "SESSION", "transcript_path": "/home/user/.claude/projects/proj/SESSION.jsonl", "prompt_id": "prompt-1", "tool_name": "Bash", "permission_mode": "bypassPermissions"}
+{"kind": "hook", "ms": 39576, "event": "PostToolUse", "session_id": "SESSION", "transcript_path": "/home/user/.claude/projects/proj/SESSION.jsonl", "prompt_id": "prompt-1", "tool_name": "Bash", "permission_mode": "bypassPermissions"}
+{"kind": "hook", "ms": 40643, "event": "Stop", "session_id": "SESSION", "transcript_path": "/home/user/.claude/projects/proj/SESSION.jsonl", "prompt_id": "prompt-1", "last_assistant_message": "APPLE\nPLUM\nDONE", "stop_hook_active": false, "permission_mode": "bypassPermissions"}
+{"type": "user", "text": "Run `sleep 12` in bash three times, one call each, sequentially, then say DONE.", "promptId": "prompt-1", "kind": "transcript"}
+{"type": "assistant", "text": "[tool_use Bash]", "kind": "transcript"}
+{"type": "queue-operation", "operation": "enqueue", "content": "HUMAN-Q: also say APPLE before DONE.", "kind": "transcript"}
+{"type": "queue-operation", "operation": "enqueue", "content": "STEER-C: also say PLUM before DONE.", "kind": "transcript"}
+{"type": "queue-operation", "operation": "remove", "content": "HUMAN-Q: also say APPLE before DONE.", "reason": "absorbed_mid_turn", "kind": "transcript"}
+{"type": "queue-operation", "operation": "remove", "content": "STEER-C: also say PLUM before DONE.", "reason": "absorbed_mid_turn", "kind": "transcript"}
+{"type": "user", "text": "[tool_result]", "promptId": "prompt-1", "kind": "transcript"}
+{"type": "attachment", "attachment": {"type": "queued_command", "prompt": "HUMAN-Q: also say APPLE before DONE."}, "kind": "transcript"}
+{"type": "attachment", "attachment": {"type": "queued_command", "prompt": "STEER-C: also say PLUM before DONE."}, "kind": "transcript"}
+{"type": "assistant", "text": "", "kind": "transcript"}
+{"type": "assistant", "text": "[tool_use Bash]", "kind": "transcript"}
+{"type": "user", "text": "[tool_result]", "promptId": "prompt-1", "kind": "transcript"}
+{"type": "assistant", "text": "[tool_use Bash]", "kind": "transcript"}
+{"type": "user", "text": "[tool_result]", "promptId": "prompt-1", "kind": "transcript"}
+{"type": "assistant", "text": "APPLE\nPLUM\nDONE", "kind": "transcript"}
