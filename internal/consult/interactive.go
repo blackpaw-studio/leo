@@ -1114,7 +1114,7 @@ func (d *Dispatcher) deliverTurnLocked(s *runState, turnID, harnessTurnID string
 			if s.record.Turns[i].Steer && harnessTurnID != "" {
 				// Its submit started a harness turn of its own: the session
 				// runs the steer as its own turn, not inside another.
-				s.record.Turns[i].SteerFate = steerDrained
+				d.markDrainedLocked(s, &s.record.Turns[i])
 			}
 			s.armedTurn = ""
 			s.armedUntil = time.Time{}
@@ -1264,7 +1264,7 @@ func (d *Dispatcher) confirmArmedLocked(s *runState) {
 			if delivered := d.deliverTurnLocked(s, t.TurnID, ""); delivered != nil {
 				if delivered.Steer {
 					// Nothing was working: it ran as its own turn.
-					delivered.SteerFate = steerDrained
+					d.markDrainedLocked(s, delivered)
 				}
 				d.persistTurnLocked(s, *delivered)
 			}

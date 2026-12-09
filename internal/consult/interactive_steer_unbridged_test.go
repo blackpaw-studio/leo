@@ -195,12 +195,19 @@ func TestSteerUnbridgedDrainedResolvesWithSecondStop(t *testing.T) {
 	if steer := turnByID(rec, r.steerID); steer.Outcome != "" || steer.SteerFate != steerDrained || rec.Status != StatusRunning {
 		t.Fatalf("after Stop #1: steer %+v, status %s; want it open and drained, the run running", steer, rec.Status)
 	}
+	// The drained steer runs a whole turn: it holds the slot turn #1 held.
+	if got := r.d.slots.InUse(); got != 1 || !turnByID(rec, r.steerID).SlotHeld {
+		t.Fatalf("slots in use = %d, steer slot held %v; want the drained steer holding #1's slot", got, turnByID(rec, r.steerID).SlotHeld)
+	}
 	r.play(t, fx.hooks[firstStop+1:], path)
 	rec = r.record(t)
 	wantTurn(t, rec, r.steerID, TurnFinished, r.stops[1])
 	wantTurn(t, rec, r.id+"#1", TurnFinished, r.stops[0])
 	if rec.Status != StatusIdle || len(rec.Turns) != 2 {
 		t.Fatalf("status %s, %d turns; want idle with no turn opened for the drained Stop", rec.Status, len(rec.Turns))
+	}
+	if got := r.d.slots.InUse(); got != 0 {
+		t.Fatalf("slots in use = %d after the drained steer's Stop, want 0", got)
 	}
 }
 
@@ -258,6 +265,9 @@ func TestSteerUnbridgedEscapeDrainsAsNextTurn(t *testing.T) {
 	}
 	if got := turnByID(rec, r.id+"#1"); got.Outcome != TurnInterrupted {
 		t.Fatalf("steered turn = %+v, want interrupted", got)
+	}
+	if got := r.d.slots.InUse(); got != 0 {
+		t.Fatalf("slots in use = %d, want 0", got)
 	}
 	if rec.Status != StatusIdle {
 		t.Fatalf("status = %s, want idle", rec.Status)

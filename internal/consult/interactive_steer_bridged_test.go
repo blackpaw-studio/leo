@@ -99,11 +99,17 @@ func TestSteerBridgedDrainedClaimedByCommandID(t *testing.T) {
 	if got := turnByID(rec, steer); got.Outcome != "" || got.SteerFate != steerDrained || rec.Status != StatusRunning {
 		t.Fatalf("after turn #1: steer %+v, status %s; want it drained and running next", got, rec.Status)
 	}
+	if got := d.slots.InUse(); got != 1 || !turnByID(rec, steer).SlotHeld {
+		t.Fatalf("slots in use = %d; want the drained steer holding #1's slot", got)
+	}
 	reportAll(t, d, id, bridgeStart(t, "e-start2", "t2", "end with KUMQUAT", cmd), bridgeStop(t, "e-stop2", "t2", "essay KUMQUAT"))
 	rec, _ = d.Get(id)
 	wantTurn(t, rec, steer, TurnFinished, "essay KUMQUAT")
 	if rec.Status != StatusIdle || rec.Steered || len(rec.Turns) != 2 {
 		t.Fatalf("status %s, steered %v, %d turns; want idle, not steered, no turn opened", rec.Status, rec.Steered, len(rec.Turns))
+	}
+	if got := d.slots.InUse(); got != 0 {
+		t.Fatalf("slots in use = %d after the drained steer ended, want 0", got)
 	}
 }
 

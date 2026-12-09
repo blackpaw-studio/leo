@@ -221,7 +221,7 @@ func (d *Dispatcher) noteSubmittedLocked(s *runState, t *Turn) {
 		if hasWorkingTurnLocked(s) {
 			return
 		}
-		t.SteerFate = steerDrained
+		d.markDrainedLocked(s, t)
 		d.recomputeStatusLocked(s, d.now())
 	}
 	s.record.OpenTools = nil
@@ -250,6 +250,9 @@ func (d *Dispatcher) settleSteersOnStopLocked(s *runState, event string, into []
 			continue
 		}
 		if folded, known := folds[t.TurnID]; known && !folded {
+			// It runs a whole turn next: it takes the slot of the turn
+			// it steered before that turn's close frees it.
+			d.moveSlotToSteerLocked(s, t)
 			drained = append(drained, t.TurnID)
 			continue
 		}
@@ -267,7 +270,7 @@ func (d *Dispatcher) drainSteersLocked(s *runState, ids []string) {
 	}
 	for _, id := range ids {
 		if i := turnIndexByID(s.record.Turns, id); i >= 0 && s.record.Turns[i].ridingSteer() {
-			s.record.Turns[i].SteerFate = steerDrained
+			d.markDrainedLocked(s, &s.record.Turns[i])
 		}
 	}
 	old := s.record.Status
@@ -302,6 +305,7 @@ func (d *Dispatcher) adoptSteerStopLocked(s *runState, key string) *Turn {
 		return nil
 	}
 	id, into := riding.TurnID, riding.SteeredInto
+	d.moveSlotToSteerLocked(s, riding)
 	if turnByID(s.record, into).Outcome == "" {
 		d.closeTurnLocked(s, into, TurnInterrupted, fmt.Sprintf("interrupted: the steer sent into this turn (%s) ran as the next turn", id))
 	}
@@ -410,4 +414,31 @@ func (d *Dispatcher) loseOpenSteersLocked(s *runState) {
 		}
 	}
 	s.pendingSteer = ""
+}
+
+// markDrainedLocked records that the session runs steer t as a turn of its
+// own. Running a whole turn, it holds a slot as any turn does: the one the
+// turn it steered held, else one adopted, since it already runs.
+func (d *Dispatcher) markDrainedLocked(s *runState, t *Turn) {
+	t.SteerFate = steerDrained
+	d.moveSlotToSteerLocked(s, t)
+	if !t.SlotHeld {
+		d.slotsFor(s).Adopt()
+		t.SlotHeld = true
+	}
+}
+
+// moveSlotToSteerLocked hands steer t the slot of the turn it steered, if
+// that turn still holds one. The slot changes owner without being freed, so
+// no queued start can take it in between.
+func (d *Dispatcher) moveSlotToSteerLocked(s *runState, t *Turn) {
+	if t.SlotHeld {
+		return
+	}
+	i := turnIndexByID(s.record.Turns, t.SteeredInto)
+	if i < 0 || !s.record.Turns[i].SlotHeld {
+		return
+	}
+	s.record.Turns[i].SlotHeld = false
+	t.SlotHeld = true
 }
