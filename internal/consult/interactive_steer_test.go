@@ -17,9 +17,14 @@ type steeringFakeRuntime struct {
 	steered  []string
 	steerErr error
 	ackSteer bool
+	// beforeSteer runs as the pane is handed the text.
+	beforeSteer func()
 }
 
 func (r *steeringFakeRuntime) Steer(_ context.Context, _ string, text string, arm func() error) error {
+	if r.beforeSteer != nil {
+		r.beforeSteer()
+	}
 	r.smu.Lock()
 	defer r.smu.Unlock()
 	r.steered = append(r.steered, text)
@@ -42,7 +47,11 @@ func (r *steeringFakeRuntime) steers() []string {
 // opening turn started, so the run reads running.
 func startRunning(t *testing.T, cfg *config.Config, template string) (*Dispatcher, *steeringFakeRuntime, string) {
 	t.Helper()
-	d := NewDispatcher(newFakeRecorder())
+	return startRunningOn(t, NewDispatcher(newFakeRecorder()), cfg, template)
+}
+
+func startRunningOn(t *testing.T, d *Dispatcher, cfg *config.Config, template string) (*Dispatcher, *steeringFakeRuntime, string) {
+	t.Helper()
 	rt := &steeringFakeRuntime{fakeInteractiveRuntime: &fakeInteractiveRuntime{arm: true, empty: true}}
 	d.SetInteractiveRuntime(rt)
 	started, err := d.Start(context.Background(), cfg, Request{Template: template, Prompt: "x", Cwd: t.TempDir(), Mode: ModeInteractive})

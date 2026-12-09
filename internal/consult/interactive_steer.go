@@ -56,6 +56,13 @@ func (d *Dispatcher) openSteerLocked(s *runState, text, steeredInto string) *Tur
 	return &s.record.Turns[len(s.record.Turns)-1]
 }
 
+// endedSteerText is the result of a steer its run ended on before its
+// session was seen to take it. Like an unseen follow-up it claims no more
+// than that: a paste can land unseen.
+func endedSteerText(text, cause string) string {
+	return fmt.Sprintf("%s before this steer was seen to run: it may not have run. It began: %q", cause, previewRunes(text, undeliveredPreviewRunes))
+}
+
 // deliverSteer hands message to the run's pane as steer turnID. A steer the
 // runtime cannot take resolves rejected; one it takes stays open until the
 // session is seen to enter it or the run ends.
@@ -86,7 +93,13 @@ func (d *Dispatcher) deliverSteer(ctx context.Context, s *runState, turnID, stee
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if err != nil {
-		d.closeTurnLocked(s, turnID, TurnRejected, err.Error())
+		if d.daemonCtx.Err() != nil {
+			// The daemon shut down while the steer was in the pane's hands:
+			// it may have landed, so it is lost, not rejected.
+			d.closeTurnLocked(s, turnID, TurnLost, endedSteerText(message, "the daemon shut down"))
+		} else {
+			d.closeTurnLocked(s, turnID, TurnRejected, err.Error())
+		}
 		return result, err
 	}
 	result.Delivered = turnByID(s.record, turnID).Delivered

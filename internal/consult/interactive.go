@@ -1376,6 +1376,9 @@ func endedTurnText(id string, t Turn) string {
 	if t.Source != TurnSourceOrchestrator || t.Delivered {
 		return ""
 	}
+	if t.Steer {
+		return endedSteerText(t.Text, "dispatch "+id+" ended")
+	}
 	if t.Queued {
 		return fmt.Sprintf("dispatch %s ended before a concurrency slot freed, so this queued follow-up was never sent.", id)
 	}
