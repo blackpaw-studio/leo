@@ -647,7 +647,9 @@ framed exactly as a follow-up is.
   submitted it, or (pasted) once claude's prompt-submit hook for its text is
   seen. Missing that window resolves it `lost` ("not delivered: safe to
   retry"); a bridged steer the mod never acked is withdrawn, never left
-  queued. Never re-send on `delivered` alone.
+  queued. One the mod had already received when its ack window ran out may
+  still run, so it resolves `lost` with a "may not have run" notice instead,
+  which is not safe to retry blindly. Never re-send on `delivered` alone.
 - **Resolution.** *Folded*: claude saw it at a tool boundary of the running
   turn N, so it resolves with N's result. The caller gets one notification,
   N's, whose header ends `· covers steer d-…#K`; `leo_wait` on the steer id

@@ -344,7 +344,8 @@ func deliverOverBridge(ctx context.Context, hub *bridge.Hub, d bridgedDispatch, 
 // has called submit (not when the steer enters the turn, which can be
 // minutes later). Unlike a deliver, an unacked steer is withdrawn rather
 // than left queued: a steer is for the turn running now, so it reports
-// errSteerUnacked (safe to retry). A mod whose claude rejects a mid-turn
+// errSteerUnacked (safe to retry), or errSteerMayHaveRun when the hub had
+// already written it to the mod's stream. A mod whose claude rejects a mid-turn
 // submit acks "unsupported:", which is ErrSteerUnsupported. It never falls
 // back to tmux, which could deliver it twice.
 func steerOverBridge(ctx context.Context, hub *bridge.Hub, d bridgedDispatch, timeout time.Duration, text string, arm func() error) error {
@@ -361,6 +362,9 @@ func steerOverBridge(ctx context.Context, hub *bridge.Hub, d bridgedDispatch, ti
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, bridge.ErrWritten):
+		fmt.Fprintf(os.Stderr, "dispatch %s: leo bridge received the steer but has not acked it within %s; it may still run\n", d.id, timeout)
+		return errSteerMayHaveRun
 	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, bridge.ErrAckTimeout):
 		fmt.Fprintf(os.Stderr, "dispatch %s: leo bridge has not acked the steer within %s; withdrawn\n", d.id, timeout)
 		return errSteerUnacked

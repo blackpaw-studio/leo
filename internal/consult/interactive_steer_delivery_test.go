@@ -158,6 +158,26 @@ func TestSteerOverBridgeAckTimeoutUnacked(t *testing.T) {
 	}
 }
 
+// A steer the hub wrote to the mod's stream but the mod never acked may
+// still run: it is not reported withdrawn and safe to retry.
+func TestSteerOverBridgeWrittenButUnackedMayHaveRun(t *testing.T) {
+	g := newBridgeRig(t, "2.1.340")
+	g.r.SetBridge(InteractiveBridge{Hub: g.hub, Launcher: g.r.bridge.Launcher, ConnectTimeout: time.Second, SendTimeout: 200 * time.Millisecond})
+	g.launch(t, "d-written", "claude", "brief")
+	stream := g.connectAndAckOpening(t, "dispatch.d-written")
+	done := make(chan error, 1)
+	go func() {
+		_, err := g.r.Steer(context.Background(), rigPane, "go left", func() error { return nil })
+		done <- err
+	}()
+	if cmd := nextCommand(t, stream); cmd.Op != bridge.OpSteer {
+		t.Fatalf("command = %+v, want the steer", cmd)
+	}
+	if err := <-done; !errors.Is(err, errSteerMayHaveRun) || errors.Is(err, errSteerUnacked) {
+		t.Fatalf("Steer = %v, want errSteerMayHaveRun", err)
+	}
+}
+
 func TestSteerOverBridgeUnsupportedRejected(t *testing.T) {
 	g := newBridgeRig(t, "2.1.340")
 	g.launch(t, "d-old", "claude", "brief")
@@ -229,6 +249,22 @@ func TestSteerBridgedAckTimeoutLostUndelivered(t *testing.T) {
 	}
 	if got := turnByID(rec, id+"#1"); got.Outcome != "" {
 		t.Fatalf("steered turn = %+v, want it untouched", got)
+	}
+}
+
+func TestSteerBridgedWrittenUnackedLostMayHaveRun(t *testing.T) {
+	d, rt, id := startRunning(t, testConfig(), "claude")
+	rt.steerErr = errSteerMayHaveRun
+	res, err := d.Send(context.Background(), id, "go left")
+	if err == nil || strings.Contains(err.Error(), "safe to retry") {
+		t.Fatalf("send error = %v, want an error that does not call a retry safe", err)
+	}
+	rec, _ := d.Get(id)
+	if turn := turnByID(rec, res.TurnID); turn.Outcome != TurnLost || !strings.Contains(turn.Text, "may not have run") || strings.Contains(turn.Text, "safe to retry") {
+		t.Fatalf("steer turn = %+v, want lost with a may-have-run notice", turn)
+	}
+	if rec, _ := d.Get(id); rec.Status != StatusRunning {
+		t.Fatalf("status = %s, want turn #1 still running", rec.Status)
 	}
 }
 

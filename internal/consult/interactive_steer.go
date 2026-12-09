@@ -29,6 +29,10 @@ var (
 	// errSteerUnacked is a bridged steer the mod never acked: it was
 	// withdrawn, so it is safe to retry.
 	errSteerUnacked = errors.New("the leo bridge did not ack the steer; it was withdrawn")
+	// errSteerMayHaveRun is a bridged steer the mod never acked after the
+	// hub had written it to the mod's stream: the mod may still submit it,
+	// so a retry could run it twice.
+	errSteerMayHaveRun = errors.New("the leo bridge did not ack the steer after receiving it")
 )
 
 // steerUndeliveredText is the result of a steer that was never delivered.
@@ -157,6 +161,10 @@ func (d *Dispatcher) deliverSteer(ctx context.Context, s *runState, turnID, stee
 	case errors.Is(err, errSteerUnacked):
 		d.closeTurnLocked(s, turnID, TurnLost, steerUndeliveredText)
 		return result, fmt.Errorf("%s: %w", steerUndeliveredText, err)
+	case errors.Is(err, errSteerMayHaveRun):
+		text := endedSteerText(message, "the leo bridge received it but never acked it")
+		d.closeTurnLocked(s, turnID, TurnLost, text)
+		return result, fmt.Errorf("%s; do not re-send it blindly: %w", text, err)
 	case d.daemonCtx.Err() != nil:
 		// The daemon shut down while the steer was in the pane's hands:
 		// it may have landed, so it is lost, not rejected.
