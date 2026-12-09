@@ -17,6 +17,10 @@ const (
 	ComposerEmpty
 	ComposerDraft
 	ComposerUnknown
+	// ComposerBusyEmpty is a running turn whose composer holds no text (or only
+	// the harness's own queued-messages hint). Only Claude reports it; every
+	// other classifier keeps ComposerBusy. A steer may paste into it.
+	ComposerBusyEmpty
 )
 
 func (s ComposerState) String() string {
@@ -27,9 +31,16 @@ func (s ComposerState) String() string {
 		return "empty"
 	case ComposerDraft:
 		return "draft"
+	case ComposerBusyEmpty:
+		return "busy-empty"
 	default:
 		return "unknown"
 	}
+}
+
+// IsBusy reports whether a turn is running, whatever the composer holds.
+func (s ComposerState) IsBusy() bool {
+	return s == ComposerBusy || s == ComposerBusyEmpty
 }
 
 // ComposerClassifier classifies one passive tmux capture.
@@ -65,21 +76,26 @@ func ClaudeComposerClassifier(capture string) ComposerState {
 		return ComposerUnknown
 	}
 
-	if isClaudeStatusBusy(lines[:top]) {
-		return ComposerBusy
-	}
-
+	busy := isClaudeStatusBusy(lines[:top])
 	composer := strings.TrimLeft(lines[composerLine], " \t")
 	content := strings.TrimSpace(strings.TrimPrefix(composer, "❯"))
-	if content != "" && !isClaudePlaceholder(content) {
-		return ComposerDraft
-	}
+	// The queued hint is claude chrome, not user text.
+	empty := content == "" || isClaudePlaceholder(content) || isClaudeQueuedHint(content)
 	for _, line := range lines[composerLine+1 : bottom] {
 		if strings.TrimSpace(line) != "" {
-			return ComposerDraft
+			empty = false
 		}
 	}
-	return ComposerEmpty
+	switch {
+	case busy && empty:
+		return ComposerBusyEmpty
+	case busy:
+		return ComposerBusy
+	case empty:
+		return ComposerEmpty
+	default:
+		return ComposerDraft
+	}
 }
 
 // claudeComposerBox finds the final ruled composer box. Its footer is outside
@@ -406,6 +422,12 @@ var cells = &runewidth.Condition{EastAsianWidth: false, StrictEmojiNeutral: true
 
 func cellWidth(line string) int {
 	return cells.StringWidth(strings.TrimRight(line, " "))
+}
+
+// isClaudeQueuedHint recognizes the composer row claude shows while a
+// mid-turn message waits in its queue.
+func isClaudeQueuedHint(content string) bool {
+	return content == "Press up to edit queued messages"
 }
 
 func isClaudePlaceholder(content string) bool {

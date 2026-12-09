@@ -51,7 +51,7 @@ func (d *Dispatcher) closeAgyInterruptedLocked(s *runState, turnID string) {
 	if agyWorkingTurnLocked(s) != turnID {
 		return
 	}
-	d.stopUnkeyedLocked(s, "interrupt", map[string]any{"hook_event_name": "Interrupt"}, TurnInterrupted, agyInterruptedText, "")
+	d.stopUnkeyedLocked(s, "interrupt", map[string]any{"hook_event_name": "Interrupt"}, TurnInterrupted, agyInterruptedText, "", nil)
 	s.agyInterrupted = true
 }
 

@@ -62,7 +62,7 @@ func (d *Dispatcher) applyObservedEffortLocked(s *runState, level string, turn i
 // submission takes its effort; -1 when none has.
 func currentTurnIndex(turns []Turn) int {
 	for i := len(turns) - 1; i >= 0; i-- {
-		if turns[i].Delivered || turns[i].Source == TurnSourceUser {
+		if turns[i].working() {
 			return i
 		}
 	}

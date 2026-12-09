@@ -37,7 +37,10 @@ var (
 	// redelivered on the next connection.
 	ErrAckTimeout = errors.New("bridge ack timeout")
 	// ErrRejected: the mod acked with ok:false; the command was dropped.
-	ErrRejected       = errors.New("bridge command rejected")
+	ErrRejected = errors.New("bridge command rejected")
+	// ErrWritten accompanies an abandoned command the hub had already
+	// written to a mod's stream: unacked, it may still run.
+	ErrWritten        = errors.New("bridge command was written to the stream")
 	ErrOutboxFull     = errors.New("bridge outbox full")
 	ErrStreamReplaced = errors.New("bridge stream replaced by a newer connection")
 	ErrStreamClosed   = errors.New("bridge stream closed")
@@ -179,6 +182,9 @@ type pending struct {
 	ackedIn string
 	// callerID: the caller named the command (see EnqueueTo).
 	callerID bool
+	// written: a stream has taken it (see nextFor), so the mod may run it
+	// even if it is never acked.
+	written bool
 	queueAs
 }
 
@@ -284,7 +290,8 @@ func (h *Hub) Enqueue(agent string, cmd Command) (string, error) {
 // so the caller must not retry it by another route. Any other op (interrupt,
 // clear, compact) is dropped from the outbox instead: acting on it later,
 // once its sender has given up, would interrupt or wipe unrelated work. One
-// already written to the stream may still run; it is just never resent.
+// already written to the stream may still run; it is just never resent, and
+// its error then also matches ErrWritten.
 //
 // The ack timeout is turn-aware and queue-aware. The mod runs deliver,
 // compact and clear one at a time, in order, and acks a deliver only once
@@ -340,8 +347,9 @@ func (h *Hub) ackTimeoutFor(op string) time.Duration {
 }
 
 // isSerial reports whether the mod runs op on its in-order command chain.
-// Interrupt is the one op it runs at once, ahead of the queue.
-func isSerial(op string) bool { return op != OpInterrupt }
+// Interrupt and steer are the ops it runs at once, ahead of the queue: an
+// interrupt must act now, and a steer is meant for the turn running now.
+func isSerial(op string) bool { return op != OpInterrupt && op != OpSteer }
 
 // ackClock reports whether p's ack clock is paused, the epoch its running
 // clock was armed under (a change means "restart in full"), and the channel
@@ -358,7 +366,7 @@ func (h *Hub) ackClock(agent string, p *pending) (paused bool, epoch uint64, cha
 	if isSerial(p.cmd.Op) && queuedBehindLocked(st.outbox, p) {
 		return true, 0, h.changed
 	}
-	if p.cmd.Op == OpInterrupt {
+	if !isSerial(p.cmd.Op) {
 		return false, 0, h.changed
 	}
 	return st.ackClockPaused, st.idleEpoch, h.changed
@@ -389,6 +397,9 @@ func (h *Hub) abandon(agent string, p *pending, cause error) error {
 	case <-p.done:
 		return p.err
 	default:
+	}
+	if p.written {
+		cause = fmt.Errorf("%w (%w)", cause, ErrWritten)
 	}
 	if p.cmd.Op != OpDeliver {
 		if st, ok := h.agents[agent]; ok {
@@ -670,6 +681,7 @@ func (h *Hub) nextFor(agent string, c *conn) (Command, <-chan struct{}, error) {
 	for _, p := range st.outbox {
 		if p.seq >= c.nextSeq {
 			c.nextSeq = p.seq + 1
+			p.written = true
 			return p.cmd, nil, nil
 		}
 		if p.gate {

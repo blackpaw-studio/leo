@@ -81,7 +81,8 @@ func (d *Dispatcher) restoreInteractive(rec Record) int {
 // adoptRefusal is why rec cannot be adopted given its pane's probe, or ""
 // when it can. A sent turn not yet seen to start was in flight in the dead
 // daemon (a queued follow-up, or an opening or deliver on its bridge), so
-// nothing would ever start it.
+// nothing would ever start it. A steer is not one: it rides a turn that is
+// running, and adoption resolves it alone (see loseOpenSteersLocked).
 func adoptRefusal(rec Record, probe AdoptProbe, probeErr error) string {
 	switch {
 	case probeErr != nil:
@@ -94,7 +95,7 @@ func adoptRefusal(rec Record, probe AdoptProbe, probeErr error) string {
 		return settleDead
 	}
 	for _, t := range rec.Turns {
-		if t.Outcome == "" && t.Source == TurnSourceOrchestrator && !t.Delivered {
+		if t.Outcome == "" && t.Source == TurnSourceOrchestrator && !t.Delivered && !t.Steer {
 			return settleUndelivered
 		}
 	}
@@ -154,6 +155,7 @@ func (d *Dispatcher) adoptRestarted(rec Record, probe AdoptProbe, rt adoptionRun
 		}
 	}
 	d.runs[rec.ID] = s
+	d.loseOpenSteersLocked(s)
 	d.recomputeStatusLocked(s, now)
 	d.persistLocked(s, "status")
 	d.nudgePaneLocked(s)
@@ -310,7 +312,7 @@ func (d *Dispatcher) observeAdoptedPaneLocked(s *runState, now time.Time, screen
 func workingSinceLocked(s *runState) time.Time {
 	var since time.Time
 	for _, t := range s.record.Turns {
-		if t.Outcome == "" && (t.Source == TurnSourceUser || t.Delivered) && (since.IsZero() || t.StartedAt.Before(since)) {
+		if t.Outcome == "" && t.working() && (since.IsZero() || t.StartedAt.Before(since)) {
 			since = t.StartedAt
 		}
 	}

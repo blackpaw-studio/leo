@@ -629,7 +629,7 @@ func newRegistry(client *daemonClient, processName string, perms leotools.Permis
 	r.addContext(toolDef{Name: "leo_delegation", Description: "Show active delegation routing.", InputSchema: emptyArgs}, func(ctx context.Context, _ map[string]any) (string, error) { return client.delegationStatus(ctx) })
 
 	r.addContext(toolDef{
-		Name: "leo_send_dispatch", Description: allowNote("Continue a terminal headless dispatch in its captured native session, or send a follow-up to an idle interactive dispatch. Never send while a turn is running. Returns a turn id; with notify on, end your turn and the completion message carries its result; leo_wait on it only to block in-turn. Headless continuation requires a resumable session and available retained workspace; interactive delivery may be acknowledged asynchronously, so never re-send based on delivered alone — wait on the turn id. If every dispatch slot is busy the follow-up queues (FIFO with new dispatches), for headless continuation as well as interactive, and the turn id is returned at once; leo_wait on it blocks until it has run, and it resolves interrupted or lost if the run is canceled, closed, steered or the daemon shuts down first. Permission decisions never queue. A run whose pane closed on a delivered result reopens: the follow-up relaunches its own session (claude --resume, codex resume) in the same cwd or worktree and becomes the opening turn, queueing like a new dispatch when every slot is busy. A reopen never starts a fresh session: one that cannot resume is rejected (closed and is not resumable) and the run stays as it was. A rejection means nothing was sent, as for a released run (leo_release, or 7 days without a follow-up). A rejection because the composer is busy or unknown, or the paste failed, is transient: wait and retry.", "send to dispatched templates", perms.CanConsult),
+		Name: "leo_send_dispatch", Description: allowNote("Continue a terminal headless dispatch in its captured native session, or send a follow-up to an idle interactive dispatch. Sending to a running claude interactive dispatch steers its current turn instead: the message is seen at its next tool boundary (or runs as the next turn if the turn ends first), opens no turn of its own, and returns its own turn id plus the turn it steered; it resolves with the result that covered it. One unseen steer at a time ('a steer is already pending' is transient: wait and retry). Other harnesses and headless dispatches refuse while running. Returns a turn id; with notify on, end your turn and the completion message carries its result; leo_wait on it only to block in-turn. Headless continuation requires a resumable session and available retained workspace; interactive delivery may be acknowledged asynchronously, so never re-send based on delivered alone — wait on the turn id. If every dispatch slot is busy the follow-up queues (FIFO with new dispatches), for headless continuation as well as interactive, and the turn id is returned at once; leo_wait on it blocks until it has run, and it resolves interrupted or lost if the run is canceled, closed, steered or the daemon shuts down first. Permission decisions never queue. A run whose pane closed on a delivered result reopens: the follow-up relaunches its own session (claude --resume, codex resume) in the same cwd or worktree and becomes the opening turn, queueing like a new dispatch when every slot is busy. A reopen never starts a fresh session: one that cannot resume is rejected (closed and is not resumable) and the run stays as it was. A rejection means nothing was sent, as for a released run (leo_release, or 7 days without a follow-up). A rejection because the composer is busy or unknown, or the paste failed, is transient: wait and retry.", "send to dispatched templates", perms.CanConsult),
 		InputSchema: objectSchema(map[string]any{
 			"id":         map[string]any{"type": "string"},
 			"message":    map[string]any{"type": "string", "description": "Follow-up text. Omit when answering a needs_input permission request with decision."},
@@ -671,6 +671,17 @@ func newRegistry(client *daemonClient, processName string, perms leotools.Permis
 		result, err := client.sendDispatch(ctx, r.dispatchID, id, message)
 		if err != nil {
 			return "", err
+		}
+		if result.SteeredInto != "" {
+			into := result.SteeredInto
+			if i := strings.LastIndexByte(into, '#'); i >= 0 {
+				into = into[i+1:]
+			}
+			state := "delivered"
+			if !result.Delivered {
+				state = "sent; its delivery is acknowledged asynchronously (do NOT re-send)"
+			}
+			return fmt.Sprintf("%s · steered into turn #%s · %s · leo_wait on %s", result.TurnID, into, state, result.TurnID), nil
 		}
 		if result.Queued {
 			return fmt.Sprintf("%s · queued: every slot is busy; it is sent when one frees, in line behind earlier work (do NOT re-send) · leo_wait on %s", result.TurnID, result.TurnID), nil

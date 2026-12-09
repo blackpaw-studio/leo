@@ -1,0 +1,22 @@
+{"kind": "meta", "scenario": "folded", "claude": "2.1.340"}
+{"kind": "hook", "ms": 0, "event": "UserPromptSubmit", "session_id": "SESSION", "transcript_path": "/home/user/.claude/projects/proj/SESSION.jsonl", "prompt_id": "prompt-1", "prompt": "Run `sleep 15` in bash three times, one call each, sequentially, then say DONE.", "permission_mode": "bypassPermissions"}
+{"kind": "hook", "ms": 800, "event": "PreToolUse", "session_id": "SESSION", "transcript_path": "/home/user/.claude/projects/proj/SESSION.jsonl", "prompt_id": "prompt-1", "tool_name": "Bash", "permission_mode": "bypassPermissions"}
+{"kind": "hook", "ms": 6711, "event": "UserPromptSubmit", "session_id": "SESSION", "transcript_path": "/home/user/.claude/projects/proj/SESSION.jsonl", "prompt_id": "prompt-1", "prompt": "STEER-A: after the sleeps, also say BANANA before DONE.", "permission_mode": "bypassPermissions"}
+{"kind": "hook", "ms": 16149, "event": "PostToolUse", "session_id": "SESSION", "transcript_path": "/home/user/.claude/projects/proj/SESSION.jsonl", "prompt_id": "prompt-1", "tool_name": "Bash", "permission_mode": "bypassPermissions"}
+{"kind": "hook", "ms": 17236, "event": "PreToolUse", "session_id": "SESSION", "transcript_path": "/home/user/.claude/projects/proj/SESSION.jsonl", "prompt_id": "prompt-1", "tool_name": "Bash", "permission_mode": "bypassPermissions"}
+{"kind": "hook", "ms": 32446, "event": "PostToolUse", "session_id": "SESSION", "transcript_path": "/home/user/.claude/projects/proj/SESSION.jsonl", "prompt_id": "prompt-1", "tool_name": "Bash", "permission_mode": "bypassPermissions"}
+{"kind": "hook", "ms": 33098, "event": "PreToolUse", "session_id": "SESSION", "transcript_path": "/home/user/.claude/projects/proj/SESSION.jsonl", "prompt_id": "prompt-1", "tool_name": "Bash", "permission_mode": "bypassPermissions"}
+{"kind": "hook", "ms": 48255, "event": "PostToolUse", "session_id": "SESSION", "transcript_path": "/home/user/.claude/projects/proj/SESSION.jsonl", "prompt_id": "prompt-1", "tool_name": "Bash", "permission_mode": "bypassPermissions"}
+{"kind": "hook", "ms": 48674, "event": "Stop", "session_id": "SESSION", "transcript_path": "/home/user/.claude/projects/proj/SESSION.jsonl", "prompt_id": "prompt-1", "last_assistant_message": "BANANA\nDONE", "stop_hook_active": false, "permission_mode": "bypassPermissions"}
+{"type": "user", "text": "Run `sleep 15` in bash three times, one call each, sequentially, then say DONE.", "promptId": "prompt-1", "kind": "transcript"}
+{"type": "assistant", "text": "[tool_use Bash]", "kind": "transcript"}
+{"type": "queue-operation", "operation": "enqueue", "content": "STEER-A: after the sleeps, also say BANANA before DONE.", "kind": "transcript"}
+{"type": "queue-operation", "operation": "remove", "content": "STEER-A: after the sleeps, also say BANANA before DONE.", "reason": "absorbed_mid_turn", "kind": "transcript"}
+{"type": "user", "text": "[tool_result]", "promptId": "prompt-1", "kind": "transcript"}
+{"type": "attachment", "attachment": {"type": "queued_command", "prompt": "STEER-A: after the sleeps, also say BANANA before DONE."}, "kind": "transcript"}
+{"type": "assistant", "text": "", "kind": "transcript"}
+{"type": "assistant", "text": "[tool_use Bash]", "kind": "transcript"}
+{"type": "user", "text": "[tool_result]", "promptId": "prompt-1", "kind": "transcript"}
+{"type": "assistant", "text": "[tool_use Bash]", "kind": "transcript"}
+{"type": "user", "text": "[tool_result]", "promptId": "prompt-1", "kind": "transcript"}
+{"type": "assistant", "text": "BANANA\nDONE", "kind": "transcript"}

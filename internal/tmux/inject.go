@@ -606,7 +606,7 @@ func AbortPromptWith(ctx context.Context, tmuxPath, session string, keys []strin
 		if err != nil {
 			return fmt.Errorf("tmux capture-pane %s: %w", session, err)
 		}
-		if onlyIfBusy(string(out)) != ComposerBusy {
+		if !onlyIfBusy(string(out)).IsBusy() {
 			return nil
 		}
 	}

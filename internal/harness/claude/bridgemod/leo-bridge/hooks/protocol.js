@@ -51,7 +51,7 @@ export function reportText(value) {
   return value.length > MAX_REPORT_TEXT_CHARS ? value.slice(0, MAX_REPORT_TEXT_CHARS) : value
 }
 
-const OPS = ['deliver', 'compact', 'clear', 'interrupt']
+const OPS = ['deliver', 'compact', 'clear', 'interrupt', 'steer']
 
 /**
  * Appends a chunk to the carried partial line and splits off complete lines.
@@ -99,6 +99,12 @@ export function parseCommand(line) {
     }
     return { kind: 'command', command: { id, op: 'deliver', text: value.text, asUser: value.as_user === true } }
   }
+  if (value.op === 'steer') {
+    if (typeof value.text !== 'string' || value.text === '') {
+      return { kind: 'invalid', id, error: 'steer: text must be a non-empty string' }
+    }
+    return { kind: 'command', command: { id, op: 'steer', text: value.text } }
+  }
   if (value.op === 'compact') {
     if (value.instructions !== undefined && typeof value.instructions !== 'string') {
       return { kind: 'invalid', id, error: 'compact: instructions must be a string' }
@@ -107,6 +113,44 @@ export function parseCommand(line) {
     return { kind: 'command', command: { id, op: 'compact', instructions } }
   }
   return { kind: 'command', command: { id, op: value.op } }
+}
+
+// The oldest Claude Code known to honor $.prompt.submit's wait:false (the
+// typings seen on it, steering verified live). Older ones may ignore the
+// argument, which would turn a steer into a wait-for-idle follow-up.
+export const STEER_MIN_VERSION = '2.1.340'
+
+/**
+ * The $.prompt.submit argument of a steer: wait:false lets the prompt enter
+ * the running turn after the tool calls under way, where the default waits
+ * for idle.
+ * @param {string} text
+ * @returns {{ text: string, wait: false }}
+ */
+export function steerSubmitArgs(text) {
+  return { text, wait: false }
+}
+
+/**
+ * Whether a Claude Code version can steer: at least STEER_MIN_VERSION. A
+ * version this cannot read counts as supported (a dev build, say); the
+ * engine rejecting wait:false still refuses it then.
+ * @param {unknown} version
+ * @returns {boolean}
+ */
+export function supportsSteer(version) {
+  const have = parseVersion(version)
+  if (have === null) return true
+  const need = parseVersion(STEER_MIN_VERSION) ?? [0, 0, 0]
+  for (let i = 0; i < 3; i++) {
+    if (have[i] !== need[i]) return have[i] > need[i]
+  }
+  return true
+}
+
+function parseVersion(version) {
+  const m = typeof version === 'string' ? /^(\d+)\.(\d+)\.(\d+)/.exec(version.trim()) : null
+  return m === null ? null : [Number(m[1]), Number(m[2]), Number(m[3])]
 }
 
 /**

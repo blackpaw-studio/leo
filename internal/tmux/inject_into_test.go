@@ -735,3 +735,104 @@ func TestInjectIntoLoadBufferCarriesLargeTextViaStdin(t *testing.T) {
 		t.Fatalf("stdin fed to load-buffer was not byte-exact: got %d bytes, want %d bytes", len(captured), len(text))
 	}
 }
+
+// steerFake serves the first capture-pane as before, later ones as after, and
+// records every tmux argv so the tests can assert exactly what reached tmux.
+func steerFake(t *testing.T, before, after string) *[][]string {
+	t.Helper()
+	orig := execCommand
+	t.Cleanup(func() { execCommand = orig })
+	var calls [][]string
+	captures := 0
+	execCommand = func(_ context.Context, _ string, args ...string) *exec.Cmd {
+		calls = append(calls, args)
+		if slices.Contains(args, "capture-pane") {
+			captures++
+			if captures == 1 {
+				return exec.Command("printf", "%s", before)
+			}
+			return exec.Command("printf", "%s", after)
+		}
+		return exec.Command("true")
+	}
+	return &calls
+}
+
+func claudeBusyScreen(composerRow string) string {
+	return "⏺ Starting.\n\n✳ Sprouting… (6s · ↓ 80 tokens)\n\n" +
+		strings.Repeat("─", 40) + "\n" + composerRow + "\n" + strings.Repeat("─", 40) +
+		"\n  ⏵⏵ auto mode on (shift+tab to cycle)\n"
+}
+
+func steerCommandNames(calls [][]string) []string {
+	var names []string
+	for _, call := range calls {
+		for _, a := range call {
+			if slices.Contains([]string{"capture-pane", "load-buffer", "paste-buffer", "send-keys", "delete-buffer"}, a) {
+				names = append(names, a)
+				break
+			}
+		}
+	}
+	return names
+}
+
+const steerText = "also mention the banana in your answer"
+
+func TestInjectIntoBusyEmptyRefusedByDefault(t *testing.T) {
+	calls := steerFake(t, claudeBusyScreen("❯ "), "")
+	err := InjectInto(context.Background(), "tmux", "%1", ClaudeComposerClassifier, steerText, nil)
+	if !errors.Is(err, ErrComposerBusy) {
+		t.Fatalf("error = %v, want ErrComposerBusy", err)
+	}
+	if got := steerCommandNames(*calls); !slices.Equal(got, []string{"capture-pane"}) {
+		t.Fatalf("tmux calls = %v, want only a capture", got)
+	}
+}
+
+func TestInjectIntoBusyEmptyAllowed(t *testing.T) {
+	calls := steerFake(t, claudeBusyScreen("❯ "), claudeBusyScreen("❯ "+steerText))
+	err := InjectIntoWith(context.Background(), "tmux", "%1", ClaudeComposerClassifier, steerText, nil, execCommand, AllowBusyEmpty())
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := steerCommandNames(*calls)
+	if names[0] != "capture-pane" || names[1] != "load-buffer" || names[2] != "paste-buffer" || names[len(names)-1] != "send-keys" {
+		t.Fatalf("tmux calls = %v, want capture, load-buffer, paste-buffer, ..., send-keys", names)
+	}
+	last := (*calls)[len(*calls)-1]
+	if !slices.Equal(last[len(last)-3:], []string{"-t", "%1", "Enter"}) {
+		t.Fatalf("last call = %#v, want send-keys ... Enter", last)
+	}
+}
+
+func TestInjectIntoBusyDraftRefusedWithOption(t *testing.T) {
+	calls := steerFake(t, claudeBusyScreen("❯ half typed draft"), "")
+	err := InjectIntoWith(context.Background(), "tmux", "%1", ClaudeComposerClassifier, steerText, nil, execCommand, AllowBusyEmpty())
+	if !errors.Is(err, ErrComposerBusy) {
+		t.Fatalf("error = %v, want ErrComposerBusy", err)
+	}
+	if got := steerCommandNames(*calls); !slices.Equal(got, []string{"capture-pane"}) {
+		t.Fatalf("tmux calls = %v, want only a capture", got)
+	}
+}
+
+func TestInjectIntoBusyEmptyQueuedHintConfirms(t *testing.T) {
+	hint := "❯ Press up to edit queued messages"
+	calls := steerFake(t, claudeBusyScreen(hint), claudeBusyScreen("❯ "+steerText))
+	err := InjectIntoWith(context.Background(), "tmux", "%1", ClaudeComposerClassifier, steerText, nil, execCommand, AllowBusyEmpty())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names := steerCommandNames(*calls); names[len(names)-1] != "send-keys" {
+		t.Fatalf("tmux calls = %v, want Enter at the end", names)
+	}
+}
+
+func TestInjectIntoIdleStillPastesWithoutOption(t *testing.T) {
+	idle := "⏺ Done.\n" + strings.Repeat("─", 40) + "\n❯ \n" + strings.Repeat("─", 40) + "\n"
+	steerFake(t, idle, strings.Replace(idle, "❯ ", "❯ "+steerText, 1))
+	if err := InjectInto(context.Background(), "tmux", "%1", ClaudeComposerClassifier, steerText, nil); err != nil {
+		t.Fatal(err)
+	}
+}

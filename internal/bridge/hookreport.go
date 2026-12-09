@@ -8,6 +8,7 @@ var hookEventNames = map[string]string{
 	EventTurnStart:    "UserPromptSubmit",
 	EventTurnComplete: "Stop",
 	EventSessionEnd:   "SessionEnd",
+	EventSteerDrop:    "steerdrop",
 }
 
 // TurnAborted is turn.complete's reason when the turn was interrupted
@@ -41,6 +42,10 @@ const bridgeEventIDPrefix = "bridge:"
 // command and origin that submitted it (command_id, origin), so the
 // dispatcher attributes each Stop to its own turn exactly.
 //
+// A turn.complete that folded steers lists their command ids under
+// folded_command_ids; a steer.drop becomes a "steerdrop" report naming the
+// steer (command_id) and why it dropped (message).
+//
 // The mod retries a report the daemon may already have applied (its reply
 // lost); eventID, derived from the event's stable id, lets the dispatcher
 // drop the replay.
@@ -59,6 +64,15 @@ func HookPayload(ev Event) (eventID string, payload json.RawMessage, ok bool) {
 	}
 	if (ev.Name == EventTurnStart || ev.Name == EventTurnComplete) && ev.TurnID != "" {
 		fields["bridge_turn_id"] = ev.TurnID
+	}
+	if ev.Name == EventSteerDrop {
+		fields["command_id"] = ev.CommandID
+		if ev.Message != "" {
+			fields["message"] = ev.Message
+		}
+	}
+	if ev.Name == EventTurnComplete && ev.Reason != TurnAborted && len(ev.Folded) > 0 {
+		fields["folded_command_ids"] = ev.Folded
 	}
 	if ev.Name == EventTurnStart {
 		if ev.CommandID != "" {

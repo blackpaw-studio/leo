@@ -77,6 +77,8 @@ export interface HarnessOptions {
   // of the 1-based call count (throwing makes $.process.run reject).
   reportExit?: number | ((call: number) => number)
   usage?: (e: Record<string, unknown>) => unknown
+  // The Claude Code version $.session.version() answers with.
+  version?: string
   // The model id $.session.model() answers with (throwing makes it reject).
   model?: () => string
   // Awaited before each $.store.set lands, so a test can hold one back.
@@ -184,7 +186,7 @@ export function setup(on: any, opts: HarnessOptions = {}): Harness {
   on('session.id', () => {
     return { value: h.sessionId }
   })
-  on('session.version', () => ({ value: { version: '2.1.289', base: '2.1.289' } }))
+  on('session.version', () => ({ value: { version: opts.version ?? '2.1.289', base: opts.version ?? '2.1.289' } }))
   on('session.model', () => ({ value: opts.model ? opts.model() : 'claude-opus-5-5' }))
   on('session.usage', ($: any, e: any) => {
     h.usageCalls.push({ ...e })

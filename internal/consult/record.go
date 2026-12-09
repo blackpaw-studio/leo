@@ -71,7 +71,18 @@ type Turn struct {
 	SlotHeld  bool       `json:"slot_held"`
 	// Queued marks an orchestrator follow-up accepted while every slot was
 	// busy: it is open but has not been sent to the pane yet.
-	Queued        bool        `json:"queued,omitempty"`
+	Queued bool `json:"queued,omitempty"`
+	// Steer marks a message sent into the turn already running (see
+	// SteeredInto) rather than as a follow-up of its own: it opens no
+	// harness turn and holds no slot, and resolves with the Stop that
+	// covered it.
+	Steer bool `json:"steer,omitempty"`
+	// SteeredInto is the turn a steer was sent into.
+	SteeredInto string `json:"steered_into,omitempty"`
+	// SteerFate is how a delivered steer reached the session: folded into
+	// the turn it steered, or drained as a turn of its own (see
+	// steerFolded, steerDrained); "" while it is unseen or riding.
+	SteerFate     string      `json:"steer_fate,omitempty"`
 	Outcome       TurnOutcome `json:"outcome,omitempty"`
 	Status        Status      `json:"status,omitempty"`
 	Error         string      `json:"error,omitempty"`
@@ -110,6 +121,9 @@ type Turn struct {
 	// that started it.
 	commandID string
 	submitted string
+	// steerAckDue is when an unseen steer the runtime handed over without
+	// an ack of its own (a paste) must have shown its submit by.
+	steerAckDue time.Time
 }
 
 // InvocationUsage keeps a native invocation's provisional/final accounting

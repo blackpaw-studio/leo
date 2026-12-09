@@ -268,3 +268,57 @@ func TestRepeatHelloOnLiveStreamIsMetadataOnly(t *testing.T) {
 		t.Fatalf("stream got %q after repeat hello, want only the new command %q", got.ID, next)
 	}
 }
+
+// The mod runs steer at once, off its command chain, so mid-turn it neither
+// waits behind a deliver still waiting for idle nor holds its clock for the
+// running turn, and (like interrupt) a timed-out steer is dropped from the
+// outbox rather than kept for redelivery.
+func TestSteerRunsAtOnceAndTimesOutWhileBusy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clock := newFakeClock()
+		h := newTestHub(clock)
+		s := mustConnect(t, h, agentA)
+		apply(t, h, agentA, event(EventTurnStart))
+
+		deliverDone := sendAsync(context.Background(), h, agentA, Deliver("queued behind the turn", false))
+		deliver := mustNext(t, s)
+		synctest.Wait()
+		steerDone := sendAsync(context.Background(), h, agentA, Steer("also say BANANA"))
+		steer := mustNext(t, s) // written without waiting for deliver's ack
+		if steer.Op != OpSteer {
+			t.Fatalf("second command = %+v, want the steer", steer)
+		}
+		synctest.Wait()
+		if n := armedCount(clock); n != 1 {
+			t.Fatalf("armed %d timers, want 1 (the steer's, despite busy and an unacked deliver)", n)
+		}
+		clock.Advance(DefaultAckTimeout)
+		if err := result(t, steerDone); !errors.Is(err, ErrAckTimeout) {
+			t.Fatalf("steer Send err=%v, want ErrAckTimeout while busy", err)
+		}
+		synctest.Wait()
+		assertPending(t, deliverDone)
+		if p := h.State(agentA).Pending; p != 1 {
+			t.Fatalf("pending = %d, want only the deliver left in the outbox", p)
+		}
+		apply(t, h, agentA, event(EventTurnComplete))
+		ack(t, h, agentA, deliver.ID)
+		if err := result(t, deliverDone); err != nil {
+			t.Fatalf("deliver Send: %v", err)
+		}
+	})
+}
+
+func TestSteerAckSucceedsOutOfOrder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newTestHub(newFakeClock())
+		s := mustConnect(t, h, agentA)
+		apply(t, h, agentA, event(EventTurnStart))
+		steerDone := sendAsync(context.Background(), h, agentA, Steer("x"))
+		steer := mustNext(t, s)
+		ack(t, h, agentA, steer.ID)
+		if err := result(t, steerDone); err != nil {
+			t.Fatalf("steer Send: %v", err)
+		}
+	})
+}

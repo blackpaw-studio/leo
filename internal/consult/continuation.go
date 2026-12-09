@@ -44,6 +44,10 @@ func (d *Dispatcher) continueHeadless(cfg *config.Config, rec Record, message st
 	if rec.Mode == "" {
 		rec.Mode = ModeHeadless
 	}
+	if rec.Status == StatusRunning {
+		// A one-shot process has no input channel to steer through.
+		return SendResult{}, errors.New("dispatch is running; steering is not supported for headless dispatches")
+	}
 	if !rec.Status.Terminal() {
 		return SendResult{}, fmt.Errorf("dispatch is %s", rec.Status)
 	}
