@@ -234,6 +234,12 @@ func (d *Dispatcher) noteSubmittedLocked(s *runState, t *Turn) {
 // marks once those turns are closed: the session runs each next, as a turn
 // of its own.
 func (d *Dispatcher) settleSteersOnStopLocked(s *runState, event string, into []string, folds steerFolds, out TurnOutcome, text string) []string {
+	if event == "interrupt" {
+		// The turn ended early: a steer it never took went with it (the
+		// mod's submit resolves {drop}, whose report is then moot).
+		d.interruptRidingSteersLocked(s, into)
+		return nil
+	}
 	if event != "stop" {
 		return nil
 	}
@@ -321,4 +327,74 @@ func drainedSteerOfClosedKeyLocked(s *runState, key string) *Turn {
 		}
 	}
 	return nil
+}
+
+// steerInterruptedText is the result of a steer whose turn was interrupted
+// before the steer entered it.
+const steerInterruptedText = "the turn this steer was sent into was interrupted before the steer entered it"
+
+func (d *Dispatcher) interruptRidingSteersLocked(s *runState, into []string) {
+	for i := range s.record.Turns {
+		if t := s.record.Turns[i]; t.ridingSteer() && slices.Contains(into, t.SteeredInto) {
+			d.closeTurnLocked(s, t.TurnID, TurnInterrupted, steerInterruptedText)
+		}
+	}
+}
+
+// unclaimedSteer reports a delivered steer no harness turn has claimed yet:
+// riding, or drained with its turn not yet started.
+func unclaimedSteer(t Turn) bool {
+	return t.Steer && t.Outcome == "" && t.Delivered && !t.isBound() && t.SteerFate != steerFolded
+}
+
+// claimSteerByTextLocked claims, for a bridged turn.start without a stamp,
+// the run's open steer whose text it began with: leo's paste, which the mod
+// sees as composer input. It is no person's turn.
+func (d *Dispatcher) claimSteerByTextLocked(s *runState, prompt, hid string) *Turn {
+	want := normalizePrompt(prompt)
+	if want == "" {
+		return nil
+	}
+	for i := range s.record.Turns {
+		t := &s.record.Turns[i]
+		if t.Steer && t.Outcome == "" && !t.isBound() && t.SteerFate != steerFolded && normalizePrompt(t.Text) == want {
+			return d.deliverTurnLocked(s, t.TurnID, hid)
+		}
+	}
+	return nil
+}
+
+// bridgeSteerFoldsLocked reads which steers riding a turn a bridged
+// turn.complete folded in (folded_command_ids): each riding steer is folded
+// if the mod listed its command, else drained.
+func bridgeSteerFoldsLocked(s *runState, p map[string]any) steerFolds {
+	listed, _ := p["folded_command_ids"].([]any)
+	folds := steerFolds{}
+	for _, t := range s.record.Turns {
+		if !t.ridingSteer() {
+			continue
+		}
+		folds[t.TurnID] = slices.ContainsFunc(listed, func(v any) bool { id, _ := v.(string); return id != "" && id == t.commandID })
+	}
+	return folds
+}
+
+// dropSteerLocked resolves the steer the mod says dropped (its submit
+// resolved {drop} or rejected after its ack) interrupted, with the reason.
+// A steer already resolved, or running as its own turn, is left alone.
+func (d *Dispatcher) dropSteerLocked(s *runState, commandID, reason string) {
+	if commandID == "" {
+		return
+	}
+	for i := range s.record.Turns {
+		t := s.record.Turns[i]
+		if !t.Steer || t.commandID != commandID || t.Outcome != "" || t.isBound() {
+			continue
+		}
+		if reason == "" {
+			reason = "the steer was dropped before it ran"
+		}
+		d.closeTurnLocked(s, t.TurnID, TurnInterrupted, reason)
+		return
+	}
 }

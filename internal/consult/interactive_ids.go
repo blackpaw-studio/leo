@@ -314,10 +314,12 @@ func (d *Dispatcher) claimSentTurnLocked(s *runState, key, prompt, commandID str
 	hid := keyID(key)
 	if isBridgeKey(key) {
 		if commandID == "" {
-			return nil
+			// No stamp: only leo's own steer, pasted rather than carried,
+			// is claimed, by its text.
+			return d.claimSteerByTextLocked(s, prompt, hid)
 		}
 		for i := range s.record.Turns {
-			if t := &s.record.Turns[i]; t.Outcome == "" && (!t.Delivered || t.ridingSteer()) && t.Source == TurnSourceOrchestrator && t.commandID == commandID {
+			if t := &s.record.Turns[i]; t.Outcome == "" && (!t.Delivered || unclaimedSteer(*t)) && t.Source == TurnSourceOrchestrator && t.commandID == commandID {
 				return d.deliverTurnLocked(s, t.TurnID, hid)
 			}
 		}
@@ -355,6 +357,10 @@ func (d *Dispatcher) stopKeyedLocked(s *runState, key, event string, p map[strin
 			// Stop that came before it did.
 			work = d.takeHookStopWorkLocked(s)
 		}
+	}
+	if isBridgeKey(key) && event == "stop" {
+		// The mod names the steers that folded into the turn it ended.
+		folds = bridgeSteerFoldsLocked(s, p)
 	}
 	t := turnForKeyLocked(s, key)
 	if t == nil {

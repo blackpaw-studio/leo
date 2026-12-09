@@ -1085,6 +1085,8 @@ func (d *Dispatcher) Report(id string, r HookReport) error {
 	case "sessionend":
 		s.record.OpenTools = nil
 		d.beginCloseLocked(s, closeReasonSessionEnded, finalReportGrace)
+	case "steerdrop":
+		d.dropSteerLocked(s, str(p, "command_id"), str(p, "message"))
 	}
 	if len(s.permissions) > 0 {
 		d.refreshNeedsInputLocked(s)
