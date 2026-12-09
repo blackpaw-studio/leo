@@ -20,7 +20,7 @@ type ProbeInput struct {
 
 // Classify decides whether one agent is busy. A connected bridge's busy
 // flag is authoritative. Otherwise the pane capture goes through the
-// harness's composer classifier, and only ComposerBusy counts: a dialog
+// harness's composer classifier, and only a busy state (ComposerBusy, ComposerBusyEmpty) counts: a dialog
 // (ComposerUnknown) or a failed capture is not busy, and the error is
 // returned for logging.
 func Classify(in ProbeInput) (Probe, error) {
@@ -39,7 +39,7 @@ func Classify(in ProbeInput) (Probe, error) {
 	if err != nil {
 		return probe, fmt.Errorf("agent %q: capture pane: %w", in.Name, err)
 	}
-	probe.Busy = classify(capture) == tmux.ComposerBusy
+	probe.Busy = classify(capture).IsBusy()
 	return probe, nil
 }
 

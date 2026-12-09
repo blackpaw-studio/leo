@@ -219,14 +219,14 @@ func TestComposerClassifier(t *testing.T) {
 		{"claude/multiline-draft", ClaudeComposerClassifier, claudeMultilineDraftCapture, ComposerDraft},
 		{"claude/placeholder", ClaudeComposerClassifier, claudePlaceholderCapture, ComposerEmpty},
 		{"claude/collapsed-paste", ClaudeComposerClassifier, claudeCollapsedPasteCapture, ComposerDraft},
-		{"claude/busy", ClaudeComposerClassifier, claudeBusyCapture, ComposerBusy},
+		{"claude/busy", ClaudeComposerClassifier, claudeBusyCapture, ComposerBusyEmpty},
 		{"claude/dialog", ClaudeComposerClassifier, claudeDialogCapture, ComposerUnknown},
 		{"claude/update-dialog", ClaudeComposerClassifier, claudeUpdateDialogCapture, ComposerUnknown},
 		{"claude/hook-review-dialog", ClaudeComposerClassifier, claudeHookReviewDialogCapture, ComposerUnknown},
 		{"claude/empty-capture", ClaudeComposerClassifier, "", ComposerUnknown},
 		{"claude/footer-only", ClaudeComposerClassifier, claudeFooterOnlyCapture, ComposerUnknown},
 		{"claude/idle-after-turn", ClaudeComposerClassifier, claudeIdleAfterTurn, ComposerEmpty},
-		{"claude/busy-in-layout", ClaudeComposerClassifier, claudeBusyInLayoutCapture, ComposerBusy},
+		{"claude/busy-in-layout", ClaudeComposerClassifier, claudeBusyInLayoutCapture, ComposerBusyEmpty},
 		{"claude/draft-in-layout", ClaudeComposerClassifier, claudeDraftInLayoutCapture, ComposerDraft},
 	}
 
@@ -373,7 +373,7 @@ func TestClaudeComposerClassifierIdleAfterTurnCapture(t *testing.T) {
 		{
 			"busy-summary",
 			strings.Replace(string(capture), "✻ Sautéed for 1s · done 2:02 PM", "✻ Cogitating… (esc to interrupt)", 1),
-			ComposerBusy,
+			ComposerBusyEmpty,
 		},
 		{
 			"draft",
@@ -475,7 +475,7 @@ func TestComposerClassifierIgnoresBusyWordsInProse(t *testing.T) {
 			"claude/spinner-above-todo-list",
 			ClaudeComposerClassifier,
 			"⏺ Starting.\n\n✢ Running tests… (esc to interrupt)\n  ⎿  ☐ write test\n     ☐ fix bug\n" + claudeBox,
-			ComposerBusy,
+			ComposerBusyEmpty,
 		},
 		{
 			"codex/prose-running-above-composer",
@@ -563,17 +563,17 @@ func TestClaudeComposerClassifierSpinnerFrames(t *testing.T) {
 		status string
 		want   ComposerState
 	}{
-		{"frame-·", "· Cogitating… (esc to interrupt)" + todos, ComposerBusy},
-		{"frame-✢", "✢ Cogitating… (esc to interrupt)" + todos, ComposerBusy},
-		{"frame-✳", "✳ Cogitating… (esc to interrupt)" + todos, ComposerBusy},
-		{"frame-✶", "✶ Cogitating… (esc to interrupt)" + todos, ComposerBusy},
-		{"frame-✻", "✻ Cogitating… (esc to interrupt)" + todos, ComposerBusy},
-		{"frame-✽", "✽ Cogitating… (esc to interrupt)" + todos, ComposerBusy},
-		{"frame-*", "* Cogitating… (esc to interrupt)" + todos, ComposerBusy},
-		{"frame-·-token-counter", "· Pondering (5s · ↑ 200 tokens)", ComposerBusy},
-		{"token-counter-without-interrupt-hint", "✻ Pondering… (5s · ↑ 200 tokens)", ComposerBusy},
-		{"token-counter-without-ellipsis", "✻ Pondering (5s · ↑ 200 tokens)", ComposerBusy},
-		{"queued-prompt-below-spinner", "✻ Pondering… (esc to interrupt)\n\n❯ also check the docs", ComposerBusy},
+		{"frame-·", "· Cogitating… (esc to interrupt)" + todos, ComposerBusyEmpty},
+		{"frame-✢", "✢ Cogitating… (esc to interrupt)" + todos, ComposerBusyEmpty},
+		{"frame-✳", "✳ Cogitating… (esc to interrupt)" + todos, ComposerBusyEmpty},
+		{"frame-✶", "✶ Cogitating… (esc to interrupt)" + todos, ComposerBusyEmpty},
+		{"frame-✻", "✻ Cogitating… (esc to interrupt)" + todos, ComposerBusyEmpty},
+		{"frame-✽", "✽ Cogitating… (esc to interrupt)" + todos, ComposerBusyEmpty},
+		{"frame-*", "* Cogitating… (esc to interrupt)" + todos, ComposerBusyEmpty},
+		{"frame-·-token-counter", "· Pondering (5s · ↑ 200 tokens)", ComposerBusyEmpty},
+		{"token-counter-without-interrupt-hint", "✻ Pondering… (5s · ↑ 200 tokens)", ComposerBusyEmpty},
+		{"token-counter-without-ellipsis", "✻ Pondering (5s · ↑ 200 tokens)", ComposerBusyEmpty},
+		{"queued-prompt-below-spinner", "✻ Pondering… (esc to interrupt)\n\n❯ also check the docs", ComposerBusyEmpty},
 		{"done-summary", "✻ Worked for 3s · done 6:08 PM", ComposerEmpty},
 		{"transcript-·-bullet", "⏺ Summary:\n  · the daemon is running\n· plain dot line", ComposerEmpty},
 		{"transcript-*-bullet", "⏺ Summary:\n* working on nothing", ComposerEmpty},
@@ -750,5 +750,93 @@ func TestCodexComposerClassifierMeasuresRowsInCells(t *testing.T) {
 				t.Fatalf("CodexComposerClassifier() = %s, want %s", got, tt.want)
 			}
 		})
+	}
+}
+
+// Captures from the dispatch-steering spike (Claude Code 2.1.340): a live
+// spinner above the box with the composer empty, holding claude's queued
+// hint, or holding a human draft (the footer then drops "esc to interrupt").
+const (
+	claudeBusyEmptySteerCapture = `
+⏺ Starting.
+
+✳ Sprouting… (6s · ↓ 80 tokens)
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt
+`
+	claudeBusyQueuedHintCapture = `
+⏺ Starting.
+
+✻ Sprouting… (17s · ↓ 80 tokens)
+
+────────────────────────────────────────────────────────────────────────────────
+❯ Press up to edit queued messages
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt
+`
+	claudeBusyDraftCapture = `
+⏺ Starting.
+
+✢ Creating… (7s · ↓ 80 tokens)
+
+────────────────────────────────────────────────────────────────────────────────
+❯ half typed draft
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+`
+)
+
+func TestClaudeComposerBusyEmpty(t *testing.T) {
+	t.Parallel()
+	if got := ClaudeComposerClassifier(claudeBusyEmptySteerCapture); got != ComposerBusyEmpty {
+		t.Fatalf("ClaudeComposerClassifier() = %s, want %s", got, ComposerBusyEmpty)
+	}
+}
+
+func TestClaudeComposerBusyQueuedHint(t *testing.T) {
+	t.Parallel()
+	if got := ClaudeComposerClassifier(claudeBusyQueuedHintCapture); got != ComposerBusyEmpty {
+		t.Fatalf("ClaudeComposerClassifier() = %s, want %s", got, ComposerBusyEmpty)
+	}
+}
+
+func TestClaudeComposerBusyDraft(t *testing.T) {
+	t.Parallel()
+	if got := ClaudeComposerClassifier(claudeBusyDraftCapture); got != ComposerBusy {
+		t.Fatalf("ClaudeComposerClassifier() = %s, want %s", got, ComposerBusy)
+	}
+}
+
+// A queued hint on an idle composer is not a busy state: nothing is running.
+func TestClaudeComposerQueuedHintWhenIdleIsEmpty(t *testing.T) {
+	t.Parallel()
+	capture := strings.Replace(claudeBusyQueuedHintCapture, "✻ Sprouting… (17s · ↓ 80 tokens)", "✻ Worked for 3s · done 6:08 PM", 1)
+	if got := ClaudeComposerClassifier(capture); got != ComposerEmpty {
+		t.Fatalf("ClaudeComposerClassifier() = %s, want %s", got, ComposerEmpty)
+	}
+}
+
+func TestCodexComposerBusyUnchanged(t *testing.T) {
+	t.Parallel()
+	if got := CodexComposerClassifier(codexBusyCapture); got != ComposerBusy {
+		t.Fatalf("CodexComposerClassifier() = %s, want %s", got, ComposerBusy)
+	}
+}
+
+func TestComposerStateIsBusy(t *testing.T) {
+	t.Parallel()
+	for state, want := range map[ComposerState]bool{
+		ComposerBusy: true, ComposerBusyEmpty: true,
+		ComposerEmpty: false, ComposerDraft: false, ComposerUnknown: false,
+	} {
+		if got := state.IsBusy(); got != want {
+			t.Errorf("%s.IsBusy() = %v, want %v", state, got, want)
+		}
+	}
+	if got := ComposerBusyEmpty.String(); got != "busy-empty" {
+		t.Errorf("String() = %q", got)
 	}
 }

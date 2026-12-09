@@ -157,3 +157,32 @@ func TestAbortPromptWithSendsEscapeOnlyWhenBusy(t *testing.T) {
 		})
 	}
 }
+
+// A claude pane with a running turn and an empty composer reads busy-empty;
+// aborting it must still send the abort keys.
+func TestAbortPromptWithSendsKeysWhenBusyEmpty(t *testing.T) {
+	const resolvedPane = "%7"
+	var got [][]string
+	orig := execCommand
+	defer func() { execCommand = orig }()
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if isListPanes(args) {
+			return exec.Command("printf", "%s", paneListOutput(resolvedPane))
+		}
+		got = append(got, append([]string{name}, args...))
+		if len(args) > 2 && args[2] == "capture-pane" {
+			return exec.Command("printf", "%s", claudeBusyEmptySteerCapture)
+		}
+		return exec.Command("true")
+	}
+	if err := AbortPromptWith(context.Background(), "tmux", "leo-x", []string{"Escape"}, ClaudeComposerClassifier); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{
+		{"tmux", "-L", "leo", "capture-pane", "-p", "-t", resolvedPane},
+		{"tmux", "-L", "leo", "send-keys", "-t", resolvedPane, "Escape"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("calls:\n got %#v\nwant %#v", got, want)
+	}
+}
