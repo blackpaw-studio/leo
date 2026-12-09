@@ -37,8 +37,28 @@ func InjectInto(ctx context.Context, tmuxPath, paneID string, classify ComposerC
 	return InjectIntoWith(ctx, tmuxPath, paneID, classify, text, beforeEnter, execCommand)
 }
 
-// InjectIntoWith is InjectInto with an injectable tmux command runner.
-func InjectIntoWith(ctx context.Context, tmuxPath, paneID string, classify ComposerClassifier, text string, beforeEnter func() error, command CommandFunc) error {
+// InjectOption tunes InjectIntoWith.
+type InjectOption func(*injectOptions)
+
+type injectOptions struct {
+	allowBusyEmpty bool
+}
+
+// AllowBusyEmpty lets the paste proceed while a turn is running, provided the
+// composer is empty (ComposerBusyEmpty). Only a steer sets it: the harness
+// queues the pasted message into the running turn. A running turn with a draft
+// in the composer (ComposerBusy) is refused either way.
+func AllowBusyEmpty() InjectOption {
+	return func(o *injectOptions) { o.allowBusyEmpty = true }
+}
+
+// InjectIntoWith is InjectInto with an injectable tmux command runner and
+// options.
+func InjectIntoWith(ctx context.Context, tmuxPath, paneID string, classify ComposerClassifier, text string, beforeEnter func() error, command CommandFunc, opts ...InjectOption) error {
+	var options injectOptions
+	for _, opt := range opts {
+		opt(&options)
+	}
 	capture := func() (string, error) {
 		cctx, cancel := context.WithTimeout(ctx, injectCommandTimeout)
 		defer cancel()
@@ -54,6 +74,10 @@ func InjectIntoWith(ctx context.Context, tmuxPath, paneID string, classify Compo
 	switch classify(before) {
 	case ComposerBusy:
 		return ErrComposerBusy
+	case ComposerBusyEmpty:
+		if !options.allowBusyEmpty {
+			return ErrComposerBusy
+		}
 	case ComposerEmpty:
 	default:
 		return ErrComposerUnknown
