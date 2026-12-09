@@ -420,7 +420,7 @@ func (d *Dispatcher) adoptStopLocked(s *runState, key string) *Turn {
 	workingUnbound := 0
 	for i := range s.record.Turns {
 		t := &s.record.Turns[i]
-		if t.Outcome != "" || t.Queued {
+		if t.Outcome != "" || t.Queued || (t.Steer && !t.Delivered) {
 			continue
 		}
 		if !t.isBound() && (t.Source == TurnSourceUser || t.Delivered) {
