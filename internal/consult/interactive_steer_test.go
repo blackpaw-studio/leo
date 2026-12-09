@@ -17,11 +17,15 @@ type steeringFakeRuntime struct {
 	steered  []string
 	steerErr error
 	ackSteer bool
+	// runtimeAck has the runtime ack the steer itself, as a bridge does.
+	runtimeAck bool
 	// beforeSteer runs as the pane is handed the text.
 	beforeSteer func()
+	// frame, when set, frames a message as a live bridge would.
+	frame func(string) string
 }
 
-func (r *steeringFakeRuntime) Steer(_ context.Context, _ string, text string, arm func() error) error {
+func (r *steeringFakeRuntime) Steer(_ context.Context, _ string, text string, arm func() error) (bool, error) {
 	if r.beforeSteer != nil {
 		r.beforeSteer()
 	}
@@ -29,12 +33,21 @@ func (r *steeringFakeRuntime) Steer(_ context.Context, _ string, text string, ar
 	defer r.smu.Unlock()
 	r.steered = append(r.steered, text)
 	if r.steerErr != nil {
-		return r.steerErr
+		return false, r.steerErr
 	}
-	if r.ackSteer {
-		return arm()
+	if r.ackSteer || r.runtimeAck {
+		if err := arm(); err != nil {
+			return false, err
+		}
 	}
-	return nil
+	return r.runtimeAck, nil
+}
+
+func (r *steeringFakeRuntime) FrameMessage(_ string, message string) string {
+	if r.frame == nil {
+		return message
+	}
+	return r.frame(message)
 }
 
 func (r *steeringFakeRuntime) steers() []string {

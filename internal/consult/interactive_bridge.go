@@ -339,6 +339,37 @@ func deliverOverBridge(ctx context.Context, hub *bridge.Hub, d bridgedDispatch, 
 	return err
 }
 
+// steerOverBridge arms the steer, then sends text as the mod's steer
+// command and waits up to timeout for its ack, which the mod sends once it
+// has called submit (not when the steer enters the turn, which can be
+// minutes later). Unlike a deliver, an unacked steer is withdrawn rather
+// than left queued: a steer is for the turn running now, so it reports
+// errSteerUnacked (safe to retry). A mod whose claude rejects a mid-turn
+// submit acks "unsupported:", which is ErrSteerUnsupported. It never falls
+// back to tmux, which could deliver it twice.
+func steerOverBridge(ctx context.Context, hub *bridge.Hub, d bridgedDispatch, timeout time.Duration, text string, arm func() error) error {
+	if arm != nil {
+		if err := arm(); err != nil {
+			return err
+		}
+	}
+	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+	cmd := bridge.Steer(text)
+	cmd.ID = commandIDFrom(ctx)
+	err := hub.SendTo(sendCtx, d.target, cmd)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, bridge.ErrAckTimeout):
+		fmt.Fprintf(os.Stderr, "dispatch %s: leo bridge has not acked the steer within %s; withdrawn\n", d.id, timeout)
+		return errSteerUnacked
+	case errors.Is(err, bridge.ErrRejected) && strings.Contains(err.Error(), "unsupported:"):
+		return fmt.Errorf("%w: %v", ErrSteerUnsupported, err)
+	}
+	return err
+}
+
 // BridgeReportSink is what the dispatch bridge subscriber drives; the
 // Dispatcher is one.
 type BridgeReportSink interface {

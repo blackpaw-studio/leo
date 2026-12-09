@@ -78,7 +78,11 @@ type Turn struct {
 	// covered it.
 	Steer bool `json:"steer,omitempty"`
 	// SteeredInto is the turn a steer was sent into.
-	SteeredInto   string      `json:"steered_into,omitempty"`
+	SteeredInto string `json:"steered_into,omitempty"`
+	// SteerFate is how a delivered steer reached the session: folded into
+	// the turn it steered, or drained as a turn of its own (see
+	// steerFolded, steerDrained); "" while it is unseen or riding.
+	SteerFate     string      `json:"steer_fate,omitempty"`
 	Outcome       TurnOutcome `json:"outcome,omitempty"`
 	Status        Status      `json:"status,omitempty"`
 	Error         string      `json:"error,omitempty"`

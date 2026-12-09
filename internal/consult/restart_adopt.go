@@ -310,7 +310,7 @@ func (d *Dispatcher) observeAdoptedPaneLocked(s *runState, now time.Time, screen
 func workingSinceLocked(s *runState) time.Time {
 	var since time.Time
 	for _, t := range s.record.Turns {
-		if t.Outcome == "" && (t.Source == TurnSourceUser || t.Delivered) && (since.IsZero() || t.StartedAt.Before(since)) {
+		if t.Outcome == "" && t.working() && (since.IsZero() || t.StartedAt.Before(since)) {
 			since = t.StartedAt
 		}
 	}

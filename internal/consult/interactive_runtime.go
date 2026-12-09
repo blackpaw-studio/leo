@@ -487,11 +487,35 @@ func (r *TmuxInteractiveRuntime) InjectOpening(ctx context.Context, paneID, text
 	}
 }
 
-func (r *TmuxInteractiveRuntime) inject(ctx context.Context, paneID, text string, arm func() error) error {
+// Steer hands text to a pane whose turn is running. A dispatch whose bridge
+// is live gets the mod's steer command, which the mod acks (acked). One
+// whose bridge owns its reports but is down right now is refused as
+// transient: a paste's submit would never be reported, so its ack could not
+// be seen. Any other pane gets a paste into its busy-but-empty composer,
+// acked later by the session's submit; a draft refuses it.
+func (r *TmuxInteractiveRuntime) Steer(ctx context.Context, paneID, text string, arm func() error) (bool, error) {
+	d, hub, live := r.liveBridge(paneID)
+	if live {
+		if err := steerOverBridge(ctx, hub, d, r.bridgeWiring().sendTimeout(), text, arm); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	if d.key != "" && r.BridgeOwnsReports(d.id) {
+		return false, errors.New("the leo bridge is not connected; wait and retry")
+	}
+	err := r.inject(ctx, paneID, text, arm, tmux.AllowBusyEmpty())
+	if errors.Is(err, tmux.ErrComposerBusy) {
+		return false, fmt.Errorf("composer holds a draft; wait and retry: %w", err)
+	}
+	return false, err
+}
+
+func (r *TmuxInteractiveRuntime) inject(ctx context.Context, paneID, text string, arm func() error, opts ...tmux.InjectOption) error {
 	command := func(ctx context.Context, _ string, args ...string) *exec.Cmd {
 		return r.commandArgs(ctx, args...)
 	}
-	err := tmux.InjectIntoWith(ctx, r.tmuxPath, paneID, r.classifier(paneID), text, arm, tmux.CommandFunc(command))
+	err := tmux.InjectIntoWith(ctx, r.tmuxPath, paneID, r.classifier(paneID), text, arm, tmux.CommandFunc(command), opts...)
 	if errors.Is(err, tmux.ErrComposerBusy) || errors.Is(err, tmux.ErrComposerUnknown) {
 		return r.describeRejection(ctx, paneID, err)
 	}

@@ -139,7 +139,7 @@ func waitingTurnLocked(s *runState) *Turn {
 func workingTurnsLocked(s *runState) []*Turn {
 	var turns []*Turn
 	for i := range s.record.Turns {
-		if t := &s.record.Turns[i]; t.Outcome == "" && !t.Queued && (t.Source == TurnSourceUser || t.Delivered) {
+		if t := &s.record.Turns[i]; t.Outcome == "" && !t.Queued && t.working() {
 			turns = append(turns, t)
 		}
 	}
@@ -151,7 +151,7 @@ func workingTurnsLocked(s *runState) []*Turn {
 func lastWorkingTurnLocked(s *runState) *Turn {
 	for i := len(s.record.Turns) - 1; i >= 0; i-- {
 		t := &s.record.Turns[i]
-		if t.Outcome == "" && !t.Queued && (t.Source == TurnSourceUser || t.Delivered) {
+		if t.Outcome == "" && !t.Queued && t.working() {
 			return t
 		}
 	}
@@ -420,10 +420,10 @@ func (d *Dispatcher) adoptStopLocked(s *runState, key string) *Turn {
 	workingUnbound := 0
 	for i := range s.record.Turns {
 		t := &s.record.Turns[i]
-		if t.Outcome != "" || t.Queued || (t.Steer && !t.Delivered) {
+		if t.Outcome != "" || t.Queued || t.openSteerOutside() {
 			continue
 		}
-		if !t.isBound() && (t.Source == TurnSourceUser || t.Delivered) {
+		if !t.isBound() && t.working() {
 			working = t
 			workingUnbound++
 		}
@@ -484,10 +484,10 @@ func (d *Dispatcher) stopOneLocked(s *runState, event string, p map[string]any, 
 	var target *Turn
 	for i := range s.record.Turns {
 		t := &s.record.Turns[i]
-		if t.Outcome != "" || t.Queued {
+		if t.Outcome != "" || t.Queued || t.openSteerOutside() {
 			continue
 		}
-		if t.Source == TurnSourceUser || t.Delivered {
+		if t.working() {
 			target = t
 			break
 		}

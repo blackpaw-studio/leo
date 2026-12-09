@@ -661,7 +661,7 @@ func (d *Dispatcher) hasOpenTurnLocked(s *runState) bool {
 
 func (d *Dispatcher) hasWorkingTurnLocked(s *runState) bool {
 	for _, t := range s.record.Turns {
-		if t.Outcome == "" && (t.Source == TurnSourceUser || t.Delivered) {
+		if t.Outcome == "" && t.working() {
 			return true
 		}
 	}
@@ -695,7 +695,7 @@ func (d *Dispatcher) interactiveStatusLocked(s *runState, boundary time.Time) St
 		switch {
 		case t.Pending != nil:
 			waiting = true
-		case t.Source == TurnSourceUser || t.Delivered:
+		case t.working():
 			return StatusRunning
 		case !t.SlotHeld && !t.Steer:
 			// A steer holds no slot of its own: it rides the running turn's.
@@ -720,12 +720,12 @@ func (d *Dispatcher) interactiveStatusLocked(s *runState, boundary time.Time) St
 func startPendingLocked(s *runState) bool {
 	open := false
 	for _, t := range s.record.Turns {
-		if t.Outcome != "" || (t.Steer && !t.Delivered) {
-			// An unseen steer is no sent turn awaiting its start: nothing
-			// is injected into the pane on its account.
+		if t.Outcome != "" || t.openSteerOutside() {
+			// An unseen or riding steer is no sent turn awaiting its
+			// start: nothing is injected into the pane on its account.
 			continue
 		}
-		if t.Pending != nil || t.Source == TurnSourceUser || t.Delivered {
+		if t.Pending != nil || t.working() {
 			return false
 		}
 		open = true
@@ -1153,7 +1153,7 @@ func (d *Dispatcher) matchSubmitLocked(s *runState, prompt, hid string, injected
 // orchestrator turns are not running yet.
 func hasWorkingTurnLocked(s *runState) bool {
 	for _, t := range s.record.Turns {
-		if t.Outcome == "" && (t.Source == TurnSourceUser || t.Delivered) {
+		if t.Outcome == "" && t.working() {
 			return true
 		}
 	}
@@ -1168,7 +1168,7 @@ func hasWorkingTurnLocked(s *runState) bool {
 func (d *Dispatcher) closeWorkingLocked(s *runState, o TurnOutcome, text string) {
 	var working []string
 	for _, t := range s.record.Turns {
-		if t.Outcome == "" && (t.Source == TurnSourceUser || t.Delivered) {
+		if t.Outcome == "" && t.working() {
 			working = append(working, t.TurnID)
 		}
 	}
@@ -1373,7 +1373,7 @@ const undeliveredPreviewRunes = 200
 // ack is not followed here. Any other turn keeps the text it has ("" leaves
 // it as is).
 func endedTurnText(id string, t Turn) string {
-	if t.Source != TurnSourceOrchestrator || t.Delivered {
+	if t.Source != TurnSourceOrchestrator || t.working() || (t.Delivered && !t.Steer) {
 		return ""
 	}
 	if t.Steer {
