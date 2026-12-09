@@ -1,6 +1,6 @@
 # Mid-turn steering for interactive dispatches
 
-Status: draft · 2026-12-08
+Status: approved · 2026-12-08 · revised after spike
 
 ## Problem
 
@@ -31,19 +31,33 @@ while a turn runs is queued and shown to the model at the next tool boundary.
    delivers the message as a steer. All other statuses keep today's handling:
    `idle` is a normal follow-up, `needs_input` stays refused (answer with
    `decision`), and `waiting`/queued/releasing keep their current errors.
-2. **Delivery**: the text is submitted into the running claude session so that
-   claude queues it mid-turn. This happens even when the bridge is live,
-   because the bridge's `prompt.submit` waits for idle. The mechanism is fixed
-   by the verification spike below.
-3. **Acknowledgement**: a steer counts as *delivered* when claude's
-   UserPromptSubmit for that text is observed. If it is not observed within the
-   existing ack window, the send resolves `lost · undelivered`. That is safe to
-   retry. Never re-send on the strength of delivered alone.
-4. **Attribution**: a steer opens no turn of its own. The call returns the id of
-   the turn it steered (`steered into turn #N`). Waiting on that id yields that
-   turn's result, as today. If claude finishes the turn before reaching a tool
-   boundary and runs the queued prompt as its next turn, the steer's id resolves
-   with the result of the Stop that drained it.
+2. **Delivery** (mechanism fixed by the spike, `2026-12-08-dispatch-steering-spike.md`):
+   - *Bridged*: a new bridge `steer` command. The mod calls
+     `$.prompt.submit({ text, wait: false })`, which lets the prompt enter the
+     running turn after the tool calls under way. No composer and no paste, it
+     works over a human draft, and its origin is `plugin`. A claude version
+     that rejects `wait: false` is refused as unsupported.
+   - *Unbridged*: tmux paste + Enter. The composer classifier gains a
+     busy-empty state (spinner live, composer empty or showing claude's
+     queued-messages hint) that a steer may paste into. Busy with a draft is
+     still refused, and so are ordinary follow-ups in either busy state.
+3. **Acknowledgement**: a steer counts as *delivered* when (bridged) the mod
+   acks that it called `$.prompt.submit`, without waiting on its promise, or
+   (unbridged) claude's UserPromptSubmit for that text is observed. Both
+   happen promptly. Entry into the turn can come minutes later, at the end of
+   the current tool call, and must not be the ack. Missing the ack window
+   resolves `lost · undelivered`, which is safe to retry. Never re-send on the
+   strength of delivered alone.
+4. **Attribution**: a steer opens no harness turn. The call returns its own
+   turn id (`<run>#K`, so `leo_wait` and notify work unchanged) and names the
+   turn it steered (`steered into turn #N`). The steer's id resolves with the
+   result of the Stop that covered it, and turn N still resolves as usual. *Folded* (seen at a tool boundary): it resolves with
+   turn N's Stop. *Drained* (turn N ended before a tool boundary, so claude runs
+   the steer as its next turn): it resolves with that next turn's Stop.
+   Bridged: the mod tracks the steer like a deliver and routes the next
+   `turn.start`. Unbridged: Stop(N)'s transcript has no `queued_command` for the
+   text, and a second Stop follows with no UserPromptSubmit before it. Leo's
+   turn tracking must accept that Stop.
 5. **One unseen steer per run**: a second steer before the first is delivered is
    rejected as transient ("a steer is already pending; wait and retry"). The
    existing one-queued-follow-up rule is unaffected.
@@ -53,25 +67,21 @@ while a turn runs is queued and shown to the model at the next tool boundary.
    orchestrator turn. Today's `openTurnLocked` → `loseUndeliveredLocked` must
    not run for a steer.
 8. A steer is a leo send, not human typing: it does not set `record.Steered`.
-   The existing human "steered" semantics are unchanged.
+   A tmux-pasted steer reaches the bridge as `origin: composer`, so a
+   pending-steer marker must suppress the human-steered path for it. The
+   existing human "steered" semantics are unchanged.
 9. Run ends (Stop, cancel, release, daemon shutdown) while a steer is
    undelivered: the steer resolves `interrupted` or `lost` with the reason, the
-   same as a queued follow-up today.
+   same as a queued follow-up today. Bridged, an
+   aborted turn resolves the submit as `{drop: ...}`, which maps to
+   `interrupted`.
 
-## Verification spike (first plan step, before any code)
+## Verification spike
 
-Against a live claude dispatch, bridged and unbridged, establish:
-- which input path gets a mid-turn prompt into claude's queue while the bridge
-  is live (tmux paste into the composer under a spinner, the bridge, or the
-  inbox socket);
-- which hooks fire and when: UserPromptSubmit at submit or at drain, and with
-  which session/turn ids; whether a queued prompt drained at a tool boundary
-  produces its own Stop;
-- how the composer classifier must change so that a busy-but-empty composer
-  accepts a steer paste, while a composer holding text is still refused.
-
-If the spike shows a requirement above can't be met, stop and bring it back
-before planning further.
+Done: `2026-12-08-dispatch-steering-spike.md` (Claude Code 2.1.340). Not yet
+verified: the daemon end of the bridge `steer` command, the unbridged abort
+case, and a steer on top of an already-queued human message. The plan covers
+these.
 
 ## Docs and tool text
 
