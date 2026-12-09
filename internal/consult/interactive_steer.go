@@ -398,3 +398,16 @@ func (d *Dispatcher) dropSteerLocked(s *runState, commandID, reason string) {
 		return
 	}
 }
+
+// loseOpenSteersLocked resolves an adopted run's steers that were not yet a
+// turn of their own (unseen or riding) lost: what would have placed them
+// (the arming, the bridge command id) lived only in the dead daemon. They
+// may or may not have run. A drained steer is a working turn and stays.
+func (d *Dispatcher) loseOpenSteersLocked(s *runState) {
+	for _, t := range s.record.Turns {
+		if t.openSteerOutside() {
+			d.closeTurnLocked(s, t.TurnID, TurnLost, endedSteerText(t.Text, "the daemon restarted"))
+		}
+	}
+	s.pendingSteer = ""
+}
