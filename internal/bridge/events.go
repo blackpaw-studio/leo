@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 )
@@ -33,9 +34,12 @@ type Event struct {
 	// submission's origin kind.
 	CommandID string
 	Origin    string
-	EventID   string       // stable across retries of one event; may be empty
-	Tokens    *TurnTokens  // turn.complete: the turn's own token counts
-	Pending   *PendingWork // turn.complete: background work left in flight
+	// Folded (turn.complete) lists the steer command ids that folded into
+	// the turn; CommandID (steer.drop) names the steer that dropped.
+	Folded  []string
+	EventID string       // stable across retries of one event; may be empty
+	Tokens  *TurnTokens  // turn.complete: the turn's own token counts
+	Pending *PendingWork // turn.complete: background work left in flight
 	// Observe event payloads (see Report): exactly the one matching Name is
 	// set, except that a hello may carry Subagents (the mod's running
 	// count). The observability projection reads these; nothing else does.
@@ -227,6 +231,7 @@ func (h *Hub) recordLocked(agent string, st *agentState, r Report) Event {
 		TurnID:        r.TurnID,
 		CommandID:     r.CommandID,
 		Origin:        r.Origin,
+		Folded:        slices.Clone(r.Folded),
 		EventID:       r.EventID,
 		Tokens:        cloneTokens(r.Tokens),
 		Pending:       clonePending(r.Pending),

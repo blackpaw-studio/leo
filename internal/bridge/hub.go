@@ -340,8 +340,9 @@ func (h *Hub) ackTimeoutFor(op string) time.Duration {
 }
 
 // isSerial reports whether the mod runs op on its in-order command chain.
-// Interrupt is the one op it runs at once, ahead of the queue.
-func isSerial(op string) bool { return op != OpInterrupt }
+// Interrupt and steer are the ops it runs at once, ahead of the queue: an
+// interrupt must act now, and a steer is meant for the turn running now.
+func isSerial(op string) bool { return op != OpInterrupt && op != OpSteer }
 
 // ackClock reports whether p's ack clock is paused, the epoch its running
 // clock was armed under (a change means "restart in full"), and the channel
@@ -358,7 +359,7 @@ func (h *Hub) ackClock(agent string, p *pending) (paused bool, epoch uint64, cha
 	if isSerial(p.cmd.Op) && queuedBehindLocked(st.outbox, p) {
 		return true, 0, h.changed
 	}
-	if p.cmd.Op == OpInterrupt {
+	if !isSerial(p.cmd.Op) {
 		return false, 0, h.changed
 	}
 	return st.ackClockPaused, st.idleEpoch, h.changed

@@ -20,6 +20,11 @@ const (
 	OpCompact   = "compact"
 	OpClear     = "clear"
 	OpInterrupt = "interrupt"
+	// OpSteer submits text into the running turn without waiting for idle
+	// ($.prompt.submit with wait:false). The mod acks once it has called
+	// submit, not when the prompt is accepted, and acks ok:false with an
+	// "unsupported:" prefix when the claude version rejects wait:false.
+	OpSteer = "steer"
 )
 
 // Report types (mod → daemon).
@@ -46,6 +51,9 @@ const (
 	EventTurnStart    = "turn.start"
 	EventTurnComplete = "turn.complete"
 	EventSessionEnd   = "session.end"
+	// EventSteerDrop reports that a steer's submit resolved {drop} or
+	// rejected after the mod had acked it (command_id, message).
+	EventSteerDrop = "steer.drop"
 
 	// Observe events feed the observability API, not dispatch turn state
 	// (see observe_reports.go for their payloads). The hub passes them to
@@ -77,7 +85,7 @@ var (
 type Command struct {
 	ID           string
 	Op           string
-	Text         string // deliver
+	Text         string // deliver, steer
 	AsUser       bool   // deliver
 	Instructions string // compact, optional
 }
@@ -98,6 +106,10 @@ func Clear() Command { return Command{Op: OpClear} }
 
 // Interrupt aborts the running turn.
 func Interrupt() Command { return Command{Op: OpInterrupt} }
+
+// Steer submits text into the turn that is running now, to be seen at its
+// next tool boundary (or run as the next turn if it ends first).
+func Steer(text string) Command { return Command{Op: OpSteer, Text: text} }
 
 // Opening is the deliver of an opening prompt: text as the user's own
 // prompt, under OpeningID(scope, text).
@@ -126,6 +138,11 @@ func (c Command) Validate() error {
 			return fmt.Errorf("%w: deliver requires text", ErrInvalidCommand)
 		}
 		return nil
+	case OpSteer:
+		if c.Text == "" {
+			return fmt.Errorf("%w: steer requires text", ErrInvalidCommand)
+		}
+		return nil
 	case OpCompact, OpClear, OpInterrupt:
 		return nil
 	case "":
@@ -144,6 +161,11 @@ type (
 		Text   string `json:"text"`
 		AsUser bool   `json:"as_user"`
 	}
+	wireSteer struct {
+		ID   string `json:"id"`
+		Op   string `json:"op"`
+		Text string `json:"text"`
+	}
 	wireCompact struct {
 		ID           string `json:"id"`
 		Op           string `json:"op"`
@@ -159,6 +181,8 @@ func (c Command) wire() any {
 	switch c.Op {
 	case OpDeliver:
 		return wireDeliver{ID: c.ID, Op: c.Op, Text: c.Text, AsUser: c.AsUser}
+	case OpSteer:
+		return wireSteer{ID: c.ID, Op: c.Op, Text: c.Text}
 	case OpCompact:
 		return wireCompact{ID: c.ID, Op: c.Op, Instructions: c.Instructions}
 	default:
@@ -210,13 +234,17 @@ type Report struct {
 	Usage   json.RawMessage // a JSON object, or nil when absent
 	Reason  string
 	Prompt  string // turn.start: the prompt the turn began with
-	Message string // turn.complete: the assistant's final message
+	Message string // turn.complete: the assistant's final message; steer.drop: why it dropped
 	// TurnID (turn.start, turn.complete) is the engine's id for the turn:
 	// the exact key a Stop is attributed to its turn by.
 	TurnID string
+	// Folded (turn.complete) lists the steer command ids that folded into
+	// the turn at one of its tool boundaries.
+	Folded []string
 	// CommandID and Origin (turn.start) say what submitted the turn: the
 	// command leo sent the mod, when this turn is that command's own, and
-	// the submission's origin kind (plugin, composer, ...).
+	// the submission's origin kind (plugin, composer, ...). steer.drop
+	// carries the dropped steer's CommandID.
 	CommandID string
 	Origin    string
 	// EventID is stable across the mod's retries of one event, so a replay
@@ -250,7 +278,7 @@ var reportKeys = map[string]map[string]bool{
 	ReportAck:   {"type": true, "id": true, "ok": true, "error": true},
 	ReportEvent: {
 		"type": true, "name": true, "event_id": true, "usage": true, "reason": true, "prompt": true, "message": true, "tokens": true, "pending": true,
-		"turn_id": true, "command_id": true, "origin": true,
+		"turn_id": true, "command_id": true, "origin": true, "folded": true,
 		"tool": true, "summary": true, "state": true, "kind": true, "running": true, "phase": true, "trigger": true, "error": true,
 		"level": true,
 	},
@@ -262,10 +290,11 @@ var reportKeys = map[string]map[string]bool{
 // event's payload.
 var eventOnlyKeys = map[string][]string{
 	"prompt":     {EventTurnStart},
-	"command_id": {EventTurnStart},
+	"command_id": {EventTurnStart, EventSteerDrop},
+	"folded":     {EventTurnComplete},
 	"origin":     {EventTurnStart},
 	"turn_id":    {EventTurnStart, EventTurnComplete},
-	"message":    {EventTurnComplete},
+	"message":    {EventTurnComplete, EventSteerDrop},
 	"tokens":     {EventTurnComplete},
 	"pending":    {EventTurnComplete},
 	"tool":       {EventActivity, EventAttention},
@@ -283,6 +312,7 @@ var eventNames = map[string]bool{
 	EventTurnStart:    true,
 	EventTurnComplete: true,
 	EventSessionEnd:   true,
+	EventSteerDrop:    true,
 	EventActivity:     true,
 	EventAttention:    true,
 	EventSubagents:    true,
@@ -462,6 +492,13 @@ func parseEvent(fields map[string]json.RawMessage) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
+	folded, err := foldedField(fields)
+	if err != nil {
+		return Report{}, err
+	}
+	if name == EventSteerDrop && commandID == "" {
+		return Report{}, invalidReport("steer.drop requires command_id")
+	}
 	tokens, err := parseTokens(fields)
 	if err != nil {
 		return Report{}, err
@@ -470,7 +507,7 @@ func parseEvent(fields map[string]json.RawMessage) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	report := Report{Type: ReportEvent, Name: name, Usage: usage, Reason: reason, Prompt: prompt, Message: message, EventID: eventID, TurnID: turnID, CommandID: commandID, Origin: origin, Tokens: tokens, Pending: pending}
+	report := Report{Type: ReportEvent, Name: name, Usage: usage, Reason: reason, Prompt: prompt, Message: message, EventID: eventID, TurnID: turnID, CommandID: commandID, Origin: origin, Folded: folded, Tokens: tokens, Pending: pending}
 	if err := parseObservePayload(fields, &report); err != nil {
 		return Report{}, err
 	}
@@ -493,6 +530,38 @@ func idField(fields map[string]json.RawMessage, key string) (string, error) {
 		return "", invalidReport("%s must be at most %d bytes with no control characters", key, MaxEventIDLen)
 	}
 	return id, nil
+}
+
+// MaxFolded bounds how many steers one turn.complete may report folded. Leo
+// keeps one unseen steer per run, so a real report carries one or two.
+const MaxFolded = 64
+
+// foldedField reads turn.complete's optional folded list: command ids, each
+// a non-empty identifier (see idField).
+func foldedField(fields map[string]json.RawMessage) ([]string, error) {
+	raw, present := fields["folded"]
+	if !present {
+		return nil, nil
+	}
+	var ids []json.RawMessage
+	if isNull(raw) || json.Unmarshal(raw, &ids) != nil {
+		return nil, invalidReport("folded must be an array of command ids")
+	}
+	if len(ids) > MaxFolded {
+		return nil, invalidReport("folded must list at most %d command ids", MaxFolded)
+	}
+	out := make([]string, 0, len(ids))
+	for _, item := range ids {
+		id, err := idField(map[string]json.RawMessage{"folded": item}, "folded")
+		if err != nil {
+			return nil, err
+		}
+		if id == "" {
+			return nil, invalidReport("folded must not hold an empty command id")
+		}
+		out = append(out, id)
+	}
+	return out, nil
 }
 
 // maxOriginLen bounds a prompt origin kind (composer, plugin, ...).

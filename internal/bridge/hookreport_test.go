@@ -3,6 +3,8 @@ package bridge
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -105,5 +107,61 @@ func TestHookPayloadTranslation(t *testing.T) {
 				t.Fatalf("payload=%v, want %v", payload, tc.want)
 			}
 		})
+	}
+}
+
+func TestHookPayloadSteerDrop(t *testing.T) {
+	eventID, raw, ok := HookPayload(Event{Name: EventSteerDrop, SessionID: "s-1", CommandID: "c-9", Message: "turn aborted", EventID: "steer.drop:c-9"})
+	if !ok {
+		t.Fatal("no payload")
+	}
+	if eventID != "bridge:steer.drop:c-9" {
+		t.Fatalf("eventID = %q", eventID)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"hook_event_name": "steerdrop", "session_id": "s-1", "command_id": "c-9", "message": "turn aborted"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("payload = %v, want %v", got, want)
+	}
+}
+
+func TestHookPayloadTurnCompleteFolded(t *testing.T) {
+	_, raw, ok := HookPayload(Event{Name: EventTurnComplete, TurnID: "t-1", Folded: []string{"c1", "c2"}})
+	if !ok {
+		t.Fatal("no payload")
+	}
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"hook_event_name": "Stop", "bridge_turn_id": "t-1", "folded_command_ids": []any{"c1", "c2"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("payload = %v, want %v", got, want)
+	}
+	// An aborted turn folds nothing, and a Stop with no folds omits the key.
+	_, raw, _ = HookPayload(Event{Name: EventTurnComplete, TurnID: "t-1"})
+	if strings.Contains(string(raw), "folded_command_ids") {
+		t.Fatalf("payload names folds when none: %s", raw)
+	}
+}
+
+func TestSubscriberSeesFoldedAndSteerDrop(t *testing.T) {
+	h := newTestHub(newFakeClock())
+	mustConnect(t, h, agentA)
+	var got []Event
+	h.AddSubscriber(SubscriberFunc(func(ev Event) { got = append(got, ev) }))
+	for _, r := range []Report{
+		{Type: ReportEvent, Name: EventTurnComplete, TurnID: "t-1", Folded: []string{"c1"}},
+		{Type: ReportEvent, Name: EventSteerDrop, CommandID: "c2", Message: "dropped"},
+	} {
+		if err := h.Apply(agentA, launchOf(t, h, agentA), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(got) != 2 || !slices.Equal(got[0].Folded, []string{"c1"}) || got[1].Name != EventSteerDrop || got[1].CommandID != "c2" || got[1].Message != "dropped" {
+		t.Fatalf("events = %+v", got)
 	}
 }

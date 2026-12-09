@@ -3,6 +3,7 @@ package bridge
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -277,5 +278,77 @@ func TestOpeningIDIsStablePerScopeAndText(t *testing.T) {
 	cmd := Opening("s-1", "brief")
 	if cmd.ID != a || cmd.Op != OpDeliver || !cmd.AsUser || cmd.Text != "brief" {
 		t.Fatalf("Opening = %+v", cmd)
+	}
+}
+
+func TestSteerCommandWire(t *testing.T) {
+	got, err := withID(Steer("also say \"BANANA\"\nplease"), "s1").MarshalLine()
+	if err != nil {
+		t.Fatalf("MarshalLine: %v", err)
+	}
+	const want = `{"id":"s1","op":"steer","text":"also say \"BANANA\"\nplease"}` + "\n"
+	if string(got) != want {
+		t.Fatalf("wire mismatch\n got: %s\nwant: %s", got, want)
+	}
+	if strings.Contains(string(got), "as_user") {
+		t.Fatalf("steer wire carries as_user: %s", got)
+	}
+}
+
+func TestSteerRequiresText(t *testing.T) {
+	if err := Steer("x").Validate(); err != nil {
+		t.Fatalf("Validate(steer x) = %v", err)
+	}
+	err := Steer("").Validate()
+	if err == nil || !errors.Is(err, ErrInvalidCommand) {
+		t.Fatalf("Validate(steer empty) = %v, want ErrInvalidCommand", err)
+	}
+}
+
+func TestParseReportTurnCompleteFolded(t *testing.T) {
+	got, err := ParseReport([]byte(`{"type":"event","name":"turn.complete","turn_id":"t-1","folded":["c1","c2"]}`))
+	if err != nil {
+		t.Fatalf("ParseReport: %v", err)
+	}
+	if !slices.Equal(got.Folded, []string{"c1", "c2"}) {
+		t.Fatalf("Folded = %v", got.Folded)
+	}
+	for name, body := range map[string]string{
+		"folded on turn.start":   `{"type":"event","name":"turn.start","folded":["c1"]}`,
+		"folded not an array":    `{"type":"event","name":"turn.complete","folded":"c1"}`,
+		"folded null":            `{"type":"event","name":"turn.complete","folded":null}`,
+		"folded non-string item": `{"type":"event","name":"turn.complete","folded":[1]}`,
+		"folded empty item":      `{"type":"event","name":"turn.complete","folded":[""]}`,
+		"folded control item":    `{"type":"event","name":"turn.complete","folded":["a\u0000b"]}`,
+		"folded too many":        `{"type":"event","name":"turn.complete","folded":[` + strings.Repeat(`"c",`, MaxFolded) + `"c"]}`,
+	} {
+		if _, err := ParseReport([]byte(body)); !errors.Is(err, ErrInvalidReport) {
+			t.Errorf("%s: ParseReport err=%v, want ErrInvalidReport", name, err)
+		}
+	}
+}
+
+func TestParseReportSteerDrop(t *testing.T) {
+	got, err := ParseReport([]byte(`{"type":"event","name":"steer.drop","command_id":"c1","message":"aborted"}`))
+	if err != nil {
+		t.Fatalf("ParseReport: %v", err)
+	}
+	if got.Name != EventSteerDrop || got.CommandID != "c1" || got.Message != "aborted" {
+		t.Fatalf("report = %+v", got)
+	}
+	for name, body := range map[string]string{
+		"missing command_id": `{"type":"event","name":"steer.drop","message":"aborted"}`,
+		"empty command_id":   `{"type":"event","name":"steer.drop","command_id":"","message":"x"}`,
+		"turn_id":            `{"type":"event","name":"steer.drop","command_id":"c1","turn_id":"t"}`,
+		"origin":             `{"type":"event","name":"steer.drop","command_id":"c1","origin":"plugin"}`,
+		"folded":             `{"type":"event","name":"steer.drop","command_id":"c1","folded":["c"]}`,
+	} {
+		if _, err := ParseReport([]byte(body)); !errors.Is(err, ErrInvalidReport) {
+			t.Errorf("%s: ParseReport err=%v, want ErrInvalidReport", name, err)
+		}
+	}
+	// A message-less drop is valid; the daemon supplies the reason.
+	if _, err := ParseReport([]byte(`{"type":"event","name":"steer.drop","command_id":"c1"}`)); err != nil {
+		t.Errorf("drop without message: %v", err)
 	}
 }
