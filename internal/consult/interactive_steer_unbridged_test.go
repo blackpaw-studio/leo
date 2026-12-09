@@ -99,12 +99,16 @@ func hookPayload(t *testing.T, row map[string]any, transcript string) HookReport
 
 // startSteerRun starts an unbridged claude dispatch whose opening is the
 // fixture's first prompt, armed for its submit.
-func startSteerRun(t *testing.T) *steerRun {
+func startSteerRun(t *testing.T, opts ...func(*Dispatcher, *Request)) *steerRun {
 	t.Helper()
 	d := NewDispatcher(newFakeRecorder())
 	rt := &steeringFakeRuntime{fakeInteractiveRuntime: &fakeInteractiveRuntime{arm: true, empty: true}, ackSteer: true}
 	d.SetInteractiveRuntime(rt)
-	started, err := d.Start(context.Background(), testConfig(), Request{Template: "claude", Prompt: "opening", Cwd: t.TempDir(), Mode: ModeInteractive})
+	req := Request{Template: "claude", Prompt: "opening", Cwd: t.TempDir(), Mode: ModeInteractive}
+	for _, opt := range opts {
+		opt(d, &req)
+	}
+	started, err := d.Start(context.Background(), testConfig(), req)
 	if err != nil {
 		t.Fatal(err)
 	}

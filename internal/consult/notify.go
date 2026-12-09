@@ -56,7 +56,35 @@ func completionHeader(rec Record, key string, status Status) string {
 	if name == "" {
 		name = sanitizeNotification(rec.Template)
 	}
-	return fmt.Sprintf("[leo] dispatch %s (%s) %s · active %s", sanitizeNotification(key), name, status, formatActiveSeconds(rec.ActiveSeconds))
+	return fmt.Sprintf("[leo] dispatch %s (%s) %s · active %s%s", sanitizeNotification(key), name, status, formatActiveSeconds(rec.ActiveSeconds), coveredSteersSuffix(rec, key))
+}
+
+// coveredSteersSuffix names the steers that folded into turn key: they
+// resolved with its Stop, so its notification stands for theirs too.
+func coveredSteersSuffix(rec Record, key string) string {
+	var ids []string
+	for _, t := range rec.Turns {
+		if foldedSteerOf(t, key) {
+			ids = append(ids, sanitizeNotification(t.TurnID))
+		}
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	return " · covers steer " + strings.Join(ids, ", ")
+}
+
+// foldedSteerOf reports t, a steer that folded into turn into and resolved
+// with its Stop.
+func foldedSteerOf(t Turn, into string) bool {
+	return t.Steer && t.SteerFate == steerFolded && t.Outcome != "" && t.SteeredInto == into
+}
+
+// coveredByTurn reports a folded steer, whose notification is the turn it
+// folded into's (see coveredSteersSuffix). leo_wait on its id still returns.
+func coveredByTurn(rec Record, key string) bool {
+	t := turnByID(rec, key)
+	return t.Steer && t.SteerFate == steerFolded
 }
 
 func turnNotificationStatus(rec Record, key string) Status {
@@ -105,7 +133,7 @@ func (d *Dispatcher) recordTurnNoticeLocked(s *runState, key string, status Stat
 	snapshot.ActiveSeconds = snapshot.LiveActiveSeconds(now)
 	snapshot.RunningSince = nil
 	n := Notification{Message: completionNotification(snapshot, key, status)}
-	if suppress || !s.record.Notify || s.record.CallerPaneID == "" || s.record.CallerHarness == "" || d.waits[key] > 0 {
+	if suppress || coveredByTurn(s.record, key) || !s.record.Notify || s.record.CallerPaneID == "" || s.record.CallerHarness == "" || d.waits[key] > 0 {
 		n.Disposition, n.SuppressedAt = NotificationSuppressed, now
 		if s.record.Notify && s.record.CallerPaneID != "" && s.record.CallerHarness == "" {
 			fmt.Fprintf(os.Stderr, "dispatch %s: suppressing notification %s: unknown caller harness\n", s.record.ID, key)
