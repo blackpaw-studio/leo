@@ -4,6 +4,7 @@
 //	FAKECLAUDE_SCENARIO: success (default), error, timeout
 //	FAKECLAUDE_ARGLOG:   path to write received args as JSON
 //	FAKECLAUDE_ENVLOG:   path to write os.Environ() as JSON (verifies env passthrough)
+//	FAKECLAUDE_TUI:      "claude" runs a claude-shaped interactive TUI (claude_tui.go)
 //
 // Any invocation without a `-p` flag enters an interactive REPL mode instead
 // of the one-shot scenario switch — mirroring real claude, which only runs
@@ -78,6 +79,10 @@ func main() {
 	if !hasFlag(os.Args[1:], "-p") {
 		// This opt-in shape is used only by interactive-dispatch e2e tests.
 		// Keep the ordinary REPL byte-for-byte stable for the existing suite.
+		if os.Getenv("FAKECLAUDE_TUI") == "claude" {
+			runClaudeTUI(os.Args[1:])
+			return
+		}
 		if os.Getenv("FAKECLAUDE_DISPATCH_INTERACTIVE") == "1" {
 			runDispatchInteractive()
 			return
