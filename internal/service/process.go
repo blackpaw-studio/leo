@@ -1172,6 +1172,9 @@ func defaultSupervisedExec(opts RunSupervisedOptions) error {
 		// reports "restoring" rather than "stopped".
 		agentMgr.SetReadiness(srv.Ready)
 		srv.SetAgentManager(agentMgr)
+		if obs.Sidebar != nil {
+			srv.SetSectionRules(agent.SectionRules{Placer: sectionPlacer(obs.Sidebar, cfgLoader), Agents: agentMgr.List})
+		}
 		// `leo agent move` / `copy`: the destination verbs (move-receive)
 		// and the source jobs, which serve a local copy's verbs in-process.
 		moveReceiver := agentmove.NewReceiver(cfgLoader, agentMgr, opts.Version)

@@ -30,6 +30,18 @@ type SidebarLayoutService interface {
 	Put(baseRev int, sections []sidebarlayout.Section, styleGiven []bool) (sidebarlayout.Layout, error)
 }
 
+// SectionRulesService applies appearance_rules' section field to the agents on
+// this host that sit in no section; agent.SectionRules implements it.
+type SectionRulesService interface {
+	ApplySectionRules() (sidebarlayout.PlaceResult, error)
+}
+
+// WithSectionRules wires the service behind POST /sidebar/layout/apply-rules.
+// Without it the route answers 503.
+func WithSectionRules(svc SectionRulesService) Option {
+	return func(s *Server) { s.sectionRules = svc }
+}
+
 // WithSidebarLayout wires the layout store the sidebar routes serve. Without
 // it they answer 503.
 func WithSidebarLayout(svc SidebarLayoutService) Option {
@@ -70,6 +82,38 @@ func SidebarLayoutPutHandler(svc func() SidebarLayoutService) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, apiResponse{OK: true, Data: layout})
+	}
+}
+
+// SidebarLayoutApplyRulesHandler serves POST /sidebar/layout/apply-rules: it
+// files every ungrouped agent a section rule matches, once, and answers
+// {placed:[{agent,section}], created_sections:[name]} (both always arrays).
+// Agents already in a section are never moved. 503 without a service, 422
+// invalid_layout when the result would break the layout limits.
+func SidebarLayoutApplyRulesHandler(svc func() SectionRulesService) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		s := svc()
+		if s == nil {
+			writeJSON(w, http.StatusServiceUnavailable, apiResponse{Error: "section rules not available"})
+			return
+		}
+		res, err := s.ApplySectionRules()
+		var invalid *sidebarlayout.ValidationError
+		switch {
+		case errors.As(err, &invalid):
+			writeJSON(w, http.StatusUnprocessableEntity, apiResponse{Error: invalid.Reason, Code: CodeInvalidLayout})
+			return
+		case err != nil:
+			writeJSON(w, http.StatusInternalServerError, apiResponse{Error: err.Error()})
+			return
+		}
+		if res.Placed == nil {
+			res.Placed = []sidebarlayout.PlacedAgent{}
+		}
+		if res.CreatedSections == nil {
+			res.CreatedSections = []string{}
+		}
+		writeJSON(w, http.StatusOK, apiResponse{OK: true, Data: res})
 	}
 }
 
@@ -141,3 +185,6 @@ type sidebarLayoutWire struct {
 
 // sidebarLayoutService is the attached store, nil when none is.
 func (s *Server) sidebarLayoutService() SidebarLayoutService { return s.sidebarLayout }
+
+// sectionRulesService is the attached section-rules service, nil when none is.
+func (s *Server) sectionRulesService() SectionRulesService { return s.sectionRules }

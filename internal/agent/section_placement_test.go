@@ -265,3 +265,18 @@ func TestNilCreateObserverIsSafe(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSectionRulesAppliesToEveryListedAgent(t *testing.T) {
+	store := &fakePlaceStore{}
+	rules := SectionRules{
+		Placer: placerFor(store, incidentRules(), nil),
+		Agents: func() []Record { return []Record{{Name: "incident-a"}, {Name: "olympus"}} },
+	}
+	if _, err := rules.ApplySectionRules(); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]sidebarlayout.PlaceRequest{{{Agent: "incident-a", Section: "Incident"}}}
+	if !reflect.DeepEqual(store.calls, want) {
+		t.Fatalf("store calls = %+v, want %+v", store.calls, want)
+	}
+}

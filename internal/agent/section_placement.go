@@ -65,3 +65,18 @@ func (p SectionPlacer) logf(format string, args ...any) {
 		p.Logf(format, args...)
 	}
 }
+
+// SectionRules applies the section rules to a host's existing agents: the
+// service behind POST /sidebar/layout/apply-rules.
+type SectionRules struct {
+	Placer SectionPlacer
+	// Agents lists every agent on the host (the placer's store skips any
+	// already in a section).
+	Agents func() []Record
+}
+
+// ApplySectionRules files every listed agent that a section rule matches and
+// that sits in no section yet.
+func (r SectionRules) ApplySectionRules() (sidebarlayout.PlaceResult, error) {
+	return r.Placer.ApplyUngrouped(r.Agents())
+}
