@@ -112,3 +112,15 @@ func TestFollowerSaveNeverWritesLeadRules(t *testing.T) {
 		t.Fatalf("lead rules were written to leo.yaml:\n%s", text)
 	}
 }
+
+func TestFollowAppearanceRulesInheritSection(t *testing.T) {
+	lead := leadBaseYAML + "appearance_rules:\n  - when: {field: name, op: contains, value: incident}\n    section: Incident\n"
+	cfg := loadFollowerWithExport(t, lead, "", func(map[string]any) {})
+	rules := cfg.EffectiveAppearanceRules()
+	if len(rules) != 1 || rules[0].Section != "Incident" {
+		t.Fatalf("effective = %#v, want the lead's section rule", rules)
+	}
+	if w := cfg.AppearanceRuleWarnings(); len(w) != 0 {
+		t.Fatalf("warnings = %v, want none for a section-only rule", w)
+	}
+}

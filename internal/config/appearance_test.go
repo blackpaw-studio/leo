@@ -14,6 +14,12 @@ func appearanceRule(field, op, value, color, emoji string) AppearanceRule {
 	return AppearanceRule{When: AppearanceCondition{Field: field, Op: op, Value: value}, Color: color, Emoji: emoji}
 }
 
+func sectionRule(field, op, value, section string) AppearanceRule {
+	r := appearanceRule(field, op, value, "", "")
+	r.Section = section
+	return r
+}
+
 func TestValidateAppearanceRules(t *testing.T) {
 	tests := []struct {
 		name string
@@ -35,7 +41,12 @@ func TestValidateAppearanceRules(t *testing.T) {
 		{"empty value", appearanceRule("name", "is", "", "red", ""), "value is required"},
 		{"glob class", appearanceRule("name", "glob", "worker-[0-9]", "red", ""), `may only use the * and ? wildcards`},
 		{"glob escape", appearanceRule("name", "glob", `worker-\*`, "red", ""), `may only use the * and ? wildcards`},
-		{"sets nothing", appearanceRule("name", "is", "x", "", ""), "must set a color, an emoji, or both"},
+		{"sets nothing", appearanceRule("name", "is", "x", "", ""), "rule must set a color, an emoji, or a section"},
+		{"section only", sectionRule("name", "contains", "incident", "Incident"), ""},
+		{"section padded", sectionRule("name", "contains", "incident", "  Incident  "), ""},
+		{"section 40 runes", sectionRule("name", "is", "x", strings.Repeat("é", 40)), ""},
+		{"section whitespace only", sectionRule("name", "is", "x", "   "), "rule must set a color, an emoji, or a section"},
+		{"section 41 runes", sectionRule("name", "is", "x", strings.Repeat("é", 41)), "section must be at most 40 characters"},
 		{"color off palette", appearanceRule("name", "is", "x", "magenta", ""), `color "magenta" is not in the palette (red, orange, yellow, green, teal, blue, indigo, purple, pink, gray)`},
 		{"color wrong case", appearanceRule("name", "is", "x", "Teal", ""), `color "Teal" is not in the palette`},
 		{"two emoji", appearanceRule("name", "is", "x", "", "🎩🎩"), "must be a single emoji"},
@@ -236,5 +247,28 @@ func TestValidateAppearanceManual(t *testing.T) {
 		if err := ValidateAppearanceEmoji(bad); err == nil {
 			t.Fatalf("%q: want an error", bad)
 		}
+	}
+}
+
+func TestAppearanceSectionYAMLRoundTrip(t *testing.T) {
+	rules := AppearanceRuleList{
+		{When: AppearanceCondition{Field: "name", Op: "contains", Value: "incident"}, Emoji: "🚨", Section: "Incident"},
+		sectionRule("template", "is", "ops", "Ops"),
+	}
+	data, err := yaml.Marshal(map[string]any{"appearance_rules": rules})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "section: Incident") {
+		t.Fatalf("section not written:\n%s", data)
+	}
+	var doc struct {
+		Rules AppearanceRuleList `yaml:"appearance_rules"`
+	}
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(doc.Rules, rules) {
+		t.Fatalf("round trip = %#v, want %#v", doc.Rules, rules)
 	}
 }
