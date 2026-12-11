@@ -122,19 +122,47 @@ func globMatch(pattern, s string) bool {
 	return pi == len(p)
 }
 
-// AgentAppearance resolves the appearance of the agent filed under name from
-// the same facts the observability wire reports for it: its effective
-// environments, its template, and that template's harness. A nil cfg leaves
-// only the manual values.
-func AgentAppearance(cfg *config.Config, name, template string, override []string, manual *agentstore.Appearance) *observe.Appearance {
+// ResolveSection returns the sidebar section a newly created agent is filed
+// under: the first valid matching rule that sets one, trimmed, with that
+// rule's index. It is independent of emoji and color and has no manual
+// override. ok is false when no rule places the agent.
+func ResolveSection(rules config.AppearanceRuleList, facts AppearanceFacts) (name string, ruleIndex int, ok bool) {
+	for i, rule := range rules {
+		section := strings.TrimSpace(rule.Section)
+		if section == "" || rule.Problem() != "" || !appearanceMatches(rule.When, facts) {
+			continue
+		}
+		return section, i, true
+	}
+	return "", 0, false
+}
+
+// agentAppearanceInputs builds the facts appearance rules test for the agent
+// filed under name — its effective environments, its template, and that
+// template's harness — and the effective rule list. A nil cfg yields no rules.
+func agentAppearanceInputs(cfg *config.Config, name, template string, override []string) (config.AppearanceRuleList, AppearanceFacts) {
 	envs, _, _ := EnvironmentsView(cfg, name, template, override)
 	facts := AppearanceFacts{Name: name, Environments: envs, Template: template}
-	var rules config.AppearanceRuleList
-	if cfg != nil {
-		rules = cfg.EffectiveAppearanceRules()
-		if tmpl, ok := cfg.Templates[template]; ok && template != "" {
-			facts.Harness = cfg.TemplateHarness(tmpl)
-		}
+	if cfg == nil {
+		return nil, facts
 	}
+	if tmpl, ok := cfg.Templates[template]; ok && template != "" {
+		facts.Harness = cfg.TemplateHarness(tmpl)
+	}
+	return cfg.EffectiveAppearanceRules(), facts
+}
+
+// AgentAppearance resolves the appearance of the agent filed under name from
+// the same facts the observability wire reports for it. A nil cfg leaves only
+// the manual values.
+func AgentAppearance(cfg *config.Config, name, template string, override []string, manual *agentstore.Appearance) *observe.Appearance {
+	rules, facts := agentAppearanceInputs(cfg, name, template, override)
 	return ResolveAppearance(rules, facts, manual)
+}
+
+// AgentSection resolves the section rule for the agent filed under name; see
+// ResolveSection. A nil cfg places nothing.
+func AgentSection(cfg *config.Config, name, template string, override []string) (section string, ruleIndex int, ok bool) {
+	rules, facts := agentAppearanceInputs(cfg, name, template, override)
+	return ResolveSection(rules, facts)
 }

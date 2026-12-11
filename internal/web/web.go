@@ -252,6 +252,9 @@ type Server struct {
 	// sidebarLayout is the store behind /api/v1/sidebar/layout, wired via
 	// WithSidebarLayout. nil answers those routes with 503.
 	sidebarLayout SidebarLayoutService
+	// sectionRules backs POST /sidebar/layout/apply-rules; set by
+	// WithSectionRules. nil answers the route with 503.
+	sectionRules SectionRulesService
 
 	// bridgeFeed and dispatches are the read seams onto the bridge feed and
 	// the dispatch store's projection, wired via WithBridgeFeed and
@@ -784,6 +787,7 @@ func New(configPath string, processes ProcessStateProvider, scheduler SchedulerP
 	// takes the operator as /state does, the write the token alone.
 	apiMux.HandleFunc("GET /api/v1/sidebar/layout", s.requireOperator(SidebarLayoutGetHandler(s.sidebarLayoutService)))
 	apiMux.HandleFunc("PUT /api/v1/sidebar/layout", s.requireOperatorToken(SidebarLayoutPutHandler(s.sidebarLayoutService)))
+	apiMux.HandleFunc("POST /api/v1/sidebar/layout/apply-rules", s.requireOperatorToken(SidebarLayoutApplyRulesHandler(s.sectionRulesService)))
 	// JSON config API (docs/configuration/config-api.md): the same service the
 	// daemon serves on its socket, operator token only. The agent token passes
 	// the bearer check above, so each route refuses it itself.

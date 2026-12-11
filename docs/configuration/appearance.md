@@ -1,6 +1,6 @@
 # Agent Appearance
 
-Any agent can have an optional emoji, an optional color, or both. The Leo apps show them on the agent's row; an agent with neither looks exactly as it did before. Each value is either set by hand on one agent or comes from ordered rules in `leo.yaml`. The daemon owns both and resolves them, so every app shows the same result.
+Any agent can have an optional emoji, an optional color, or both. A rule can also file a new agent into a [sidebar section](#sections). The Leo apps show them on the agent's row; an agent with neither looks exactly as it did before. Each value is either set by hand on one agent or comes from ordered rules in `leo.yaml`. The daemon owns both and resolves them, so every app shows the same result.
 
 ```yaml
 appearance_rules:
@@ -11,6 +11,9 @@ appearance_rules:
     emoji: "🎩"
   - when: { field: harness, op: is, value: codex }
     emoji: "🧪"
+  - when: { field: name, op: contains, value: incident }
+    emoji: "🚨"
+    section: Incident
 ```
 
 ## Palette
@@ -25,7 +28,7 @@ An agent's hand-set emoji and color live on its record in `state/agents.json`, n
 
 ## Rules
 
-`appearance_rules` is an ordered list. Each rule has a `when` condition and sets a `color`, an `emoji`, or both; a rule that sets neither is invalid.
+`appearance_rules` is an ordered list. Each rule has a `when` condition and sets a `color`, an `emoji`, a `section`, or any mix; a rule that sets none of them is invalid.
 
 | `when.field` | Tests |
 |---|---|
@@ -54,6 +57,31 @@ Color and emoji resolve independently. For each one:
 So a rule can supply an agent's color while its emoji is set by hand, and the first rule that matches but only sets a color does not stop a later rule from supplying the emoji. An invalid rule is skipped and never matches; the rules after it keep their positions.
 
 The daemon re-resolves on every config reload (every rules write and every config API write reloads), when an agent's manual values, environments or template change, and when it is renamed. A `leo.yaml` edit made in an editor shows up in the next `/state` read, but subscribers to the event stream only hear about it after a reload (`leo service reload` or `POST /config/reload`).
+
+## Sections
+
+A rule's optional `section` names a sidebar section (see the [sidebar layout](../specs/2026-12-01-sidebar-layout.md)). The name is trimmed and must be 1 to 40 characters, the sidebar's own section-name limit; a blank or longer one makes the rule invalid.
+
+The section resolves independently of color and emoji: the first valid rule that matches and sets a `section` wins, and there is no manual override. An agent with no `environments` never matches an `environments` condition.
+
+**A rule places an agent once, when it is created.** The daemon files the agent when it is spawned (`leo agent spawn`, the apps, a persistent task's first spawn, and a from-agent copy). It never re-places an agent on a daemon restart, a rename, a move to another host or a start, so an agent dragged out of its section stays out. Placement:
+
+- does nothing when no rule gives the agent a section, or when the agent is already in a section (it may have been dragged there before the hook ran);
+- otherwise finds the section on this host's layout by name, case-insensitively (an existing `incident` section is joined as `incident`), or creates it at the end of the layout (rows density, manual sort) when there is none;
+- writes through the layout store, so `rev` bumps and `sidebar_layout_changed` is published; an agent may show as ungrouped for one event first;
+- never fails a spawn: a store error is logged (`sidebar layout: placing "<agent>" by appearance_rules[i] (section "<name>"): …`) and the agent is left ungrouped.
+
+### Apply to existing agents
+
+`POST /sidebar/layout/apply-rules` (socket, and `/api/v1` with the operator token or a paired device token; the agent token is refused) runs the same placement, in one write, for every agent on this host that is in no section. Agents already in a section are never moved. It answers:
+
+```json
+{"ok": true, "data": {"placed": [{"agent": "incident-db", "section": "Incident"}], "created_sections": ["Incident"]}}
+```
+
+Both arrays are always present, empty when nothing changed (and then nothing is written). It is 503 when the layout is unavailable and 422 `invalid_layout` when placing would exceed the layout limits (20 sections, 200 agents).
+
+The `section_rules` feature on the `hello` and in `/version` capabilities means the daemon accepts and returns `section` on rules and serves this route. Gate UI on it.
 
 ## Validation
 

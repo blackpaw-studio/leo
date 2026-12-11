@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/rivo/uniseg"
 	"gopkg.in/yaml.v3"
@@ -47,6 +48,11 @@ var (
 // cannot ride along as "one emoji".
 const MaxAppearanceEmojiBytes = 64
 
+// MaxAppearanceSectionLength caps a rule's section name in characters. It
+// equals sidebarlayout.MaxNameLength (a test pins the two together), since
+// the daemon files the agent under a section of that name.
+const MaxAppearanceSectionLength = 40
+
 // AppearanceCondition is a rule's test: Field Op Value, case-sensitive.
 type AppearanceCondition struct {
 	Field string `yaml:"field" json:"field"`
@@ -54,13 +60,16 @@ type AppearanceCondition struct {
 	Value string `yaml:"value" json:"value"`
 }
 
-// AppearanceRule sets a color, an emoji, or both on every agent its condition
-// matches. A rule that does not decode is kept as its raw YAML (see
+// AppearanceRule sets a color, an emoji, a sidebar section, or any mix on
+// every agent its condition matches. A rule that does not decode is kept as its raw YAML (see
 // UnmarshalYAML) so a hand-edit mistake never fails Load.
 type AppearanceRule struct {
 	When  AppearanceCondition `yaml:"when" json:"when"`
 	Color string              `yaml:"color,omitempty" json:"color,omitempty"`
 	Emoji string              `yaml:"emoji,omitempty" json:"emoji,omitempty"`
+	// Section names the sidebar section a newly created agent is filed under
+	// (docs/configuration/appearance.md); it is applied once, at creation.
+	Section string `yaml:"section,omitempty" json:"section,omitempty"`
 
 	// raw is the rule's YAML exactly as loaded when it did not decode; it is
 	// re-marshalled unchanged. malformed is the reason reported for it, and
@@ -73,9 +82,10 @@ type AppearanceRule struct {
 
 // appearanceRuleFields is AppearanceRule without its YAML methods.
 type appearanceRuleFields struct {
-	When  AppearanceCondition `yaml:"when"`
-	Color string              `yaml:"color,omitempty"`
-	Emoji string              `yaml:"emoji,omitempty"`
+	When    AppearanceCondition `yaml:"when"`
+	Color   string              `yaml:"color,omitempty"`
+	Emoji   string              `yaml:"emoji,omitempty"`
+	Section string              `yaml:"section,omitempty"`
 }
 
 // UnmarshalYAML decodes a rule leniently: a structurally wrong rule (a string
@@ -85,11 +95,11 @@ type appearanceRuleFields struct {
 func (r *AppearanceRule) UnmarshalYAML(node *yaml.Node) error {
 	var f appearanceRuleFields
 	if err := node.Decode(&f); err != nil {
-		*r = AppearanceRule{When: f.When, Color: f.Color, Emoji: f.Emoji, raw: node,
-			malformed: fmt.Sprintf("rule is malformed (line %d): want when: {field, op, value} plus a color and/or an emoji, all strings", node.Line)}
+		*r = AppearanceRule{When: f.When, Color: f.Color, Emoji: f.Emoji, Section: f.Section, raw: node,
+			malformed: fmt.Sprintf("rule is malformed (line %d): want when: {field, op, value} plus a color, an emoji and/or a section, all strings", node.Line)}
 		return nil
 	}
-	*r = AppearanceRule{When: f.When, Color: f.Color, Emoji: f.Emoji}
+	*r = AppearanceRule{When: f.When, Color: f.Color, Emoji: f.Emoji, Section: f.Section}
 	return nil
 }
 
@@ -98,7 +108,7 @@ func (r AppearanceRule) MarshalYAML() (any, error) {
 	if r.raw != nil {
 		return r.raw, nil
 	}
-	return appearanceRuleFields{When: r.When, Color: r.Color, Emoji: r.Emoji}, nil
+	return appearanceRuleFields{When: r.When, Color: r.Color, Emoji: r.Emoji, Section: r.Section}, nil
 }
 
 // Problem is why the rule is invalid, or "" when it is valid. An invalid rule
@@ -116,8 +126,8 @@ func (r AppearanceRule) Problem() string {
 		return "value is required"
 	case r.When.Op == AppearanceOpGlob && strings.ContainsAny(r.When.Value, `[]\`):
 		return fmt.Sprintf("glob %q may only use the * and ? wildcards", r.When.Value)
-	case r.Color == "" && r.Emoji == "":
-		return "rule must set a color, an emoji, or both"
+	case r.Color == "" && r.Emoji == "" && strings.TrimSpace(r.Section) == "":
+		return "rule must set a color, an emoji, or a section"
 	}
 	if r.Color != "" {
 		if err := ValidateAppearanceColor(r.Color); err != nil {
@@ -126,6 +136,11 @@ func (r AppearanceRule) Problem() string {
 	}
 	if r.Emoji != "" {
 		if err := ValidateAppearanceEmoji(r.Emoji); err != nil {
+			return err.Error()
+		}
+	}
+	if r.Section != "" {
+		if err := ValidateAppearanceSection(r.Section); err != nil {
 			return err.Error()
 		}
 	}
@@ -213,6 +228,16 @@ func ValidateAppearanceColor(color string) error {
 func ValidateAppearanceEmoji(emoji string) error {
 	if len(emoji) > MaxAppearanceEmojiBytes || uniseg.GraphemeClusterCount(emoji) != 1 {
 		return fmt.Errorf("emoji %q must be a single emoji (one grapheme cluster of at most %d bytes)", emoji, MaxAppearanceEmojiBytes)
+	}
+	return nil
+}
+
+// ValidateAppearanceSection checks that a section name, once trimmed, is 1 to
+// MaxAppearanceSectionLength characters.
+func ValidateAppearanceSection(section string) error {
+	n := utf8.RuneCountInString(strings.TrimSpace(section))
+	if n == 0 || n > MaxAppearanceSectionLength {
+		return fmt.Errorf("section must be at most %d characters and not blank", MaxAppearanceSectionLength)
 	}
 	return nil
 }

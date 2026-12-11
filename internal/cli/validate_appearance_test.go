@@ -41,6 +41,28 @@ func TestValidateWarnsOnBadAppearanceRule(t *testing.T) {
 	}
 }
 
+func TestValidateWarnsOnOverlongAppearanceSection(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "leo.yaml")
+	yaml := "appearance_rules:\n  - when: {field: name, op: is, value: x}\n    section: " + strings.Repeat("s", 41) + "\n"
+	if err := os.WriteFile(cfgPath, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldCfgFile := cfgFile
+	cfgFile = cfgPath
+	t.Cleanup(func() { cfgFile = oldCfgFile })
+
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatalf("loadConfig() = %v", err)
+	}
+	for _, f := range configWarningFindings(cfg) {
+		if f.Check == "appearance" && strings.HasPrefix(f.Message, "appearance_rules[0]: section must be at most 40 characters") {
+			return
+		}
+	}
+	t.Fatalf("no over-long section warning in %+v", configWarningFindings(cfg))
+}
+
 // A persistent task's fields that an `owner:` target ignores surface as
 // `leo validate` warnings, not errors.
 func TestValidateWarnsOnIgnoredOwnerTargetFields(t *testing.T) {

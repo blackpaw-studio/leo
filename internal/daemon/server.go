@@ -184,6 +184,7 @@ type Server struct {
 	// and the web server's /api/v1/sidebar/layout serve (see SetSidebarLayout);
 	// nil answers 503.
 	sidebarLayout      web.SidebarLayoutService
+	sectionRules       web.SectionRulesService
 	chatStore          *chat.Store
 	chatAttachmentsDir string
 	chatPublisher      observe.Publisher
@@ -410,6 +411,7 @@ func New(sockPath, configPath string, processes ProcessStateProvider, opts ...Op
 	// with the same bytes.
 	mux.HandleFunc("GET /sidebar/layout", web.SidebarLayoutGetHandler(s.sidebarLayoutService))
 	mux.HandleFunc("PUT /sidebar/layout", web.SidebarLayoutPutHandler(s.sidebarLayoutService))
+	mux.HandleFunc("POST /sidebar/layout/apply-rules", web.SidebarLayoutApplyRulesHandler(s.sectionRulesService))
 	mux.HandleFunc("DELETE /agents/{name}/tasks/{id}", s.handleTaskDismiss)
 	mux.HandleFunc("DELETE /agents/{name}", s.handleAgentDelete)
 	mux.HandleFunc("GET /agents/{name}/delete-plan", s.handleAgentDeletePlan)
@@ -643,6 +645,9 @@ func (s *Server) StartWeb(cfg *config.Config, agentSvc web.AgentService) error {
 	}
 	if s.sidebarLayout != nil {
 		observeOpts = append(observeOpts, web.WithSidebarLayout(s.sidebarLayout))
+	}
+	if s.sectionRules != nil {
+		observeOpts = append(observeOpts, web.WithSectionRules(s.sectionRules))
 	}
 	// Supervised agents' turn hooks complete their in-flight persistent-task
 	// invocations, whatever the harness (see sessionRouter.ObserveTurn).
@@ -878,6 +883,18 @@ func (s *Server) SetSidebarLayout(svc web.SidebarLayoutService) {
 // sidebarLayoutService is the attached store, nil when none is.
 func (s *Server) sidebarLayoutService() web.SidebarLayoutService {
 	return s.sidebarLayout
+}
+
+// SetSectionRules attaches the service behind POST /sidebar/layout/apply-rules
+// for both servers. Must be called before StartWeb; without it the route
+// answers 503.
+func (s *Server) SetSectionRules(svc web.SectionRulesService) {
+	s.sectionRules = svc
+}
+
+// sectionRulesService is the attached service, nil when none is.
+func (s *Server) sectionRulesService() web.SectionRulesService {
+	return s.sectionRules
 }
 
 // SetAgentManager attaches an agent manager. Must be called before any /agents/*

@@ -1163,7 +1163,7 @@ func defaultSupervisedExec(opts RunSupervisedOptions) error {
 		cfgLoader := func() (*config.Config, error) { return config.Load(configPath) }
 		agentMgr := agent.New(cfgLoader, supervisor, tmuxPath, webToken)
 		agentMgr.SetLeoMCP(leoMCP)
-		obs.wireManager(agentMgr)
+		obs.wireManager(agentMgr, cfgLoader)
 		// A bridged claude gets its opening prompt over the bridge, so a
 		// spawn need not hold it to the argv limit.
 		agentMgr.SetBridgeCapable(supervisor.BridgeCapable)
@@ -1172,6 +1172,9 @@ func defaultSupervisedExec(opts RunSupervisedOptions) error {
 		// reports "restoring" rather than "stopped".
 		agentMgr.SetReadiness(srv.Ready)
 		srv.SetAgentManager(agentMgr)
+		if obs.Sidebar != nil {
+			srv.SetSectionRules(agent.SectionRules{Placer: sectionPlacer(obs.Sidebar, cfgLoader), Agents: agentMgr.List})
+		}
 		// `leo agent move` / `copy`: the destination verbs (move-receive)
 		// and the source jobs, which serve a local copy's verbs in-process.
 		moveReceiver := agentmove.NewReceiver(cfgLoader, agentMgr, opts.Version)
@@ -1407,14 +1410,24 @@ func (o observability) wireDaemon(srv *daemon.Server, version string) {
 // seam: a stop/rename against a non-live agent never reaches
 // sup.StopAgent/RenameAgent, so it never reaches the supervisor's own
 // publish calls either.
-func (o observability) wireManager(m *agent.Manager) {
+func (o observability) wireManager(m *agent.Manager, cfgLoader func() (*config.Config, error)) {
 	m.SetPublisher(o.RunLog)
 	m.SetAttention(o.Attention)
 	m.SetProgress(o.Progress)
 	if o.Sidebar != nil {
 		// A deleted agent leaves its sidebar section; a renamed one keeps it.
 		m.SetNameObserver(sidebarObserver(o.Sidebar))
+		// A new agent a section rule matches is filed once, at creation.
+		m.SetCreateObserver(sectionPlacer(o.Sidebar, cfgLoader))
 	}
+}
+
+// sectionPlacer files newly created agents into sidebar sections by
+// appearance_rules, logging a failed placement.
+func sectionPlacer(store *sidebarlayout.Store, cfgLoader func() (*config.Config, error)) agent.SectionPlacer {
+	return agent.SectionPlacer{Store: store, Config: cfgLoader, Logf: func(format string, args ...any) {
+		fmt.Fprintf(os.Stderr, "warning: "+format+"\n", args...)
+	}}
 }
 
 // sidebarObserver prunes and renames agents in the sidebar layout, logging a

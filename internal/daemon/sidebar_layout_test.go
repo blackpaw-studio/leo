@@ -112,3 +112,29 @@ func TestAgentDeleteAndRenameKeepTheSidebarLayoutInStep(t *testing.T) {
 		t.Fatalf("layout after rename = %s, want leo-z in Pinned at rev 3", a.Body)
 	}
 }
+
+type fakeSectionRules struct{ res sidebarlayout.PlaceResult }
+
+func (f fakeSectionRules) ApplySectionRules() (sidebarlayout.PlaceResult, error) { return f.res, nil }
+
+// POST /sidebar/layout/apply-rules answers the same bytes on the socket and
+// on /api/v1, and 503 on both when no service is attached.
+func TestApplySectionRulesRouteSocketWebParity(t *testing.T) {
+	p := newSidebarParityServer(t)
+	a, b := p.do(http.MethodPost, "/sidebar/layout/apply-rules", "", nil)
+	if a.Code != http.StatusServiceUnavailable || a.Code != b.Code || a.Body.String() != b.Body.String() {
+		t.Fatalf("unattached: socket %d %s, web %d %s; want matching 503s", a.Code, a.Body, b.Code, b.Body)
+	}
+
+	p = newParityServerWithAgents(t, nil, func(s *Server, _ string) {
+		s.SetSectionRules(fakeSectionRules{res: sidebarlayout.PlaceResult{
+			Placed:          []sidebarlayout.PlacedAgent{{Agent: "incident-a", Section: "Incident"}},
+			CreatedSections: []string{"Incident"},
+		}})
+	})
+	a, b = p.do(http.MethodPost, "/sidebar/layout/apply-rules", "", nil)
+	const want = `{"ok":true,"data":{"placed":[{"agent":"incident-a","section":"Incident"}],"created_sections":["Incident"]}}`
+	if a.Code != http.StatusOK || strings.TrimSpace(a.Body.String()) != want || a.Code != b.Code || a.Body.String() != b.Body.String() {
+		t.Fatalf("attached: socket %d %s, web %d %s; want matching %s", a.Code, a.Body, b.Code, b.Body, want)
+	}
+}
