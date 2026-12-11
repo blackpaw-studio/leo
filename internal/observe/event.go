@@ -158,11 +158,17 @@ const (
 	// sidebar_layout_changed event carrying the whole layout
 	// (docs/specs/2026-12-01-sidebar-layout.md).
 	FeatureSidebarLayout = "sidebar_layout"
+	// FeatureSectionRules: an appearance rule may set `section` (GET/PUT
+	// /appearance/rules), which files an agent into that sidebar section once,
+	// when it is created, and `POST /api/v1/sidebar/layout/apply-rules` files
+	// the existing ungrouped agents the same way
+	// (docs/configuration/appearance.md).
+	FeatureSectionRules = "section_rules"
 )
 
 // Features returns the hello's features list, a fresh copy each call.
 func Features() []string {
-	return []string{FeatureBridgeTurns, FeatureAttentionReason, FeatureDispatchTree, FeatureAgentUsage, FeatureAgentControl, FeatureDispatchAttach, FeatureDispatchRemoved, FeatureStateSeq, FeatureAttachDispatchPlacement, FeatureDispatchPlacementLive, FeatureAgentEnvironments, FeatureChatQuestions, FeatureMachineStats, FeatureConfigAPI, FeatureAgentStatusRestoring, FeatureClientTools, FeatureAgentAppearance, FeatureAgentMove, FeatureAgentMoveFreshSession, FeatureAgentProgress, FeatureAgentShell, FeatureAgentSeen, FeatureChatOpenAsks, FeatureAttentionTurnFailed, FeatureAgentBrief, FeatureSidebarLayout}
+	return []string{FeatureBridgeTurns, FeatureAttentionReason, FeatureDispatchTree, FeatureAgentUsage, FeatureAgentControl, FeatureDispatchAttach, FeatureDispatchRemoved, FeatureStateSeq, FeatureAttachDispatchPlacement, FeatureDispatchPlacementLive, FeatureAgentEnvironments, FeatureChatQuestions, FeatureMachineStats, FeatureConfigAPI, FeatureAgentStatusRestoring, FeatureClientTools, FeatureAgentAppearance, FeatureAgentMove, FeatureAgentMoveFreshSession, FeatureAgentProgress, FeatureAgentShell, FeatureAgentSeen, FeatureChatOpenAsks, FeatureAttentionTurnFailed, FeatureAgentBrief, FeatureSidebarLayout, FeatureSectionRules}
 }
 
 // ActivityMinInterval is the most often agent_activity is published per

@@ -257,3 +257,30 @@ func TestAgentAppearanceRoute(t *testing.T) {
 		}
 	})
 }
+
+// A rule's section round-trips through GET/PUT /appearance/rules, and an
+// over-long one is refused with the rule's index.
+func TestAppearanceRulesRoutesCarrySection(t *testing.T) {
+	svc, path := newConfigService(t, &countingReloader{})
+	h := newAPIHarnessOver(t, svc, path, "")
+	rules := []map[string]any{
+		{"when": map[string]any{"field": "name", "op": "contains", "value": "incident"}, "emoji": "🚨", "section": "Incident"},
+		{"when": map[string]any{"field": "template", "op": "is", "value": "ops"}, "section": "Ops"},
+	}
+
+	wantStatus(t, h.do(http.MethodPut, "/appearance/rules", h.revision(), map[string]any{"rules": rules}), http.StatusOK)
+
+	res := h.do(http.MethodGet, "/appearance/rules", "", nil)
+	wantStatus(t, res, http.StatusOK)
+	got, _ := res.data()["rules"].([]any)
+	if len(got) != 2 || got[0].(map[string]any)["section"] != "Incident" || got[1].(map[string]any)["section"] != "Ops" {
+		t.Fatalf("GET rules = %s, want both sections", res.Raw)
+	}
+
+	tooLong := []map[string]any{rules[0], {"when": map[string]any{"field": "name", "op": "is", "value": "x"}, "section": strings.Repeat("s", 41)}}
+	res = h.do(http.MethodPut, "/appearance/rules", h.revision(), map[string]any{"rules": tooLong})
+	wantStatus(t, res, http.StatusBadRequest)
+	if !strings.Contains(string(res.Raw), "section must be at most 40 characters") || !strings.Contains(string(res.Raw), `"index":1`) {
+		t.Fatalf("PUT over-long section = %s, want an indexed section error", res.Raw)
+	}
+}
