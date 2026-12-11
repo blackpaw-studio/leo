@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "notes": "Shared resolution vectors for agent appearance. The daemon (internal/agent TestResolveAppearance) and LeoKit (LeoAppearanceResolverTests) both run every case; keep the copies byte-identical. An empty harness means claude. A rule that fails validation is skipped, but later rules keep their original index in the source.",
+  "notes": "Shared resolution vectors for agent appearance. The daemon (internal/agent TestResolveAppearance) and LeoKit (LeoAppearanceResolverTests) both run every case; keep the copies byte-identical. An empty harness means claude. A rule that fails validation is skipped, but later rules keep their original index in the source. expected_section (optional; absent means null) is the section a rule places a newly created agent in: the first valid matching rule that sets one, trimmed, independent of emoji and color.",
   "cases": [
     {
       "name": "nothing set resolves to null",
@@ -271,6 +271,80 @@
         { "when": { "field": "name", "op": "is", "value": "olympus" }, "emoji": "1️⃣" }
       ],
       "expected": { "emoji": "1️⃣", "emoji_source": "rule:0" }
+    },
+    {
+      "name": "section: a section-only rule resolves a section and no appearance",
+      "agent": { "name": "incident-db-latency", "template": "ops", "harness": "claude", "environments": [] },
+      "manual": null,
+      "rules": [
+        { "when": { "field": "name", "op": "contains", "value": "incident" }, "section": "Incident" }
+      ],
+      "expected": null,
+      "expected_section": { "section": "Incident", "source": "rule:0" }
+    },
+    {
+      "name": "section: an earlier matching rule without a section is passed over",
+      "agent": { "name": "incident-db-latency", "template": "ops", "harness": "claude", "environments": [] },
+      "manual": null,
+      "rules": [
+        { "when": { "field": "name", "op": "contains", "value": "incident" }, "color": "red" },
+        { "when": { "field": "name", "op": "starts_with", "value": "incident" }, "section": "Incident" }
+      ],
+      "expected": { "color": "red", "color_source": "rule:0" },
+      "expected_section": { "section": "Incident", "source": "rule:1" }
+    },
+    {
+      "name": "section: the emoji comes from one rule and the section from another",
+      "agent": { "name": "incident-db-latency", "template": "ops", "harness": "claude", "environments": [] },
+      "manual": null,
+      "rules": [
+        { "when": { "field": "name", "op": "contains", "value": "incident" }, "emoji": "🚨" },
+        { "when": { "field": "name", "op": "contains", "value": "db" }, "section": "Databases" }
+      ],
+      "expected": { "emoji": "🚨", "emoji_source": "rule:0" },
+      "expected_section": { "section": "Databases", "source": "rule:1" }
+    },
+    {
+      "name": "section: the first matching rule that sets a section wins",
+      "agent": { "name": "incident-db-latency", "template": "ops", "harness": "claude", "environments": [] },
+      "manual": null,
+      "rules": [
+        { "when": { "field": "name", "op": "contains", "value": "incident" }, "section": "Incident", "emoji": "🚨" },
+        { "when": { "field": "name", "op": "contains", "value": "db" }, "section": "Databases" }
+      ],
+      "expected": { "emoji": "🚨", "emoji_source": "rule:0" },
+      "expected_section": { "section": "Incident", "source": "rule:0" }
+    },
+    {
+      "name": "section: an environments condition does not match an agent with no environments",
+      "agent": { "name": "olympus", "template": "ops", "harness": "claude", "environments": [] },
+      "manual": null,
+      "rules": [
+        { "when": { "field": "environments", "op": "glob", "value": "*" }, "section": "Prod" }
+      ],
+      "expected": null,
+      "expected_section": null
+    },
+    {
+      "name": "section: an invalid rule is skipped and later indices are kept",
+      "agent": { "name": "incident-db-latency", "template": "ops", "harness": "claude", "environments": [] },
+      "manual": null,
+      "rules": [
+        { "when": { "field": "name", "op": "contains", "value": "incident" }, "section": "   " },
+        { "when": { "field": "name", "op": "contains", "value": "incident" }, "section": "Incident" }
+      ],
+      "expected": null,
+      "expected_section": { "section": "Incident", "source": "rule:1" }
+    },
+    {
+      "name": "section: the value is trimmed",
+      "agent": { "name": "incident-db-latency", "template": "ops", "harness": "claude", "environments": [] },
+      "manual": null,
+      "rules": [
+        { "when": { "field": "name", "op": "contains", "value": "incident" }, "section": "  Incident  " }
+      ],
+      "expected": null,
+      "expected_section": { "section": "Incident", "source": "rule:0" }
     }
   ]
 }
