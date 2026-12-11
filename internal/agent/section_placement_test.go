@@ -238,6 +238,7 @@ func TestSpawnFromAgentNotifiesTheCreateObserver(t *testing.T) {
 func TestRenameStartAndReceiveDoNotNotifyTheCreateObserver(t *testing.T) {
 	home := t.TempDir()
 	_ = agentstore.Save(home, agentstore.Record{Name: "leo-old", Workspace: "/w", SessionID: "sid", Stopped: true})
+	_ = agentstore.Save(home, agentstore.Record{Name: "leo-stopped", Workspace: "/w", SessionID: "sid2", Stopped: true})
 	m := newTestManager(t, home, &fakeSupervisor{})
 	obs := &createRecorder{}
 	m.SetCreateObserver(obs)
@@ -246,6 +247,12 @@ func TestRenameStartAndReceiveDoNotNotifyTheCreateObserver(t *testing.T) {
 	}
 	if len(obs.created) != 0 {
 		t.Fatalf("Rename fired AgentCreated: %+v", obs.created)
+	}
+	if err := m.Start("leo-stopped"); err != nil {
+		t.Fatal(err)
+	}
+	if len(obs.created) != 0 {
+		t.Fatalf("Start fired AgentCreated: %+v", obs.created)
 	}
 
 	rm, _, _, _ := receiveManager(t)
