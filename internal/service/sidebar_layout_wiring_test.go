@@ -37,8 +37,9 @@ func TestSidebarLayoutBootWiringFollowsAgentDelete(t *testing.T) {
 	defer cancel()
 	sv := NewSupervisor(ctx)
 	defer stopLoops(cancel, sv)
-	m := agent.New(func() (*config.Config, error) { return &config.Config{HomePath: home}, nil }, sv, "", "")
-	obs.wireManager(m)
+	loader := func() (*config.Config, error) { return &config.Config{HomePath: home}, nil }
+	m := agent.New(loader, sv, "", "")
+	obs.wireManager(m, loader)
 
 	if err := m.Delete(context.Background(), "leo-x", agent.DeleteOptions{}); err != nil {
 		t.Fatal(err)
@@ -62,5 +63,21 @@ func TestSidebarLayoutBootWiringFollowsAgentDelete(t *testing.T) {
 func TestOpenSidebarLayoutIsNilWithoutAHome(t *testing.T) {
 	if openSidebarLayout("", nil) != nil {
 		t.Fatal("a store opened with no home")
+	}
+}
+
+// The boot wiring's placer files a new agent into the section a rule names,
+// creating it.
+func TestSectionPlacerWiringPlacesANewAgent(t *testing.T) {
+	home := t.TempDir()
+	store := openSidebarLayout(home, nil)
+	rules := config.AppearanceRuleList{{When: config.AppearanceCondition{Field: "name", Op: "contains", Value: "incident"}, Section: "Incident"}}
+	loader := func() (*config.Config, error) { return &config.Config{HomePath: home, AppearanceRules: &rules}, nil }
+
+	sectionPlacer(store, loader).AgentCreated(agent.Record{Name: "incident-db"})
+
+	got := store.Get()
+	if len(got.Sections) != 1 || got.Sections[0].Name != "Incident" || len(got.Sections[0].Agents) != 1 {
+		t.Fatalf("layout = %+v, want incident-db in a new Incident section", got)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -159,6 +160,9 @@ type Manager struct {
 	// by agent name elsewhere (the sidebar layout) follows. nil-safe. See
 	// SetNameObserver.
 	nameObserver NameObserver
+	// createObserver is told when an agent is newly created by a spawn (never
+	// by a restore, rename, move or start). nil-safe. See SetCreateObserver.
+	createObserver CreateObserver
 }
 
 // NameObserver is told about agents leaving or changing name, for state keyed
@@ -174,6 +178,33 @@ type NameObserver interface {
 // serves anything.
 func (m *Manager) SetNameObserver(o NameObserver) {
 	m.nameObserver = o
+}
+
+// CreateObserver is told when an agent has just been created: a spawn
+// (including a task's ensure-exists spawn and a from-agent copy) that
+// succeeded and persisted its record. It is not told of boot restores,
+// renames, moves (Receive) or Start, so it can act once per agent lifetime.
+// The Record is a copy, with Environments set to the spawn's override.
+type CreateObserver interface {
+	AgentCreated(rec Record)
+}
+
+// SetCreateObserver wires the observer told of newly created agents.
+// Optional; daemon boot is the only production caller, before the Manager
+// serves anything.
+func (m *Manager) SetCreateObserver(o CreateObserver) {
+	m.createObserver = o
+}
+
+// notifyCreated tells the create observer about a successful spawn. It hands
+// over a copy carrying the spawn's environment override, which the returned
+// Record does not.
+func (m *Manager) notifyCreated(rec Record, spec SpawnSpec) {
+	if m.createObserver == nil {
+		return
+	}
+	rec.Environments = slices.Clone(spec.Environments)
+	m.createObserver.AgentCreated(rec)
 }
 
 // SetGoneHook sets a callback told the name of an agent that is gone: stopped
@@ -916,14 +947,16 @@ func (m *Manager) spawnShared(cfg *config.Config, tmpl config.TemplateConfig, sp
 	// SpawnAgent consumed the reservation on success; suppress the deferred release.
 	released = true
 
-	return Record{
+	rec := Record{
 		Name:      agentName,
 		Template:  spec.Template,
 		Repo:      spec.Repo,
 		Workspace: workspace,
 		Status:    "starting",
 		StartedAt: time.Now(),
-	}, nil
+	}
+	m.notifyCreated(rec, spec)
+	return rec, nil
 }
 
 // worktreeSpawnParams carries what spawnWorktreeCore needs beyond the
@@ -1254,7 +1287,7 @@ func (m *Manager) spawnWorktreeCore(ctx context.Context, cfg *config.Config, tmp
 	// SpawnAgent consumed the reservation on success.
 	released = true
 
-	return Record{
+	rec := Record{
 		Name:          layout.AgentName,
 		Template:      spec.Template,
 		Repo:          p.repo,
@@ -1263,7 +1296,9 @@ func (m *Manager) spawnWorktreeCore(ctx context.Context, cfg *config.Config, tmp
 		CanonicalPath: canonical,
 		Status:        "starting",
 		StartedAt:     time.Now(),
-	}, nil
+	}
+	m.notifyCreated(rec, spec)
+	return rec, nil
 }
 
 // reserveUniqueName atomically reserves the first available variant of name
