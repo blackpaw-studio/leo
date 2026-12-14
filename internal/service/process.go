@@ -1111,6 +1111,7 @@ func defaultSupervisedExec(opts RunSupervisedOptions) error {
 		// One sampler for both machine routes, so they share the 1s cache
 		// and the CPU baseline. Disk is reported for the state dir.
 		daemon.WithMachineStats(machine.NewSampler(machine.NewProbe(filepath.Dir(sockPath)))),
+		daemon.WithPresence(presenceStore),
 		daemon.WithStartupTimer(timer),
 		// The SIGUSR1 handler is installed above, so /health may say it is safe
 		// for `leo service dump` to signal this daemon.

@@ -30,6 +30,7 @@ import (
 	"github.com/blackpaw-studio/leo/internal/observe"
 	"github.com/blackpaw-studio/leo/internal/observe/httpapi"
 	"github.com/blackpaw-studio/leo/internal/peercred"
+	"github.com/blackpaw-studio/leo/internal/presence"
 	"github.com/blackpaw-studio/leo/internal/startup"
 	"github.com/blackpaw-studio/leo/internal/tmux"
 	"github.com/blackpaw-studio/leo/internal/web"
@@ -159,6 +160,9 @@ type Server struct {
 	// machineStats backs GET /machine and, via StartWeb, GET /api/v1/machine;
 	// nil answers 503 (see WithMachineStats).
 	machineStats MachineSampler
+	// presence backs the /api/v1/presence routes on the socket and, via
+	// StartWeb, the web API; nil answers 503 (see WithPresence).
+	presence *presence.Store
 
 	// credFetcher and credHome back the /credentials socket routes.
 	credFetcher *credentials.Fetcher
@@ -441,6 +445,7 @@ func New(sockPath, configPath string, processes ProcessStateProvider, opts ...Op
 	clientTools := web.NewClientToolsHandler(func() *clienttools.Relay { return s.clientTools })
 	mux.Handle(clientToolsSocketPath, clientTools)
 	mux.Handle(clientToolsSocketPath+"/", clientTools)
+	s.registerPresenceRoutes(mux)
 	mux.HandleFunc(chatSocketPrefix, s.handleChat)
 	mux.HandleFunc("GET "+seenSocketList, s.handleChat)
 	mux.HandleFunc("PUT "+seenSocketList, s.handleChat)
