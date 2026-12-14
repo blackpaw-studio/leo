@@ -2,6 +2,8 @@ package push
 
 import (
 	"context"
+	"io"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +33,10 @@ type Notifier struct {
 	// allow decides, per needs-you transition, whether to queue an alert.
 	// Nil sends every one.
 	allow func(agent, state string) bool
+	// presenceHeld reports whether a client at the keyboard is showing alerts
+	// itself, in which case every alert is dropped. Nil never holds.
+	presenceHeld func() bool
+	logger       *log.Logger
 
 	mu   sync.Mutex
 	last map[string]observe.AttentionState
@@ -93,6 +99,25 @@ func WithPolicy(allow func(agent, state string) bool) NotifierOption {
 	return func(nt *Notifier) { nt.allow = allow }
 }
 
+// WithPresenceHold drops (never queues) every alert while held reports true:
+// a Mac with presence shows them itself, so the phone stays quiet. It runs
+// under the notifier's lock on every send, so it must be quick and safe for
+// concurrent use. State tracking is unaffected, so behavior after the hold
+// ends is as if it never happened.
+func WithPresenceHold(held func() bool) NotifierOption {
+	return func(nt *Notifier) { nt.presenceHeld = held }
+}
+
+// WithNotifierLogger sets the logger for dropped-alert lines. It receives
+// only agent names and alert kinds.
+func WithNotifierLogger(l *log.Logger) NotifierOption {
+	return func(nt *Notifier) {
+		if l != nil {
+			nt.logger = l
+		}
+	}
+}
+
 // WithPermissionWait lets a permission alert wait up to d for the Leo Chat
 // permission message it is about, whose id it then carries: the agent's
 // attention event can arrive before the PermissionRequest hook posts it.
@@ -110,6 +135,7 @@ func NewNotifier(next observe.Publisher, sender Sender, opts ...NotifierOption) 
 		now:    time.Now,
 		queue:  make(chan Alert, defaultQueueSize),
 		last:   make(map[string]observe.AttentionState),
+		logger: log.New(io.Discard, "", 0),
 
 		previews:        make(map[string]string),
 		openPermissions: make(map[string]string),
@@ -291,8 +317,13 @@ func chatBody(m chat.Message) string {
 	return strings.Join(names, ", ")
 }
 
-// enqueue queues a without ever blocking the publisher.
+// enqueue queues a without ever blocking the publisher. It is the one choke
+// point every send passes through, so the presence hold sits here.
 func (n *Notifier) enqueue(a Alert) {
+	if n.presenceHeld != nil && n.presenceHeld() {
+		n.logger.Printf("push held: presence live (%s, %s)", a.Agent, a.Kind)
+		return
+	}
 	select {
 	case n.queue <- a:
 	default: // queue full: shed the alert rather than block the publisher
