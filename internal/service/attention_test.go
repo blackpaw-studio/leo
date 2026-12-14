@@ -38,7 +38,7 @@ func TestWireObservabilitySharesAttentionStore(t *testing.T) {
 	sv := NewSupervisor(ctx)
 	sv.homePath = t.TempDir()
 
-	obs := wireObservability(ctx, sv, writeFakeTmuxScript(t))
+	obs := wireObservability(ctx, sv, writeFakeTmuxScript(t), nil)
 	// The attention writer flushes once more when ctx ends; wait it out before
 	// the test's home is removed.
 	t.Cleanup(func() {

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -51,7 +52,7 @@ func TestWirePushDeliversAttentionTransitionsToPairedDevices(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	pub := wirePush(ctx, nil, stateDir, nil, push.WithHTTPClient(relay.Client()))
+	pub := wirePush(ctx, nil, stateDir, nil, nil, push.WithHTTPClient(relay.Client()))
 	attention := observe.NewAttentionStore(pub)
 
 	attention.Set("builder", observe.AttentionFinished)
@@ -123,7 +124,7 @@ func TestWirePushHonorsThePolicy(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	allow := func(agent, state string) bool { return state != "finished" }
-	pub := wirePush(ctx, nil, stateDir, allow, push.WithHTTPClient(relay.Client()))
+	pub := wirePush(ctx, nil, stateDir, allow, nil, push.WithHTTPClient(relay.Client()))
 	attention := observe.NewAttentionStore(pub)
 
 	attention.Set("quiet", observe.AttentionFinished) // denied
@@ -133,5 +134,50 @@ func TestWirePushHonorsThePolicy(t *testing.T) {
 	got := recvPush(t, pushes)
 	if got["collapse_id"] != push.CollapseID(daemonID, "loud") {
 		t.Fatalf("first push = %v, want the allowed agent's (the denied one must not reach the relay)", got)
+	}
+}
+
+// A hold handed to wirePush keeps every alert off the relay while it is true,
+// and the next transition after it ends goes out.
+func TestWirePushHonorsThePresenceHold(t *testing.T) {
+	stateDir := t.TempDir()
+	store := devices.NewStore(stateDir, nil)
+	code, _, err := store.NewPairingCode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev, _, err := store.Pair(code, "phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pushes := make(chan map[string]string, 4)
+	relay := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		pushes <- body
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer relay.Close()
+	if err := store.SetPush(dev.ID, devices.PushRegistration{
+		Grant: "grant", Key: base64.StdEncoding.EncodeToString(make([]byte, 32)), RelayURL: relay.URL,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var held atomic.Bool
+	held.Store(true)
+	pub := wirePush(ctx, nil, stateDir, nil, held.Load, push.WithHTTPClient(relay.Client()))
+	attention := observe.NewAttentionStore(pub)
+
+	attention.Set("muted", observe.AttentionErrored) // presence live: dropped
+	held.Store(false)
+	attention.Set("loud", observe.AttentionErrored)
+
+	daemonID, _ := devices.EnsureDaemonID(stateDir)
+	got := recvPush(t, pushes)
+	if got["collapse_id"] != push.CollapseID(daemonID, "loud") {
+		t.Fatalf("first push = %v, want the post-presence agent's (the held one must not reach the relay)", got)
 	}
 }

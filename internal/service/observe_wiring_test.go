@@ -58,7 +58,7 @@ func TestObservabilityWiringEndToEnd(t *testing.T) {
 	// bus/runLog/tracker/SetPublisher calls inline) is what makes this test
 	// catch a regression in the wiring itself, not just in a hand-copied
 	// reproduction of it.
-	obs := wireObservability(ctx, sv, fakeTmux)
+	obs := wireObservability(ctx, sv, fakeTmux, nil)
 	// The attention writer flushes once more when ctx ends; wait it out before
 	// the test's home is removed.
 	t.Cleanup(func() {

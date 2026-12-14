@@ -36,6 +36,7 @@ import (
 	"github.com/blackpaw-studio/leo/internal/machine"
 	"github.com/blackpaw-studio/leo/internal/managed"
 	"github.com/blackpaw-studio/leo/internal/observe"
+	"github.com/blackpaw-studio/leo/internal/presence"
 	"github.com/blackpaw-studio/leo/internal/secretenv"
 	"github.com/blackpaw-studio/leo/internal/sidebarlayout"
 	"github.com/blackpaw-studio/leo/internal/startup"
@@ -1064,7 +1065,10 @@ func defaultSupervisedExec(opts RunSupervisedOptions) error {
 	supervisor.reportCmd = reportCmdFor(executable)
 
 	stepDone = timer.Step("observability")
-	obs := wireObservability(ctx, supervisor, tmuxPath)
+	// One presence store for the socket, the web server and the push
+	// notifier: a Mac's claim on any of them holds iOS push.
+	presenceStore := presence.New()
+	obs := wireObservability(ctx, supervisor, tmuxPath, presenceStore.Active)
 	// Registered right after the store exists, so it runs last: the daemon
 	// does not exit until the attention file's final write has landed (or the
 	// bound passes), picking up even a hook that arrived during shutdown.
@@ -1107,6 +1111,7 @@ func defaultSupervisedExec(opts RunSupervisedOptions) error {
 		// One sampler for both machine routes, so they share the 1s cache
 		// and the CPU baseline. Disk is reported for the state dir.
 		daemon.WithMachineStats(machine.NewSampler(machine.NewProbe(filepath.Dir(sockPath)))),
+		daemon.WithPresence(presenceStore),
 		daemon.WithStartupTimer(timer),
 		// The SIGUSR1 handler is installed above, so /health may say it is safe
 		// for `leo service dump` to signal this daemon.
@@ -1275,7 +1280,8 @@ func defaultSupervisedExec(opts RunSupervisedOptions) error {
 // exits at shutdown rather than leaking). Extracted from
 // defaultSupervisedExec so this wiring — the thing most likely to silently
 // regress (an Option never passed, a goroutine never started) — is directly
-// callable from a test without booting the whole daemon.
+// callable from a test without booting the whole daemon. presenceHeld (nil:
+// never) holds iOS push while true; see wirePush.
 //
 // internal/run's producers are NOT wired here: every task execution is a
 // `leo run` subprocess, a different OS process from the daemon, so a
@@ -1284,7 +1290,7 @@ func defaultSupervisedExec(opts RunSupervisedOptions) error {
 // socket via daemon.ObservePublisher, wired per-invocation in
 // internal/cli/run.go — see handleObserveTaskRun in internal/daemon/server.go
 // for the daemon-side end of that path.
-func wireObservability(ctx context.Context, sv *Supervisor, tmuxPath string) observability {
+func wireObservability(ctx context.Context, sv *Supervisor, tmuxPath string, presenceHeld func() bool) observability {
 	// runLog forwards every event to bus (the HTTP layer's read seam) and
 	// additionally records task runs, so it is the single Publisher the
 	// supervisor is given — see internal/observe.RunLog's doc comment for why
@@ -1307,7 +1313,7 @@ func wireObservability(ctx context.Context, sv *Supervisor, tmuxPath string) obs
 			configPath := sv.configPath
 			allow = newPushPolicy(func() (*config.Config, error) { return config.Load(configPath) }, sv.homePath)
 		}
-		pub = wirePush(ctx, runLog, filepath.Join(sv.homePath, "state"), allow)
+		pub = wirePush(ctx, runLog, filepath.Join(sv.homePath, "state"), allow, presenceHeld)
 	}
 	sv.SetPublisher(pub)
 

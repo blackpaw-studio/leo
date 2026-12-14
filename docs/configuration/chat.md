@@ -405,7 +405,7 @@ permission prompt keeps the `needs_input` attention push as its only alert,
 which carries the prompt's `message_id` with `message_kind: "permission"`.
 A [questions card](#questions-cards) is the ordinary chat push (`message_kind:
 "ask"`, `input_type: "questions"`, no `options`); the agent's own `needs_input`
-alert for the same question is dropped in its favour. Both go through the per-state [push policy](config-reference.md#pairing-a-phone).
+alert for the same question is dropped in its favour. Both go through the per-state [push policy](config-reference.md#pairing-a-phone). While a Mac app [holds presence](presence.md), none of these push.
 
 ## Trust boundary
 

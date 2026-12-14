@@ -12,6 +12,7 @@ import (
 	"github.com/blackpaw-studio/leo/internal/config"
 	"github.com/blackpaw-studio/leo/internal/cron"
 	"github.com/blackpaw-studio/leo/internal/daemon"
+	"github.com/blackpaw-studio/leo/internal/presence"
 	"github.com/blackpaw-studio/leo/internal/service"
 	"github.com/spf13/cobra"
 )
@@ -44,6 +45,8 @@ type StatusReport struct {
 	TaskIssues  []StatusTaskIssue       `json:"task_issues,omitempty"`
 	Templates   int                     `json:"templates,omitempty"`
 	Next        *StatusNextScheduledRun `json:"next_scheduled_run,omitempty"`
+	// Presence is omitted when the daemon is down or the fetch fails.
+	Presence *StatusPresence `json:"presence,omitempty"`
 }
 
 // StatusManaged names the manager that owns the daemon when a managed-install
@@ -200,6 +203,7 @@ func buildStatusReport(ctx context.Context) StatusReport {
 		if next, name, ok := fetchNextScheduledRun(ctx, cfg.HomePath); ok {
 			report.Next = &StatusNextScheduledRun{Name: name, Next: next}
 		}
+		report.Presence = statusPresenceFrom(func() ([]presence.Entry, error) { return fetchPresence(ctx, cfg.HomePath) }, time.Now())
 	}
 
 	return report
@@ -347,6 +351,10 @@ func runStatus(ctx context.Context) error {
 
 	if report.Templates > 0 {
 		info.Printf("Templates:  %d\n", report.Templates)
+	}
+
+	if report.Presence != nil {
+		info.Printf("Presence:   %s\n", presenceLine(report.Presence))
 	}
 
 	if report.Next != nil {

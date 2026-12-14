@@ -18,8 +18,10 @@ import (
 // also pushes to the phones paired under stateDir (see internal/push). The
 // returned publisher forwards to next unchanged; if the daemon id cannot be
 // established, push is skipped and next is returned as is. allow filters which
-// transitions push (see newPushPolicy); nil pushes every one.
-func wirePush(ctx context.Context, next observe.Publisher, stateDir string, allow func(agent, state string) bool, opts ...push.RelayOption) observe.Publisher {
+// transitions push (see newPushPolicy); nil pushes every one. hold, when it
+// reports true, drops every alert instead (a Mac with presence shows them
+// itself); nil never holds.
+func wirePush(ctx context.Context, next observe.Publisher, stateDir string, allow func(agent, state string) bool, hold func() bool, opts ...push.RelayOption) observe.Publisher {
 	daemonID, err := devices.EnsureDaemonID(stateDir)
 	if err != nil {
 		log.Printf("push disabled: %v", err)
@@ -28,7 +30,10 @@ func wirePush(ctx context.Context, next observe.Publisher, stateDir string, allo
 	logger := log.New(os.Stderr, "", log.LstdFlags)
 	opts = append([]push.RelayOption{push.WithLogger(logger)}, opts...)
 	sender := push.NewRelaySender(push.NewStoreRegistry(devices.NewStore(stateDir, nil)), daemonID, opts...)
-	notifierOpts := []push.NotifierOption{push.WithPermissionWait(push.DefaultPermissionWait)}
+	notifierOpts := []push.NotifierOption{push.WithPermissionWait(push.DefaultPermissionWait), push.WithNotifierLogger(logger)}
+	if hold != nil {
+		notifierOpts = append(notifierOpts, push.WithPresenceHold(hold))
+	}
 	if allow != nil {
 		notifierOpts = append(notifierOpts, push.WithPolicy(allow))
 	}

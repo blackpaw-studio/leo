@@ -68,6 +68,10 @@ route, the targets you name, nothing else, with the sender identity enforced by
 the daemon rather than asserted by the caller. Distinct from `client:`, which
 points this machine's CLI at a remote leo host. See [API Clients](api-clients.md).
 
+### Mac presence
+
+While the Mac app is open and you are at the keyboard, the daemon holds iOS pushes: the Mac shows the alert itself. Nothing to configure. See [Mac presence](presence.md).
+
 ### Channels
 
 Channels are Claude Code plugin IDs (e.g., `plugin:telegram@claude-plugins-official`). Install the plugin via `claude plugin install <id>` and reference it in a template or task `channels:` list. Leo passes the list to the spawned Claude process via `LEO_CHANNELS`; the plugin owns its own credentials and routing.

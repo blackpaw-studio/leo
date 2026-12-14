@@ -48,7 +48,7 @@ func TestTaskRunObservabilityReachesDaemonOverIPC(t *testing.T) {
 	sv.tmuxPath = fakeTmux
 	sv.homePath = homePath
 
-	obs := wireObservability(ctx, sv, fakeTmux)
+	obs := wireObservability(ctx, sv, fakeTmux, nil)
 	// The attention writer flushes once more when ctx ends; wait it out before
 	// the test's home is removed.
 	t.Cleanup(func() {
