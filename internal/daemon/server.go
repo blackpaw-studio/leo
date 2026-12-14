@@ -648,6 +648,9 @@ func (s *Server) StartWeb(cfg *config.Config, agentSvc web.AgentService) error {
 	if s.machineStats != nil {
 		observeOpts = append(observeOpts, web.WithMachineStats(s.machineStats))
 	}
+	if s.presence != nil {
+		observeOpts = append(observeOpts, web.WithPresence(s.presence))
+	}
 	if s.sidebarLayout != nil {
 		observeOpts = append(observeOpts, web.WithSidebarLayout(s.sidebarLayout))
 	}

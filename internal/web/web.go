@@ -29,6 +29,7 @@ import (
 	"github.com/blackpaw-studio/leo/internal/leomcp"
 	"github.com/blackpaw-studio/leo/internal/observe"
 	"github.com/blackpaw-studio/leo/internal/peerinbox"
+	"github.com/blackpaw-studio/leo/internal/presence"
 	"github.com/blackpaw-studio/leo/internal/startup"
 	"github.com/blackpaw-studio/leo/internal/tmux"
 )
@@ -295,6 +296,8 @@ type Server struct {
 	// machineStats backs GET /api/v1/machine; nil answers 503 (see
 	// WithMachineStats).
 	machineStats MachineSampler
+	// presence backs /api/v1/presence; nil answers 503 (see WithPresence).
+	presence *presence.Store
 
 	// sseHeartbeat is the interval between SSE comment heartbeats on
 	// GET /api/v1/events. Defaults to defaultSSEHeartbeat; tests shrink it
@@ -794,6 +797,9 @@ func New(configPath string, processes ProcessStateProvider, scheduler SchedulerP
 	s.RegisterConfigRoutes(apiMux, "/api/v1", s.requireOperatorToken)
 	s.RegisterReloadRoute(apiMux, "/api/v1", s.requireOperatorToken)
 	apiMux.HandleFunc("GET /api/v1/version", s.requireOperatorToken(s.handleAPIVersion))
+	// Mac presence (docs/configuration/presence.md): holds iOS push while a
+	// Mac is at the keyboard. Operator or paired-device token.
+	s.registerPresenceRoutes(apiMux)
 	// iOS app (docs: leo-ios spec §2). The push routes check the caller's
 	// identity themselves: the device owning {id}, or the operator token.
 	apiMux.HandleFunc("PUT /api/v1/devices/{id}/push", s.handleAPIDevicePush)
