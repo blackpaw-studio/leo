@@ -169,11 +169,16 @@ const (
 	// keyboard claims presence with a TTL heartbeat, and the daemon drops its
 	// iOS pushes while any claim is live (docs/configuration/presence.md).
 	FeaturePresence = "presence"
+
+	// FeatureSidebarHideStopped: sidebar_layout sections carry an optional
+	// `hide_stopped` boolean (always emitted, false included) that GET returns
+	// and PUT accepts; a PUT that omits it keeps the stored value.
+	FeatureSidebarHideStopped = "sidebar_hide_stopped"
 )
 
 // Features returns the hello's features list, a fresh copy each call.
 func Features() []string {
-	return []string{FeatureBridgeTurns, FeatureAttentionReason, FeatureDispatchTree, FeatureAgentUsage, FeatureAgentControl, FeatureDispatchAttach, FeatureDispatchRemoved, FeatureStateSeq, FeatureAttachDispatchPlacement, FeatureDispatchPlacementLive, FeatureAgentEnvironments, FeatureChatQuestions, FeatureMachineStats, FeatureConfigAPI, FeatureAgentStatusRestoring, FeatureClientTools, FeatureAgentAppearance, FeatureAgentMove, FeatureAgentMoveFreshSession, FeatureAgentProgress, FeatureAgentShell, FeatureAgentSeen, FeatureChatOpenAsks, FeatureAttentionTurnFailed, FeatureAgentBrief, FeatureSidebarLayout, FeatureSectionRules, FeaturePresence}
+	return []string{FeatureBridgeTurns, FeatureAttentionReason, FeatureDispatchTree, FeatureAgentUsage, FeatureAgentControl, FeatureDispatchAttach, FeatureDispatchRemoved, FeatureStateSeq, FeatureAttachDispatchPlacement, FeatureDispatchPlacementLive, FeatureAgentEnvironments, FeatureChatQuestions, FeatureMachineStats, FeatureConfigAPI, FeatureAgentStatusRestoring, FeatureClientTools, FeatureAgentAppearance, FeatureAgentMove, FeatureAgentMoveFreshSession, FeatureAgentProgress, FeatureAgentShell, FeatureAgentSeen, FeatureChatOpenAsks, FeatureAttentionTurnFailed, FeatureAgentBrief, FeatureSidebarLayout, FeatureSectionRules, FeaturePresence, FeatureSidebarHideStopped}
 }
 
 // ActivityMinInterval is the most often agent_activity is published per
@@ -291,7 +296,9 @@ type AgentBriefPayload struct {
 // apps order the members: "manual" (Agents order), "name", "activity",
 // "status" or "created"; sorting never rewrites Agents. Style is a
 // presentation token ("" or [a-z][a-z0-9-]{0,23}); it is always emitted, and
-// "" means the apps' default for Density.
+// "" means the apps' default for Density. HideStopped asks the apps to leave
+// stopped agents out of the section; it is always emitted, and a PUT that
+// omits it keeps the stored value.
 type SidebarSection struct {
 	ID      string   `json:"id"`
 	Name    string   `json:"name"`
@@ -299,6 +306,8 @@ type SidebarSection struct {
 	Agents  []string `json:"agents"`
 	Sort    string   `json:"sort"`
 	Style   string   `json:"style"`
+
+	HideStopped bool `json:"hide_stopped"`
 }
 
 // SidebarLayoutChangedPayload carries the whole layout at revision Rev, so a

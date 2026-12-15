@@ -23,9 +23,15 @@ With the store unavailable (its file would not open at boot) the routes answer 5
 
 ```json
 {"ok":true,"data":{"rev":7,"sections":[
-  {"id":"5C1E…-UUID","name":"Assistants","density":"tiles","agents":["home","health"]},
-  {"id":"9A0B…-UUID","name":"Pinned","density":"rows","agents":["leo-app"]}]}}
+  {"id":"5C1E…-UUID","name":"Assistants","density":"tiles","agents":["home","health"],"hide_stopped":false},
+  {"id":"9A0B…-UUID","name":"Pinned","density":"rows","agents":["leo-app"],"hide_stopped":false}]}}
 ```
+
+Every section carries `"hide_stopped"` (boolean, always emitted, `false` included): when
+true the apps leave stopped agents out of it. A PUT that omits it keeps the stored value of
+the section with the same id (`false` for a new id); `true`/`false` set it explicitly. Its
+presence in a section tells a client the daemon supports it; the `sidebar_hide_stopped`
+hello feature says the same up front. Older daemons reject the unknown field.
 
 A daemon that never stored a layout returns `{"rev":0,"sections":[]}`. `agents` is always
 an array.

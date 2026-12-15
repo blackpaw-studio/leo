@@ -6,6 +6,12 @@ All notable user-visible changes to Leo are documented here.
 
 ### Added
 
+- **Sections can hide stopped agents.** Sidebar sections take an optional
+  `hide_stopped` boolean, always emitted (false included) on
+  `GET`/`PUT /api/v1/sidebar/layout`, the 409 body and `sidebar_layout_changed`.
+  A PUT that omits it keeps the stored value. Advertised by the
+  `sidebar_hide_stopped` feature.
+
 - **Persistent tasks can run inside an existing agent via `owner:`.** A
   `runtime: persistent` task with `owner: <agent>` and no `template:` delivers
   into that agent's queue, resuming it if it is stopped and failing (never

@@ -268,3 +268,76 @@ func TestSidebarLayoutGet_LegacySectionEmitsEmptyStyle(t *testing.T) {
 		t.Fatalf("GET lacks style: %s", w.Body.String())
 	}
 }
+
+func TestSidebarLayout_HideStopped(t *testing.T) {
+	s, store := newSidebarServer(t)
+	sec := func(id, extra string) string {
+		return `{"id":"` + id + `","name":"S","density":"rows","agents":[]` + extra + `}`
+	}
+	put := func(rev int, sections ...string) (int, string) {
+		return putLayout(t, s, testAPIToken, `{"base_rev":`+strconv.Itoa(rev)+`,"sections":[`+strings.Join(sections, ",")+`]}`)
+	}
+	get := func() string {
+		return chatRequest(t, s, http.MethodGet, "/api/v1/sidebar/layout", testAPIToken, "").Body.String()
+	}
+	hidden := func(i int) bool { return decodeLayout(t, get()).Data.Sections[i].HideStopped }
+
+	// (a) never set: always emitted, as false.
+	if code, body := put(0, sec(layoutIDA, ""), sec(layoutIDB, `,"hide_stopped":true`)); code != http.StatusOK {
+		t.Fatalf("PUT = %d: %s", code, body)
+	}
+	if n := strings.Count(get(), `"hide_stopped":false`); n != 1 {
+		t.Errorf("GET has %d hide_stopped:false, want 1: %s", n, get())
+	}
+	if !hidden(1) {
+		t.Error("hide_stopped:true not stored")
+	}
+
+	// (b) omitted keeps the stored value.
+	if code, body := put(1, sec(layoutIDA, ""), sec(layoutIDB, "")); code != http.StatusOK || !strings.Contains(body, `"hide_stopped":true`) {
+		t.Fatalf("PUT omitting = %d %s, want stored true kept", code, body)
+	}
+	if !hidden(1) {
+		t.Error("omitted hide_stopped cleared the stored value")
+	}
+
+	// (d) the 409 body carries the field.
+	code, body := put(0, sec(layoutIDB, `,"hide_stopped":false`))
+	if code != http.StatusConflict || !strings.Contains(body, `"hide_stopped":true`) || !strings.Contains(body, `"hide_stopped":false`) {
+		t.Errorf("409 = %d %s, want hide_stopped on every section", code, body)
+	}
+	if !store.Get().Sections[1].HideStopped {
+		t.Error("stale PUT changed hide_stopped")
+	}
+
+	// (c) explicit false clears.
+	if code, _ := put(2, sec(layoutIDA, ""), sec(layoutIDB, `,"hide_stopped":false`)); code != http.StatusOK {
+		t.Fatal("PUT false failed")
+	}
+	if hidden(1) {
+		t.Error("explicit false did not clear")
+	}
+
+	// Non-boolean is rejected.
+	if code, _ := put(3, sec(layoutIDA, `,"hide_stopped":"yes"`)); code != http.StatusBadRequest {
+		t.Errorf("string hide_stopped = %d, want 400", code)
+	}
+}
+
+func TestSidebarStore_HideStoppedSurvivesReload(t *testing.T) {
+	dir := t.TempDir()
+	st, err := sidebarlayout.Open(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Put(0, []sidebarlayout.Section{{ID: layoutIDA, Name: "A", Density: "rows", HideStopped: true}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	re, err := sidebarlayout.Open(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !re.Get().Sections[0].HideStopped {
+		t.Error("hide_stopped lost across reload")
+	}
+}
