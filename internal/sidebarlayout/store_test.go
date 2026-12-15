@@ -545,3 +545,21 @@ func TestRemoveAndRenameAgentKeepStyle(t *testing.T) {
 		t.Fatalf("style = %q, want focus", got)
 	}
 }
+
+func TestStore_ChangedEventAlwaysCarriesHideStopped(t *testing.T) {
+	s, pub, _ := openStore(t)
+	if _, err := s.Put(0, []Section{{ID: "11110000-0000-4000-8000-00000000000A", Name: "A", Density: "rows"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	ps := pub.payloads()
+	if len(ps) != 1 {
+		t.Fatalf("got %d events, want 1", len(ps))
+	}
+	raw, err := json.Marshal(ps[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"hide_stopped":false`) {
+		t.Errorf("event %s lacks hide_stopped", raw)
+	}
+}

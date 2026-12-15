@@ -171,8 +171,8 @@ const (
 	FeaturePresence = "presence"
 
 	// FeatureSidebarHideStopped: sidebar_layout sections carry an optional
-	// `hide_stopped` boolean (omitted when false) that GET returns and PUT
-	// accepts.
+	// `hide_stopped` boolean (always emitted, false included) that GET returns
+	// and PUT accepts; a PUT that omits it keeps the stored value.
 	FeatureSidebarHideStopped = "sidebar_hide_stopped"
 )
 
@@ -297,8 +297,8 @@ type AgentBriefPayload struct {
 // "status" or "created"; sorting never rewrites Agents. Style is a
 // presentation token ("" or [a-z][a-z0-9-]{0,23}); it is always emitted, and
 // "" means the apps' default for Density. HideStopped asks the apps to leave
-// stopped agents out of the section; it is emitted only when true, and a PUT
-// that omits it clears it.
+// stopped agents out of the section; it is always emitted, and a PUT that
+// omits it keeps the stored value.
 type SidebarSection struct {
 	ID      string   `json:"id"`
 	Name    string   `json:"name"`
@@ -307,7 +307,7 @@ type SidebarSection struct {
 	Sort    string   `json:"sort"`
 	Style   string   `json:"style"`
 
-	HideStopped bool `json:"hide_stopped,omitempty"`
+	HideStopped bool `json:"hide_stopped"`
 }
 
 // SidebarLayoutChangedPayload carries the whole layout at revision Rev, so a

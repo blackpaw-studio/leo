@@ -278,32 +278,48 @@ func TestSidebarLayout_HideStopped(t *testing.T) {
 		return putLayout(t, s, testAPIToken, `{"base_rev":`+strconv.Itoa(rev)+`,"sections":[`+strings.Join(sections, ",")+`]}`)
 	}
 	get := func() string {
-		w := chatRequest(t, s, http.MethodGet, "/api/v1/sidebar/layout", testAPIToken, "")
-		return w.Body.String()
+		return chatRequest(t, s, http.MethodGet, "/api/v1/sidebar/layout", testAPIToken, "").Body.String()
 	}
+	hidden := func(i int) bool { return decodeLayout(t, get()).Data.Sections[i].HideStopped }
 
-	// PUT true then GET returns it, only on the section that set it.
-	if code, body := put(0, sec(layoutIDA, `,"hide_stopped":true`), sec(layoutIDB, "")); code != http.StatusOK {
+	// (a) never set: always emitted, as false.
+	if code, body := put(0, sec(layoutIDA, ""), sec(layoutIDB, `,"hide_stopped":true`)); code != http.StatusOK {
 		t.Fatalf("PUT = %d: %s", code, body)
 	}
-	env := decodeLayout(t, get())
-	if !env.Data.Sections[0].HideStopped || env.Data.Sections[1].HideStopped {
-		t.Errorf("hide_stopped = %v/%v, want true/false", env.Data.Sections[0].HideStopped, env.Data.Sections[1].HideStopped)
+	if n := strings.Count(get(), `"hide_stopped":false`); n != 1 {
+		t.Errorf("GET has %d hide_stopped:false, want 1: %s", n, get())
 	}
-	if n := strings.Count(get(), `"hide_stopped"`); n != 1 {
-		t.Errorf("hide_stopped appears %d times in GET, want 1 (omitted when false)", n)
+	if !hidden(1) {
+		t.Error("hide_stopped:true not stored")
 	}
 
-	// Stale rev with the field is a 409 and changes nothing.
-	if code, _ := put(0, sec(layoutIDA, `,"hide_stopped":false`)); code != http.StatusConflict {
-		t.Errorf("stale PUT = %d, want 409", code)
+	// (b) omitted keeps the stored value.
+	if code, body := put(1, sec(layoutIDA, ""), sec(layoutIDB, "")); code != http.StatusOK || !strings.Contains(body, `"hide_stopped":true`) {
+		t.Fatalf("PUT omitting = %d %s, want stored true kept", code, body)
 	}
-	if !store.Get().Sections[0].HideStopped {
+	if !hidden(1) {
+		t.Error("omitted hide_stopped cleared the stored value")
+	}
+
+	// (d) the 409 body carries the field.
+	code, body := put(0, sec(layoutIDB, `,"hide_stopped":false`))
+	if code != http.StatusConflict || !strings.Contains(body, `"hide_stopped":true`) || !strings.Contains(body, `"hide_stopped":false`) {
+		t.Errorf("409 = %d %s, want hide_stopped on every section", code, body)
+	}
+	if !store.Get().Sections[1].HideStopped {
 		t.Error("stale PUT changed hide_stopped")
 	}
 
+	// (c) explicit false clears.
+	if code, _ := put(2, sec(layoutIDA, ""), sec(layoutIDB, `,"hide_stopped":false`)); code != http.StatusOK {
+		t.Fatal("PUT false failed")
+	}
+	if hidden(1) {
+		t.Error("explicit false did not clear")
+	}
+
 	// Non-boolean is rejected.
-	if code, _ := put(1, sec(layoutIDA, `,"hide_stopped":"yes"`)); code != http.StatusBadRequest {
+	if code, _ := put(3, sec(layoutIDA, `,"hide_stopped":"yes"`)); code != http.StatusBadRequest {
 		t.Errorf("string hide_stopped = %d, want 400", code)
 	}
 }

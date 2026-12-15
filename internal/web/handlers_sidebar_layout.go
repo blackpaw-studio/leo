@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/blackpaw-studio/leo/internal/sidebarlayout"
 )
@@ -71,11 +72,14 @@ func SidebarLayoutPutHandler(svc func() SidebarLayoutService) http.HandlerFunc {
 			writeJSON(w, http.StatusServiceUnavailable, apiResponse{Error: "sidebar layout not available"})
 			return
 		}
-		baseRev, sections, styleGiven, err := decodeSidebarLayoutPut(w, r)
+		baseRev, sections, styleGiven, hideGiven, err := decodeSidebarLayoutPut(w, r)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, apiResponse{Error: err.Error(), Code: CodeInvalidLayout})
 			return
 		}
+		// Resolved against the layout read here: if it moves before Put, base_rev
+		// no longer matches and Put answers 409 rather than using a stale value.
+		fillUnsetHideStopped(sections, hideGiven, s.Get().Sections)
 		layout, err := s.Put(baseRev, sections, styleGiven)
 		if err != nil {
 			writeSidebarLayoutError(w, err)
@@ -133,7 +137,7 @@ func writeSidebarLayoutError(w http.ResponseWriter, err error) {
 // decodeSidebarLayoutPut reads {base_rev, sections}, refusing unknown fields,
 // a body over maxSidebarLayoutBody, and a missing base_rev or sections (so a
 // malformed client can never wipe the layout by omission).
-func decodeSidebarLayoutPut(w http.ResponseWriter, r *http.Request) (int, []sidebarlayout.Section, []bool, error) {
+func decodeSidebarLayoutPut(w http.ResponseWriter, r *http.Request) (int, []sidebarlayout.Section, []bool, []bool, error) {
 	var body struct {
 		BaseRev  *int                 `json:"base_rev"`
 		Sections *[]sidebarLayoutWire `json:"sections"`
@@ -143,23 +147,27 @@ func decodeSidebarLayoutPut(w http.ResponseWriter, r *http.Request) (int, []side
 	if err := dec.Decode(&body); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			return 0, nil, nil, fmt.Errorf("body exceeds %d bytes", maxSidebarLayoutBody)
+			return 0, nil, nil, nil, fmt.Errorf("body exceeds %d bytes", maxSidebarLayoutBody)
 		}
-		return 0, nil, nil, fmt.Errorf("malformed JSON body: %v", err)
+		return 0, nil, nil, nil, fmt.Errorf("malformed JSON body: %v", err)
 	}
 	if body.BaseRev == nil || *body.BaseRev < 0 {
-		return 0, nil, nil, errors.New("base_rev must be a non-negative integer")
+		return 0, nil, nil, nil, errors.New("base_rev must be a non-negative integer")
 	}
 	if body.Sections == nil {
-		return 0, nil, nil, errors.New("sections must be an array")
+		return 0, nil, nil, nil, errors.New("sections must be an array")
 	}
 	sections := make([]sidebarlayout.Section, len(*body.Sections))
 	styleGiven := make([]bool, len(sections))
+	hideGiven := make([]bool, len(sections))
 	for i, ws := range *body.Sections {
 		if ws.Sort != nil && *ws.Sort == "" {
-			return 0, nil, nil, fmt.Errorf("section %d: sort must not be empty", i)
+			return 0, nil, nil, nil, fmt.Errorf("section %d: sort must not be empty", i)
 		}
-		sections[i] = sidebarlayout.Section{ID: ws.ID, Name: ws.Name, Density: ws.Density, Agents: ws.Agents, HideStopped: ws.HideStopped}
+		sections[i] = sidebarlayout.Section{ID: ws.ID, Name: ws.Name, Density: ws.Density, Agents: ws.Agents}
+		if ws.HideStopped != nil {
+			sections[i].HideStopped, hideGiven[i] = *ws.HideStopped, true
+		}
 		if ws.Sort != nil {
 			sections[i].Sort = *ws.Sort
 		}
@@ -167,7 +175,7 @@ func decodeSidebarLayoutPut(w http.ResponseWriter, r *http.Request) (int, []side
 			sections[i].Style, styleGiven[i] = *ws.Style, true
 		}
 	}
-	return *body.BaseRev, sections, styleGiven, nil
+	return *body.BaseRev, sections, styleGiven, hideGiven, nil
 }
 
 // sidebarLayoutWire is a section as a client sends it. Sort is a pointer so
@@ -182,7 +190,22 @@ type sidebarLayoutWire struct {
 	Sort    *string  `json:"sort"`
 	Style   *string  `json:"style"`
 
-	HideStopped bool `json:"hide_stopped"`
+	HideStopped *bool `json:"hide_stopped"`
+}
+
+// fillUnsetHideStopped gives each section that did not send hide_stopped the
+// stored value of the section with the same id (case-insensitive); a new id
+// gets false. An explicit false is kept as sent.
+func fillUnsetHideStopped(sections []sidebarlayout.Section, given []bool, stored []sidebarlayout.Section) {
+	byID := make(map[string]bool, len(stored))
+	for _, st := range stored {
+		byID[strings.ToLower(st.ID)] = st.HideStopped
+	}
+	for i := range sections {
+		if !given[i] {
+			sections[i].HideStopped = byID[strings.ToLower(sections[i].ID)]
+		}
+	}
 }
 
 // sidebarLayoutService is the attached store, nil when none is.
