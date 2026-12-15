@@ -268,3 +268,60 @@ func TestSidebarLayoutGet_LegacySectionEmitsEmptyStyle(t *testing.T) {
 		t.Fatalf("GET lacks style: %s", w.Body.String())
 	}
 }
+
+func TestSidebarLayout_HideStopped(t *testing.T) {
+	s, store := newSidebarServer(t)
+	sec := func(id, extra string) string {
+		return `{"id":"` + id + `","name":"S","density":"rows","agents":[]` + extra + `}`
+	}
+	put := func(rev int, sections ...string) (int, string) {
+		return putLayout(t, s, testAPIToken, `{"base_rev":`+strconv.Itoa(rev)+`,"sections":[`+strings.Join(sections, ",")+`]}`)
+	}
+	get := func() string {
+		w := chatRequest(t, s, http.MethodGet, "/api/v1/sidebar/layout", testAPIToken, "")
+		return w.Body.String()
+	}
+
+	// PUT true then GET returns it, only on the section that set it.
+	if code, body := put(0, sec(layoutIDA, `,"hide_stopped":true`), sec(layoutIDB, "")); code != http.StatusOK {
+		t.Fatalf("PUT = %d: %s", code, body)
+	}
+	env := decodeLayout(t, get())
+	if !env.Data.Sections[0].HideStopped || env.Data.Sections[1].HideStopped {
+		t.Errorf("hide_stopped = %v/%v, want true/false", env.Data.Sections[0].HideStopped, env.Data.Sections[1].HideStopped)
+	}
+	if n := strings.Count(get(), `"hide_stopped"`); n != 1 {
+		t.Errorf("hide_stopped appears %d times in GET, want 1 (omitted when false)", n)
+	}
+
+	// Stale rev with the field is a 409 and changes nothing.
+	if code, _ := put(0, sec(layoutIDA, `,"hide_stopped":false`)); code != http.StatusConflict {
+		t.Errorf("stale PUT = %d, want 409", code)
+	}
+	if !store.Get().Sections[0].HideStopped {
+		t.Error("stale PUT changed hide_stopped")
+	}
+
+	// Non-boolean is rejected.
+	if code, _ := put(1, sec(layoutIDA, `,"hide_stopped":"yes"`)); code != http.StatusBadRequest {
+		t.Errorf("string hide_stopped = %d, want 400", code)
+	}
+}
+
+func TestSidebarStore_HideStoppedSurvivesReload(t *testing.T) {
+	dir := t.TempDir()
+	st, err := sidebarlayout.Open(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Put(0, []sidebarlayout.Section{{ID: layoutIDA, Name: "A", Density: "rows", HideStopped: true}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	re, err := sidebarlayout.Open(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !re.Get().Sections[0].HideStopped {
+		t.Error("hide_stopped lost across reload")
+	}
+}

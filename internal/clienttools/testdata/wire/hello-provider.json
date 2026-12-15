@@ -32,7 +32,8 @@
     "agent_brief",
     "sidebar_layout",
     "section_rules",
-    "presence"
+    "presence",
+    "sidebar_hide_stopped"
   ],
   "client_id": "ct_01JC8Z3K4M5N6P7Q8R9S0T1V2W"
 }

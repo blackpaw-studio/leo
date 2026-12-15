@@ -27,6 +27,11 @@ With the store unavailable (its file would not open at boot) the routes answer 5
   {"id":"9A0B…-UUID","name":"Pinned","density":"rows","agents":["leo-app"]}]}}
 ```
 
+A section may also carry `"hide_stopped": true`, asking the apps to leave stopped agents
+out of it. It is emitted only when true (absent means false). A PUT that omits it, or sends
+`false`, clears it, so send the full section state. Daemons that advertise the
+`sidebar_hide_stopped` hello feature store it; older ones reject the unknown field.
+
 A daemon that never stored a layout returns `{"rev":0,"sections":[]}`. `agents` is always
 an array.
 

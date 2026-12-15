@@ -159,7 +159,7 @@ func decodeSidebarLayoutPut(w http.ResponseWriter, r *http.Request) (int, []side
 		if ws.Sort != nil && *ws.Sort == "" {
 			return 0, nil, nil, fmt.Errorf("section %d: sort must not be empty", i)
 		}
-		sections[i] = sidebarlayout.Section{ID: ws.ID, Name: ws.Name, Density: ws.Density, Agents: ws.Agents}
+		sections[i] = sidebarlayout.Section{ID: ws.ID, Name: ws.Name, Density: ws.Density, Agents: ws.Agents, HideStopped: ws.HideStopped}
 		if ws.Sort != nil {
 			sections[i].Sort = *ws.Sort
 		}
@@ -181,6 +181,8 @@ type sidebarLayoutWire struct {
 	Agents  []string `json:"agents"`
 	Sort    *string  `json:"sort"`
 	Style   *string  `json:"style"`
+
+	HideStopped bool `json:"hide_stopped"`
 }
 
 // sidebarLayoutService is the attached store, nil when none is.
