@@ -168,7 +168,7 @@ var registry = map[Section][]Field{
 		{Key: "idle_suspend_after", Label: "Idle suspend after", Kind: KindDuration, Group: "Advanced", Advanced: true,
 			Help: "Auto-suspend idle ephemeral agents, e.g. \"2h\"; empty disables"},
 		{Key: "delegation_profile", Label: "Delegation profile", Kind: KindSelect, Options: "delegation_profiles", Group: "Advanced", Advanced: true,
-			Help: "Delegation profile this template's agents (and their dispatches) route roles through; empty = global default (active_profile)"},
+			Help: "Delegation profile this template's agents (and their dispatches) route roles through; empty = use the active profile"},
 		{Key: "isolation", Label: "Isolation", Kind: KindSelect, Options: "isolations", Group: "Advanced", Advanced: true,
 			Help: "worktree runs dispatches of this template from a throwaway Git worktree at committed HEAD"},
 	}...)...),
