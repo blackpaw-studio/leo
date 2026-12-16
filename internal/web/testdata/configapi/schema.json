@@ -787,6 +787,14 @@
                 {
                   "label": "None (use active profile)",
                   "value": ""
+                },
+                {
+                  "label": "deep",
+                  "value": "deep"
+                },
+                {
+                  "label": "fast",
+                  "value": "fast"
                 }
               ],
               "restart": "agents",
