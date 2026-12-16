@@ -55,9 +55,15 @@ func stampRestart(docs []schema.FieldDoc, restart string) []schema.FieldDoc {
 
 // buildSchemaDocument serves the registry as JSON: one entry per resource the
 // web UI edits, plus the per-harness option schemas. It needs no loaded
-// config, so a client can render forms for a machine whose leo.yaml is broken.
+// config to render, so a client can build forms for a machine whose leo.yaml
+// is broken, but config-derived option lists (delegation profiles) come from
+// the live file on every call, falling back to an empty config on a load error.
 func (c *ConfigService) buildSchemaDocument() schemaDocument {
-	src := schema.OptionSources{Cfg: &config.Config{}, Agents: c.agentList}
+	cfg, _, err := c.loadLocked()
+	if err != nil {
+		cfg = &config.Config{}
+	}
+	src := schema.OptionSources{Cfg: cfg, Agents: c.agentList}
 	doc := schemaDocument{SchemaVersion: schemaVersion, NamePattern: namePattern, Harnesses: map[string]harnessDoc{}}
 	for _, res := range configResources {
 		rd := resourceDoc{
