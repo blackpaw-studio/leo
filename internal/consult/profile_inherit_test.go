@@ -3,8 +3,10 @@ package consult
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/blackpaw-studio/leo/internal/config"
 )
@@ -130,5 +132,41 @@ func TestReopenRequestKeepsProfile(t *testing.T) {
 	rec := Record{ID: "abc", Template: "builder", Role: "implement", Profile: "alt", Kind: "dispatch"}
 	if got := reopenRequest(rec, t.TempDir(), "again").Profile; got != "alt" {
 		t.Fatalf("reopen profile = %q", got)
+	}
+}
+
+func newRecordedDispatcher(t *testing.T, stateDir string) *Dispatcher {
+	t.Helper()
+	d := NewDispatcher(NewFileRecorder(stateDir))
+	d.ExecCommandContext = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "echo", `{"type":"result","result":"ok"}`)
+	}
+	// Records are written as runs finish; let them settle before TempDir
+	// cleanup removes the directory.
+	t.Cleanup(func() {
+		var ids []string
+		for _, rec := range d.Records() {
+			ids = append(ids, rec.ID)
+		}
+		d.Wait(context.Background(), ids, 5*time.Second)
+	})
+	return d
+}
+
+func TestProfileSurvivesDaemonRestart(t *testing.T) {
+	stateDir := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	before := newRecordedDispatcher(t, stateDir)
+	parent := mustStartUnder(t, before, Request{Template: "builder", Role: "implement", Profile: "alt"})
+
+	// A fresh dispatcher has no in-memory run for the parent: the profile can
+	// only come from the persisted record.
+	after := newRecordedDispatcher(t, stateDir)
+	if _, ok := after.runs[parent.ID]; ok {
+		t.Fatal("restarted dispatcher unexpectedly holds the parent in memory")
+	}
+	child := mustStartUnder(t, after, Request{Template: "scout", ParentDispatchID: parent.ID})
+	if child.Profile != "alt" {
+		t.Fatalf("child profile after restart = %q, want alt", child.Profile)
 	}
 }
