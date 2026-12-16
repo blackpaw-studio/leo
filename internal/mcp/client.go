@@ -352,8 +352,31 @@ func (c *daemonClient) dispatch(ctx context.Context, request consult.Request) (c
 	return started, nil
 }
 
-func (c *daemonClient) resolveRole(ctx context.Context, role string) (config.Resolution, error) {
-	raw, err := c.doContext(ctx, http.MethodGet, "/api/delegation/resolve?role="+url.QueryEscape(role), nil)
+// callerQuery is the from / parent_dispatch_id query the delegation endpoints
+// take so they report routing for this caller's effective profile. Empty
+// values are left out, so an anonymous caller's URL is unchanged.
+func callerQuery(from, parentDispatchID string) url.Values {
+	q := url.Values{}
+	if from != "" {
+		q.Set("from", from)
+	}
+	if parentDispatchID != "" {
+		q.Set("parent_dispatch_id", parentDispatchID)
+	}
+	return q
+}
+
+func withQuery(path string, q url.Values) string {
+	if len(q) == 0 {
+		return path
+	}
+	return path + "?" + q.Encode()
+}
+
+func (c *daemonClient) resolveRole(ctx context.Context, role, from, parentDispatchID string) (config.Resolution, error) {
+	q := callerQuery(from, parentDispatchID)
+	q.Set("role", role)
+	raw, err := c.doContext(ctx, http.MethodGet, withQuery("/api/delegation/resolve", q), nil)
 	if err != nil {
 		return config.Resolution{}, err
 	}
@@ -364,8 +387,8 @@ func (c *daemonClient) resolveRole(ctx context.Context, role string) (config.Res
 	return resolved, nil
 }
 
-func (c *daemonClient) delegationStatus(ctx context.Context) (string, error) {
-	raw, err := c.doContext(ctx, http.MethodGet, "/api/delegation", nil)
+func (c *daemonClient) delegationStatus(ctx context.Context, from, parentDispatchID string) (string, error) {
+	raw, err := c.doContext(ctx, http.MethodGet, withQuery("/api/delegation", callerQuery(from, parentDispatchID)), nil)
 	if err != nil {
 		return "", err
 	}
