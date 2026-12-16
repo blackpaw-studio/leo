@@ -146,7 +146,30 @@ func (s *Server) handleAPIDelegation(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, apiResponse{Error: fmt.Sprintf("loading config: %v", err)})
 		return
 	}
-	writeJSON(w, http.StatusOK, apiResponse{OK: true, Data: config.RenderDelegationStatus(cfg, "")})
+	profile, ok := s.queryProfile(w, r, cfg)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, apiResponse{OK: true, Data: config.RenderDelegationStatus(cfg, profile)})
+}
+
+// queryProfile is the effective profile for the optional `from` and
+// `parent_dispatch_id` query parameters, the same one a dispatch from that
+// caller would route under. With neither it is the active profile. It writes
+// the error response and reports false when the parent is malformed or
+// unverifiable.
+func (s *Server) queryProfile(w http.ResponseWriter, r *http.Request, cfg *config.Config) (string, bool) {
+	parentID := r.URL.Query().Get("parent_dispatch_id")
+	if parentID != "" && !consult.ValidDispatchID(parentID) {
+		writeJSON(w, http.StatusBadRequest, apiResponse{Error: "invalid parent_dispatch_id"})
+		return "", false
+	}
+	profile, err := s.effectiveProfile(cfg, r.URL.Query().Get("from"), parentID)
+	if err != nil {
+		writeJSON(w, dispatchStartStatus(err), apiResponse{Error: err.Error()})
+		return "", false
+	}
+	return profile, true
 }
 
 func (s *Server) handleAPIDelegationResolve(w http.ResponseWriter, r *http.Request) {
@@ -160,7 +183,11 @@ func (s *Server) handleAPIDelegationResolve(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusBadRequest, apiResponse{Error: "role is required"})
 		return
 	}
-	resolved, err := cfg.ResolveRole("", role)
+	profile, ok := s.queryProfile(w, r, cfg)
+	if !ok {
+		return
+	}
+	resolved, err := cfg.ResolveRole(profile, role)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
 		return

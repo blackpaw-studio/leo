@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os/exec"
 	"strings"
 	"testing"
@@ -126,5 +127,73 @@ func TestNestedDispatchUnderUnknownParentIsRefused(t *testing.T) {
 	code, got := dispatchRole(t, s, `{"from":"rk","role":"implement","parent_dispatch_id":"d-nonexistent","prompt":"x","cwd":"/tmp"}`)
 	if code != http.StatusBadRequest || !strings.Contains(got, consult.PolicyRefusedCode) {
 		t.Fatalf("%d %s", code, got)
+	}
+}
+
+func getDelegation(t *testing.T, s *Server, handler func(http.ResponseWriter, *http.Request), target string) (int, string) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	handler(w, httptest.NewRequest(http.MethodGet, target, nil))
+	return w.Code, w.Body.String()
+}
+
+func TestDelegationResolveReportsCallerProfileAndFallback(t *testing.T) {
+	s := profileServer(t)
+	code, got := getDelegation(t, s, s.handleAPIDelegationResolve, "/api/delegation/resolve?role=implement&from=rk")
+	if code != http.StatusOK || !strings.Contains(got, `"profile":"b"`) || !strings.Contains(got, `"template":"two"`) || strings.Contains(got, `"fallback"`) {
+		t.Fatalf("%d %s", code, got)
+	}
+	code, got = getDelegation(t, s, s.handleAPIDelegationResolve, "/api/delegation/resolve?role=review&from=rk")
+	if code != http.StatusOK || !strings.Contains(got, `"profile":"b"`) || !strings.Contains(got, `"template":"one"`) || !strings.Contains(got, `"fallback":true`) {
+		t.Fatalf("%d %s", code, got)
+	}
+}
+
+func TestDelegationResolveWithoutCallerIsUnchanged(t *testing.T) {
+	s := profileServer(t)
+	code, got := getDelegation(t, s, s.handleAPIDelegationResolve, "/api/delegation/resolve?role=implement")
+	if code != http.StatusOK || !strings.Contains(got, `"profile":"a"`) || !strings.Contains(got, `"template":"one"`) || strings.Contains(got, `"fallback"`) {
+		t.Fatalf("%d %s", code, got)
+	}
+}
+
+func TestDelegationStatusUnderCallerProfileMarksFallbacks(t *testing.T) {
+	s := profileServer(t)
+	_, got := getDelegation(t, s, s.handleAPIDelegation, "/api/delegation?from=rk")
+	for _, want := range []string{`\tfallback\n`, `b\timplement\ttwo`, `b\treview\tone`} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("status missing %q: %s", want, got)
+		}
+	}
+	_, plain := getDelegation(t, s, s.handleAPIDelegation, "/api/delegation")
+	if strings.Contains(plain, "fallback") || !strings.Contains(plain, `a\timplement\tone`) {
+		t.Fatalf("status without a caller changed: %s", plain)
+	}
+}
+
+func TestDelegationEndpointsFollowTheParentDispatchProfile(t *testing.T) {
+	s := profileServer(t)
+	parent := startViaAPI(t, s, `{"from":"rk","role":"implement","prompt":"x","cwd":"/tmp","mode":"headless"}`)
+	code, got := getDelegation(t, s, s.handleAPIDelegationResolve, "/api/delegation/resolve?role=implement&from=plain&parent_dispatch_id="+parent.ID)
+	if code != http.StatusOK || !strings.Contains(got, `"profile":"b"`) {
+		t.Fatalf("%d %s", code, got)
+	}
+}
+
+func TestDelegationEndpointsRejectBadParents(t *testing.T) {
+	s := profileServer(t)
+	for _, target := range []string{"/api/delegation/resolve?role=implement&parent_dispatch_id=", "/api/delegation?parent_dispatch_id=bad%20id", "/api/delegation/resolve?role=implement&parent_dispatch_id=d-nonexistent"} {
+		handler := s.handleAPIDelegationResolve
+		if strings.HasPrefix(target, "/api/delegation?") {
+			handler = s.handleAPIDelegation
+		}
+		code, got := getDelegation(t, s, handler, target)
+		wantBad := !strings.HasSuffix(target, "parent_dispatch_id=")
+		if wantBad && code != http.StatusBadRequest {
+			t.Fatalf("%s: %d %s", target, code, got)
+		}
+		if !wantBad && code != http.StatusOK {
+			t.Fatalf("an empty parent id is a top-level caller: %d %s", code, got)
+		}
 	}
 }
