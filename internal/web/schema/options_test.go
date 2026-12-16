@@ -30,7 +30,7 @@ func TestOptionSources(t *testing.T) {
 func TestDelegationProfilesOptionSource(t *testing.T) {
 	cfg := &config.Config{Delegation: &config.DelegationConfig{ActiveProfile: "b", Profiles: map[string]config.Profile{"b": {}, "a": {}}}}
 	opts := OptionSources{Cfg: cfg}.For("delegation_profiles")
-	if len(opts) != 3 || opts[0].Value != "" || opts[0].Label != "global default" || opts[1].Value != "a" || opts[2].Value != "b" {
+	if len(opts) != 3 || opts[0].Value != "" || opts[0].Label != "None (use active profile)" || opts[1].Value != "a" || opts[2].Value != "b" {
 		t.Errorf("delegation_profiles: want empty first, then sorted names; got %v", opts)
 	}
 	if opts := (OptionSources{Cfg: &config.Config{}}).For("delegation_profiles"); len(opts) != 1 || opts[0].Value != "" {

@@ -52,7 +52,7 @@ func (o OptionSources) TryFor(name string) []Option {
 	case "isolations":
 		return []Option{{"", "none"}, {"worktree", "worktree"}}
 	case "delegation_profiles":
-		return namedKeys(delegationProfileNames(o.Cfg), "global default")
+		return namedKeys(delegationProfileNames(o.Cfg), "None (use active profile)")
 	case "templates":
 		return namedKeys(keysOf(o.Cfg.Templates), "none")
 	case "agents":

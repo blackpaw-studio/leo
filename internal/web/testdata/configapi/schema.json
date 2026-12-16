@@ -780,12 +780,12 @@
               "constraints": {},
               "default": null,
               "group": "Advanced",
-              "help": "Delegation profile this template's agents (and their dispatches) route roles through; empty = global default (active_profile)",
+              "help": "Delegation profile this template's agents (and their dispatches) route roles through; empty = use the active profile",
               "key": "delegation_profile",
               "label": "Delegation profile",
               "options": [
                 {
-                  "label": "global default",
+                  "label": "None (use active profile)",
                   "value": ""
                 }
               ],
