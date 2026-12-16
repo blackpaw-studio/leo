@@ -196,3 +196,40 @@ func TestDelegationSourceRereadsAgentsWhenTheStoreChanges(t *testing.T) {
 		t.Fatalf("a changed agent store: config loads = %d (want 1), agent loads = %d (want 2)", loads, agentLoads)
 	}
 }
+
+// A delegation_profile set in the shared templates_file reaches bridged agents
+// without leo.yaml changing.
+func TestDelegationSourceFollowsTheTemplatesFile(t *testing.T) {
+	home := t.TempDir()
+	write := func(name, body string, mod time.Time) {
+		t.Helper()
+		p := filepath.Join(home, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, mod, mod); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := time.Now().Add(-time.Hour)
+	write("leo.yaml", `templates_file: shared.yaml
+web:
+  enabled: true
+delegation:
+  active_profile: p
+  profiles:
+    p: {roles: {implement: rocket}}
+    extra: {roles: {scout: rocket}}
+`, base)
+	write("shared.yaml", "templates:\n  rocket: {}\n", base)
+	path := filepath.Join(home, "leo.yaml")
+	src := &delegationSource{path: path, load: func() (*config.Config, error) { return config.Load(path) },
+		loadAgents: func(*config.Config) map[string]string { return map[string]string{"a": "rocket"} }}
+	if got := src.ForAgent("a").Section; strings.Contains(got, "scout") {
+		t.Fatalf("before: %q", got)
+	}
+	write("shared.yaml", "templates:\n  rocket:\n    delegation_profile: extra\n", base.Add(time.Minute))
+	if got := src.ForAgent("a").Section; !strings.Contains(got, "- scout\n") {
+		t.Fatalf("a profile set only in templates_file was missed: %q", got)
+	}
+}

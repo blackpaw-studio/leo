@@ -1,6 +1,7 @@
 package config
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -213,5 +214,18 @@ func TestNormalizeProfileDisabledDelegationLeavesNameAlone(t *testing.T) {
 	cfg.Delegation.SetEnabled(false)
 	if got, degraded := cfg.NormalizeProfile(""); got != "" || degraded {
 		t.Fatalf("NormalizeProfile = %q, %v", got, degraded)
+	}
+}
+
+func TestSourceFilesListsTemplatesFileAndFollowCache(t *testing.T) {
+	cfg := &Config{HomePath: "/home/leo"}
+	if got := cfg.SourceFiles(); len(got) != 0 {
+		t.Fatalf("plain config has no source files, got %v", got)
+	}
+	cfg.TemplatesFile = "shared.yaml"
+	cfg.Follow = &FollowConfig{Host: "lead"}
+	want := []string{"/home/leo/shared.yaml", "/home/leo/state/follow-cache.json"}
+	if got := cfg.SourceFiles(); !slices.Equal(got, want) {
+		t.Fatalf("SourceFiles = %v, want %v", got, want)
 	}
 }

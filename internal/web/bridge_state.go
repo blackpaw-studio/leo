@@ -155,9 +155,15 @@ func (d *delegationSource) refresh() *delegationSnapshot {
 	return next
 }
 
-// configFiles are the files the config is built from.
+// configFiles are the files the config is built from: leo.yaml plus the shared
+// templates file and follow-lead cache it merges, which can set a template's
+// delegation profile without leo.yaml changing.
 func (d *delegationSource) configFiles(cfg *config.Config) []string {
-	return []string{d.path}
+	files := []string{d.path}
+	if cfg != nil {
+		files = append(files, cfg.SourceFiles()...)
+	}
+	return files
 }
 
 // reloadConfig loads the config into next. A failed load keeps the previous
