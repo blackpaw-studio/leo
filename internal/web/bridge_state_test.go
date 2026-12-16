@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,15 +26,15 @@ func bridgeDelegationConfig(enabled bool) *config.Config {
 }
 
 func TestDelegationStateFromConfig(t *testing.T) {
-	on := delegationStateFromConfig(bridgeDelegationConfig(true))
+	on := delegationStateFromConfig(bridgeDelegationConfig(true), "")
 	if !on.Enabled || on.Section == "" || len(on.HideAgents) != len(config.DefaultHiddenNativeAgents) {
 		t.Fatalf("on = %+v", on)
 	}
-	off := delegationStateFromConfig(bridgeDelegationConfig(false))
+	off := delegationStateFromConfig(bridgeDelegationConfig(false), "")
 	if off.Enabled || off.Section != "" {
 		t.Fatalf("off = %+v", off)
 	}
-	if got := delegationStateFromConfig(&config.Config{}); got.Enabled {
+	if got := delegationStateFromConfig(&config.Config{}, ""); got.Enabled {
 		t.Fatalf("unconfigured = %+v", got)
 	}
 }
@@ -49,7 +50,7 @@ func TestDelegationSourceRereadsOnlyAChangedFile(t *testing.T) {
 		loads++
 		return bridgeDelegationConfig(enabled), nil
 	}}
-	first, second := src.Get(), src.Get()
+	first, second := src.ForAgent(""), src.ForAgent("")
 	if !first.Enabled || !second.Enabled || loads != 1 {
 		t.Fatalf("loads = %d, want 1 for an unchanged file", loads)
 	}
@@ -58,14 +59,14 @@ func TestDelegationSourceRereadsOnlyAChangedFile(t *testing.T) {
 	if err := os.Chtimes(path, later, later); err != nil {
 		t.Fatal(err)
 	}
-	if src.Get().Enabled || loads != 2 {
+	if src.ForAgent("").Enabled || loads != 2 {
 		t.Fatalf("a changed file was not reread (loads %d)", loads)
 	}
 	src.load = func() (*config.Config, error) { loads++; return nil, errors.New("broken yaml") }
 	if err := os.Chtimes(path, later.Add(time.Minute), later.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if got := src.Get(); got.Enabled || loads != 3 {
+	if got := src.ForAgent(""); got.Enabled || loads != 3 {
 		t.Fatalf("a failed reload must keep the last state, got %+v (loads %d)", got, loads)
 	}
 }
@@ -116,5 +117,34 @@ func TestSetupConsultRuntimeServesBridgeRequestsAndPushesState(t *testing.T) {
 	}
 	if got.Op != bridge.OpState || !got.Delegation.Enabled || got.Delegation.Section == "" {
 		t.Fatalf("pushed %s", line)
+	}
+}
+
+// Two agents whose templates name different delegation profiles are told
+// different role lists, from one config load.
+func TestDelegationSourceServesEachAgentItsTemplateProfile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "leo.yaml")
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Web: config.WebConfig{Enabled: true},
+		Templates: map[string]config.TemplateConfig{"plain": {}, "rocket": {DelegationProfile: "extra"}},
+		Delegation: &config.DelegationConfig{ActiveProfile: "p", Profiles: map[string]config.Profile{
+			"p":     {Roles: map[string]config.RoleTarget{"implement": {Template: "plain"}}},
+			"extra": {Roles: map[string]config.RoleTarget{"scout": {Template: "plain"}}},
+		}}}
+	loads := 0
+	templates := map[string]string{"a": "plain", "b": "rocket", "c": "rocket"}
+	src := &delegationSource{path: path, templateOf: func(agent string) string { return templates[agent] },
+		load: func() (*config.Config, error) { loads++; return cfg, nil }}
+	plain, rocket := src.ForAgent("a"), src.ForAgent("b")
+	if strings.Contains(plain.Section, "scout") || !strings.Contains(rocket.Section, "- scout\n") || !strings.Contains(rocket.Section, "- implement\n") {
+		t.Fatalf("plain = %q\nrocket = %q", plain.Section, rocket.Section)
+	}
+	if again := src.ForAgent("c"); again.Section != rocket.Section || loads != 1 {
+		t.Fatalf("agents on one profile share state and one load; loads = %d", loads)
+	}
+	if unknown := src.ForAgent("ghost"); unknown.Section != plain.Section {
+		t.Fatalf("an unknown agent gets the default profile, got %q", unknown.Section)
 	}
 }

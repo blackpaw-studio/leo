@@ -27,7 +27,7 @@ const toldFileName = "delegation-told.json"
 // delegationContext serves the delegation policy hooks add to a bridged
 // agent's context (see contextFor) and remembers what each session was told.
 type delegationContext struct {
-	source func() bridge.DelegationState
+	source func(agent string) bridge.DelegationState
 	told   *toldStore
 	now    func() time.Time
 
@@ -54,7 +54,7 @@ func (d *delegationContext) contextFor(agent string, h contextHook) string {
 	if wasTold {
 		prior = &told
 	}
-	text, next := contextFor(h.Event, h.Source, d.source(), prior, d.now())
+	text, next := contextFor(h.Event, h.Source, d.source(agent), prior, d.now())
 	if !wasTold || next != told {
 		if err := d.told.Put(agent, h.SessionID, next); err != nil {
 			fmt.Fprintf(os.Stderr, "delegation: %v\n", err)
@@ -66,7 +66,7 @@ func (d *delegationContext) contextFor(agent string, h contextHook) string {
 // newDelegationContext serves source's policy, keeping what sessions were
 // told under the config's state directory. Nil when the config cannot be
 // read: the context hooks then say nothing.
-func (s *Server) newDelegationContext(source func() bridge.DelegationState) *delegationContext {
+func (s *Server) newDelegationContext(source func(agent string) bridge.DelegationState) *delegationContext {
 	cfg, err := s.loadConfig()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "delegation: no told state: %v\n", err)

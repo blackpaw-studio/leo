@@ -132,3 +132,19 @@ func TestToldStoreSurvivesACorruptFile(t *testing.T) {
 		t.Fatalf("Put over a corrupt file: %v", err)
 	}
 }
+
+func TestDelegationContextAsksForTheHookAgentsPolicy(t *testing.T) {
+	var asked []string
+	d := &delegationContext{
+		source: func(agent string) bridge.DelegationState {
+			asked = append(asked, agent)
+			return bridge.DelegationState{Enabled: true, Section: "for " + agent}
+		},
+		told: newToldStore(filepath.Join(t.TempDir(), "told.json"), func() time.Time { return contextNow }),
+		now:  func() time.Time { return contextNow },
+	}
+	got := d.contextFor("rocket-1", contextHook{Event: "SessionStart", Source: "startup", SessionID: "s1"})
+	if !strings.Contains(got, "for rocket-1") || len(asked) != 1 || asked[0] != "rocket-1" {
+		t.Fatalf("context = %q, asked %v", got, asked)
+	}
+}

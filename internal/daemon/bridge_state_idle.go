@@ -28,7 +28,7 @@ func (s *Server) startIdleBridgeState() {
 	pusher := &consult.StatePusher{
 		Hub:        s.bridge,
 		Records:    func() []consult.Record { return nil },
-		Delegation: func() bridge.DelegationState { return bridge.DelegationState{} },
+		Delegation: func(string) bridge.DelegationState { return bridge.DelegationState{} },
 		Now:        time.Now,
 	}
 	go func(ctx context.Context) {

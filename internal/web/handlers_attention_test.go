@@ -434,7 +434,7 @@ func contextServer(t *testing.T, policy *bridge.DelegationState) *Server {
 	t.Helper()
 	s, _ := hookFeedServer(t)
 	s.delegationCtx = &delegationContext{
-		source: func() bridge.DelegationState { return *policy },
+		source: func(string) bridge.DelegationState { return *policy },
 		told:   newToldStore(filepath.Join(t.TempDir(), "told.json"), func() time.Time { return contextNow }),
 		now:    func() time.Time { return contextNow },
 	}

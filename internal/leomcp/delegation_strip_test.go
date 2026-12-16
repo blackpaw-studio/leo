@@ -16,20 +16,20 @@ func stripFixture() *config.Config {
 
 func TestStripDelegationBlockLeavesTheRestOfTheNudge(t *testing.T) {
 	cfg := stripFixture()
-	nudge := LeoNudge(cfg)
+	nudge := LeoNudge(cfg, "")
 	if !strings.Contains(nudge, "Delegation roles:") {
 		t.Fatalf("fixture nudge lacks the block: %q", nudge)
 	}
-	withoutDelegation := LeoNudge(&config.Config{Web: config.WebConfig{Enabled: true}})
+	withoutDelegation := LeoNudge(&config.Config{Web: config.WebConfig{Enabled: true}}, "")
 	if got := StripDelegationBlock(nudge, cfg); got != withoutDelegation {
 		t.Fatalf("stripped = %q, want %q", got, withoutDelegation)
 	}
 }
 
 func TestStripDelegationBlockKeepsAUserPromptAfterIt(t *testing.T) {
-	merged := LeoNudge(stripFixture()) + "\n\nuser instruction"
+	merged := LeoNudge(stripFixture(), "") + "\n\nuser instruction"
 	got := StripDelegationBlock(merged, stripFixture())
-	want := LeoNudge(&config.Config{Web: config.WebConfig{Enabled: true}}) + "\n\nuser instruction"
+	want := LeoNudge(&config.Config{Web: config.WebConfig{Enabled: true}}, "") + "\n\nuser instruction"
 	if got != want {
 		t.Fatalf("stripped = %q, want %q", got, want)
 	}
@@ -45,7 +45,7 @@ func TestStripDelegationBlockWithoutABlockIsIdentity(t *testing.T) {
 
 func TestDelegationSectionSaysItOverridesInstructionFiles(t *testing.T) {
 	cfg := stripFixture()
-	section := DelegationSection(cfg)
+	section := DelegationSection(cfg, "")
 	if !strings.Contains(section, "Delegation roles:") || !strings.Contains(section, "implement: write code") {
 		t.Fatalf("section lacks the roles: %q", section)
 	}
@@ -56,12 +56,12 @@ func TestDelegationSectionSaysItOverridesInstructionFiles(t *testing.T) {
 		t.Fatalf("section carries the argv delimiters: %q", section)
 	}
 	cfg.Delegation.SetEnabled(false)
-	if got := DelegationSection(cfg); got != "" {
+	if got := DelegationSection(cfg, ""); got != "" {
 		t.Fatalf("disabled delegation rendered %q", got)
 	}
 	cfg.Delegation.SetEnabled(true)
 	cfg.Web.Enabled = false
-	if got := DelegationSection(cfg); got != "" {
+	if got := DelegationSection(cfg, ""); got != "" {
 		t.Fatalf("web-disabled delegation rendered %q", got)
 	}
 }
@@ -113,7 +113,7 @@ func TestStripDelegationBlockRemovesALegacyBlockAfterDelegationIsOff(t *testing.
 
 func TestStripDelegationBlockKeepsUserTextAroundAndBetweenBlocks(t *testing.T) {
 	cfg := legacyFixture()
-	delimited := DelegationBlock(cfg)
+	delimited := DelegationBlock(cfg, "")
 	old := "before\n\n" + legacyBlock + "\n\nbetween\n\n" + delimited + "\n\nafter"
 	if got, want := StripDelegationBlock(old, cfg), "before\n\nbetween\n\nafter"; got != want {
 		t.Fatalf("stripped = %q, want %q", got, want)

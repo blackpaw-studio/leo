@@ -37,7 +37,7 @@ func TestEnsureOpenCodeContextCreatesFileWhenAbsent(t *testing.T) {
 	if !strings.Contains(content, openCodeManagedBeginMarker) || !strings.Contains(content, openCodeManagedEndMarker) {
 		t.Errorf("content missing managed markers: %q", content)
 	}
-	if !strings.Contains(content, LeoNudge(cfg)) {
+	if !strings.Contains(content, LeoNudge(cfg, "")) {
 		t.Errorf("content missing nudge text: %q", content)
 	}
 }
@@ -80,7 +80,7 @@ func TestEnsureOpenCodeContextPreservesSurroundingContentWithMarkers(t *testing.
 	if strings.Contains(content, "old stale nudge") {
 		t.Error("stale managed content was not replaced")
 	}
-	if !strings.Contains(content, LeoNudge(cfg)) {
+	if !strings.Contains(content, LeoNudge(cfg, "")) {
 		t.Error("new nudge text missing")
 	}
 }

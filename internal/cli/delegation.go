@@ -107,7 +107,7 @@ func newDelegationRenderCmd() *cobra.Command {
 			fmt.Fprintln(cmd.ErrOrStderr(), "delegation is disabled; nothing is injected")
 			return nil
 		}
-		_, err = fmt.Fprint(cmd.OutOrStdout(), leomcp.DelegationBlock(cfg))
+		_, err = fmt.Fprint(cmd.OutOrStdout(), leomcp.DelegationBlock(cfg, ""))
 		return err
 	}}
 }

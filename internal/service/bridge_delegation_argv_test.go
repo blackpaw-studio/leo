@@ -20,7 +20,7 @@ func delegationSpec(t *testing.T) ProcessSpec {
 		ActiveProfile: "p", Profiles: map[string]config.Profile{"p": {Roles: map[string]config.RoleTarget{"implement": {Template: "t"}}}},
 	}}
 	spec := claudeSpec(t, "alpha")
-	spec.ClaudeArgs = append(spec.ClaudeArgs, "--append-system-prompt", leomcp.LeoNudge(cfg)+"\n\nuser instruction")
+	spec.ClaudeArgs = append(spec.ClaudeArgs, "--append-system-prompt", leomcp.LeoNudge(cfg, "")+"\n\nuser instruction")
 	return spec
 }
 

@@ -291,7 +291,12 @@ func (c *Config) DelegationWarnings() []string {
 // selects, or "" for the global default: an unknown template, a template that
 // sets none, or one naming a follow-lead profile isolated as invalid.
 func (c *Config) TemplateDelegationProfile(template string) string {
-	profile := c.Templates[template].DelegationProfile
+	return c.DelegationProfileOf(c.Templates[template])
+}
+
+// DelegationProfileOf is TemplateDelegationProfile for a template value.
+func (c *Config) DelegationProfileOf(tmpl TemplateConfig) string {
+	profile := tmpl.DelegationProfile
 	if profile == "" || c.isInvalidLead(KindProfile, profile) {
 		return ""
 	}

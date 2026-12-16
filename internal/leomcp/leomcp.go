@@ -94,15 +94,17 @@ const leoConsultNudgeText = "When asked to consult, ask, or get a second opinion
 // always available; the messaging and consult guidance is included only when
 // the daemon's web listener is enabled (cfg.Web.Enabled), since that's what
 // those daemon-backed tools require. Returns "" only when cfg is nil.
+// profile is the agent's delegation profile ("" for the active one); it picks
+// the role list the delegation block shows.
 // Callers set harness.LaunchSpec.SystemContext to this value; each adapter
 // renders it via its own native channel.
-func LeoNudge(cfg *config.Config) string {
+func LeoNudge(cfg *config.Config, profile string) string {
 	if cfg == nil {
 		return ""
 	}
 	if cfg.Web.Enabled {
 		nudge := leoMessagingNudgeText + " " + leoConsultNudgeText + " " + leoSkillNudgeText
-		if block := DelegationBlock(cfg); block != "" {
+		if block := DelegationBlock(cfg, profile); block != "" {
 			return nudge + "\n\n" + block
 		}
 		return nudge
@@ -134,8 +136,8 @@ const delegationOverrideText = "Leo delegation is ON. This overrides any instruc
 // DelegationBlock returns the routing guidance injected into managed agents,
 // delimited so StripDelegationBlock can remove it again. It is
 // intentionally unavailable when daemon-backed MCP tools are absent.
-func DelegationBlock(cfg *config.Config) string {
-	instructions := delegationInstructions(cfg)
+func DelegationBlock(cfg *config.Config, profile string) string {
+	instructions := delegationInstructions(cfg, profile)
 	if instructions == "" {
 		return ""
 	}
@@ -145,19 +147,19 @@ func DelegationBlock(cfg *config.Config) string {
 // DelegationSection returns the delegation text the leo-bridge mod adds to
 // a bridged claude's system prompt: the routing guidance, headed by a line
 // saying it overrides instruction files. "" when delegation is off.
-func DelegationSection(cfg *config.Config) string {
-	instructions := delegationInstructions(cfg)
+func DelegationSection(cfg *config.Config, profile string) string {
+	instructions := delegationInstructions(cfg, profile)
 	if instructions == "" {
 		return ""
 	}
 	return delegationOverrideText + instructions
 }
 
-func delegationInstructions(cfg *config.Config) string {
+func delegationInstructions(cfg *config.Config, profile string) string {
 	if cfg == nil || cfg.Delegation == nil || !cfg.Web.Enabled {
 		return ""
 	}
-	return config.RenderDelegationInstructions(cfg, "")
+	return config.RenderDelegationInstructions(cfg, profile)
 }
 
 // StripDelegationBlock returns prompt without the delegation block: the
@@ -233,7 +235,7 @@ func joinAround(before, after string) string {
 // to append. Kept for callers that render a single merged string rather than
 // threading LaunchSpec.SystemContext through an adapter.
 func MergeSystemPrompt(cfg *config.Config, userPrompt string) string {
-	builtin := LeoNudge(cfg)
+	builtin := LeoNudge(cfg, "")
 	switch {
 	case builtin == "":
 		return userPrompt
