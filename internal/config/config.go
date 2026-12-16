@@ -474,6 +474,10 @@ type TemplateConfig struct {
 	// Environments are the template's default named environments, merged left
 	// to right beneath Env; a spawn's own list replaces them.
 	Environments []string `yaml:"environments,omitempty"`
+	// DelegationProfile names the delegation profile that agents spawned from
+	// this template, and every dispatch nested under them, route roles
+	// through. Empty means delegation.active_profile.
+	DelegationProfile string `yaml:"delegation_profile,omitempty"`
 	// IdleSuspendAfter overrides defaults.idle_suspend_after for agents spawned
 	// from this template. A Go duration ("24h"); empty inherits the default.
 	IdleSuspendAfter string         `yaml:"idle_suspend_after,omitempty"`

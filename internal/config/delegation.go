@@ -235,9 +235,41 @@ func (c *Config) DelegationWarnings() []string {
 	return warnings
 }
 
+// TemplateDelegationProfile returns the delegation profile the named template
+// selects, or "" for the global default: an unknown template, a template that
+// sets none, or one naming a follow-lead profile isolated as invalid.
+func (c *Config) TemplateDelegationProfile(template string) string {
+	profile := c.Templates[template].DelegationProfile
+	if profile == "" || c.isInvalidLead(KindProfile, profile) {
+		return ""
+	}
+	return profile
+}
+
+func hasProfile(profiles map[string]Profile, name string) bool {
+	_, ok := profiles[name]
+	return ok
+}
+
+// validateTemplateDelegationProfiles checks every template's delegation_profile
+// names a configured profile.
+func (c *Config) validateTemplateDelegationProfiles() []string {
+	var errs []string
+	for _, name := range sortedRoleNames(c.Templates) {
+		profile := c.Templates[name].DelegationProfile
+		if profile == "" || c.isInvalidLead(KindProfile, profile) {
+			continue
+		}
+		if c.Delegation == nil || !hasProfile(c.Delegation.Profiles, profile) {
+			errs = append(errs, fmt.Sprintf("templates.%s.delegation_profile %q does not exist", name, profile))
+		}
+	}
+	return errs
+}
+
 func (c *Config) validateDelegation() []string {
 	if c.Delegation == nil {
-		return nil
+		return c.validateTemplateDelegationProfiles()
 	}
 	d := c.Delegation
 	var errs []string
@@ -267,6 +299,7 @@ func (c *Config) validateDelegation() []string {
 	for _, profileName := range sortedProfileNames(d.Profiles) {
 		errs = append(errs, c.validateProfile(profileName, d.Profiles[profileName])...)
 	}
+	errs = append(errs, c.validateTemplateDelegationProfiles()...)
 	if d.Roles != nil && d.ActiveProfile != "" {
 		if profile, ok := d.Profiles[d.ActiveProfile]; ok {
 			for _, role := range sortedRoleNames(d.Roles) {

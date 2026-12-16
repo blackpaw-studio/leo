@@ -92,6 +92,7 @@
         "acct",
         "other"
       ],
+      "DelegationProfile": "",
       "IdleSuspendAfter": "",
       "Harness": "",
       "HarnessOptions": null,
