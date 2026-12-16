@@ -16,11 +16,11 @@ func queryCapture(t *testing.T) (*daemonClient, func() []url.Values) {
 	t.Helper()
 	var queries []url.Values
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/api/delegation/resolve":
+		switch r.URL.Path {
+		case "/api/delegation/resolve":
 			queries = append(queries, r.URL.Query())
 			_, _ = w.Write([]byte(`{"ok":true,"data":{"role":"implement","profile":"b","template":"two"}}`))
-		case r.URL.Path == "/api/delegation":
+		case "/api/delegation":
 			queries = append(queries, r.URL.Query())
 			_, _ = w.Write([]byte(`{"ok":true,"data":"profile\trole\n"}`))
 		default:
