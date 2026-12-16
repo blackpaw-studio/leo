@@ -282,3 +282,25 @@ func TestDelegationProfileLifecycleFollowsTemplateReferences(t *testing.T) {
 		}
 	}
 }
+
+func TestTemplateDelegationProfileThroughTheConfigAPI(t *testing.T) {
+	h := newAPIHarness(t)
+	wantStatus(t, h.put("/config/templates/coder", map[string]any{"delegation_profile": "deep"}), http.StatusOK)
+	if got := h.loadConfig().Templates["coder"].DelegationProfile; got != "deep" {
+		t.Fatalf("saved delegation_profile = %q", got)
+	}
+	res := h.do(http.MethodGet, "/config/templates/coder", "", nil)
+	wantStatus(t, res, http.StatusOK)
+	if got := res.data()["values"].(map[string]any)["delegation_profile"]; got != "deep" {
+		t.Errorf("GET values delegation_profile = %v", got)
+	}
+	res = h.put("/config/templates/coder", map[string]any{"delegation_profile": "ghost"})
+	wantStatus(t, res, http.StatusUnprocessableEntity)
+	if f := res.errorFields(); len(f) == 0 || f[0]["field"] != "delegation_profile" {
+		t.Errorf("errors = %v", f)
+	}
+	wantStatus(t, h.put("/config/templates/coder", map[string]any{"delegation_profile": ""}), http.StatusOK)
+	if got := h.loadConfig().Templates["coder"].DelegationProfile; got != "" {
+		t.Errorf("an empty value must clear the profile, got %q", got)
+	}
+}

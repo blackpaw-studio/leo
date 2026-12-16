@@ -780,6 +780,24 @@
               "constraints": {},
               "default": null,
               "group": "Advanced",
+              "help": "Delegation profile this template's agents (and their dispatches) route roles through; empty = global default (active_profile)",
+              "key": "delegation_profile",
+              "label": "Delegation profile",
+              "options": [
+                {
+                  "label": "global default",
+                  "value": ""
+                }
+              ],
+              "restart": "agents",
+              "type": "enum",
+              "warning": ""
+            },
+            {
+              "advanced": true,
+              "constraints": {},
+              "default": null,
+              "group": "Advanced",
               "help": "worktree runs dispatches of this template from a throwaway Git worktree at committed HEAD",
               "key": "isolation",
               "label": "Isolation",
