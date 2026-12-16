@@ -308,6 +308,18 @@ func hasProfile(profiles map[string]Profile, name string) bool {
 	return ok
 }
 
+// TemplatesUsingProfile lists, sorted, the templates whose delegation_profile
+// names profile.
+func (c *Config) TemplatesUsingProfile(profile string) []string {
+	var names []string
+	for _, name := range sortedRoleNames(c.Templates) {
+		if c.Templates[name].DelegationProfile == profile {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 // validateTemplateDelegationProfiles checks every template's delegation_profile
 // names a configured profile.
 func (c *Config) validateTemplateDelegationProfiles() []string {

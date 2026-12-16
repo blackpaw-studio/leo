@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/blackpaw-studio/leo/internal/config"
 	"github.com/blackpaw-studio/leo/internal/consult"
 )
 
@@ -248,4 +249,36 @@ func TestDelegationPreview(t *testing.T) {
 		t.Errorf("missing = %v", missing)
 	}
 	wantStatus(t, h.do(http.MethodGet, "/config/delegation/preview?profile=ghost", "", nil), http.StatusNotFound)
+}
+
+// Templates reference profiles by name: a rename follows them, and a delete
+// that would orphan them is refused with their names.
+func TestDelegationProfileLifecycleFollowsTemplateReferences(t *testing.T) {
+	h := newAPIHarness(t)
+	cfg := h.loadConfig()
+	for _, name := range []string{"coder", "reviewer"} {
+		tmpl := cfg.Templates[name]
+		tmpl.DelegationProfile = "deep"
+		cfg.Templates[name] = tmpl
+	}
+	if err := config.Save(h.path, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	res := h.do(http.MethodDelete, "/config/delegation/profiles/deep", h.revision(), nil)
+	wantStatus(t, res, http.StatusUnprocessableEntity)
+	if !strings.Contains(string(res.Raw), "coder, reviewer") {
+		t.Errorf("refusal must name the templates: %s", res.Raw)
+	}
+	if _, ok := h.loadConfig().Delegation.Profiles["deep"]; !ok {
+		t.Fatal("a refused delete removed the profile")
+	}
+
+	wantStatus(t, h.do(http.MethodPost, "/config/delegation/profiles/deep/rename", h.revision(), map[string]any{"new_name": "deeper"}), http.StatusOK)
+	after := h.loadConfig()
+	for _, name := range []string{"coder", "reviewer"} {
+		if got := after.Templates[name].DelegationProfile; got != "deeper" {
+			t.Errorf("template %s delegation_profile = %q, want deeper", name, got)
+		}
+	}
 }

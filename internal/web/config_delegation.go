@@ -3,6 +3,7 @@ package web
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/blackpaw-studio/leo/internal/config"
 )
@@ -208,30 +209,32 @@ func addProfile(name string) delegationMutator {
 }
 
 func renameProfile(old, name string) delegationMutator {
-	return withDelegation(func(_ *config.Config, d *config.DelegationConfig) error {
+	return withDelegation(func(cfg *config.Config, d *config.DelegationConfig) error {
 		if err := checkNewDelegationName("new_name", "profile", name, hasProfile(d, name)); err != nil {
 			return err
 		}
-		p, ok := d.Profiles[old]
-		if !ok {
+		if !hasProfile(d, old) {
 			return profileNotFound(old)
 		}
-		d.Profiles[name] = p
-		delete(d.Profiles, old)
-		if d.ActiveProfile == old {
-			d.ActiveProfile = name
+		renamed, err := config.RenameProfile(cfg, old, name)
+		if err != nil {
+			return errInvalid("new_name", err.Error())
 		}
+		*cfg = *renamed
 		return nil
 	})
 }
 
 func deleteProfile(name string) delegationMutator {
-	return withDelegation(func(_ *config.Config, d *config.DelegationConfig) error {
+	return withDelegation(func(cfg *config.Config, d *config.DelegationConfig) error {
 		if name == d.ActiveProfile {
 			return errInvalid("", fmt.Sprintf("cannot remove active profile %q", name))
 		}
 		if !hasProfile(d, name) {
 			return profileNotFound(name)
+		}
+		if users := cfg.TemplatesUsingProfile(name); len(users) > 0 {
+			return errInvalid("", fmt.Sprintf("cannot remove profile %q: templates use it as their delegation_profile (%s)", name, strings.Join(users, ", ")))
 		}
 		delete(d.Profiles, name)
 		return nil
