@@ -225,6 +225,24 @@ func (c *Config) ResolveRole(profile, role string) (Resolution, error) {
 	return Resolution{Role: role, Profile: profile, Fallback: fallback, Template: target.Template, Model: target.Model, EffectiveModel: effective, ModelSource: source, Effort: target.Effort}, nil
 }
 
+// NormalizeProfile turns a recorded or requested profile name into the
+// concrete one to route under: "" becomes the active profile, and a profile
+// that no longer exists degrades to the active one (degraded is true). With
+// delegation unconfigured or off the name is returned untouched.
+func (c *Config) NormalizeProfile(name string) (resolved string, degraded bool) {
+	d := c.Delegation
+	if d == nil || !d.IsEnabled() {
+		return name, false
+	}
+	if name == "" {
+		return d.ActiveProfile, false
+	}
+	if hasProfile(d.Profiles, name) || c.isInvalidLead(KindProfile, name) {
+		return name, false
+	}
+	return d.ActiveProfile, true
+}
+
 // activeProfile returns the active profile, or the invalid-lead / missing
 // error ResolveRole has always reported for it.
 func (c *Config) activeProfile() (Profile, error) {
@@ -429,6 +447,15 @@ func renderDelegationInstructions(cfg *Config, profile, dispatchLine string) str
 	b.WriteString(dispatchLine)
 	b.WriteString("Call `leo_delegation` if a role you expect is missing.\n")
 	return b.String()
+}
+
+// VisibleRoles lists, sorted, the role names visible under profile ("" is the
+// active profile): its own plus the active profile's. Nil without delegation.
+func (c *Config) VisibleRoles(profile string) []string {
+	if c.Delegation == nil {
+		return nil
+	}
+	return sortedRoleNames(c.profileRoleUnion(profile))
 }
 
 // profileRoleUnion is the role set visible under profile: its own roles plus

@@ -1,0 +1,130 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"os/exec"
+	"strings"
+	"testing"
+
+	"github.com/blackpaw-studio/leo/internal/agent"
+	"github.com/blackpaw-studio/leo/internal/config"
+	"github.com/blackpaw-studio/leo/internal/consult"
+)
+
+// profileServer has templates one/two, a default profile "a" routing implement
+// to one, and a profile "b" routing it to two. Agent "rk" runs template rocket
+// (delegation_profile: b); agent "plain" runs template one (no profile).
+func profileServer(t *testing.T) *Server {
+	t.Helper()
+	cfg := &config.Config{
+		Templates: map[string]config.TemplateConfig{
+			"one": {}, "two": {}, "rocket": {DelegationProfile: "b"},
+		},
+		Delegation: &config.DelegationConfig{
+			ActiveProfile: "a",
+			Profiles: map[string]config.Profile{
+				"a": {Roles: map[string]config.RoleTarget{"implement": {Template: "one"}, "review": {Template: "one"}}},
+				"b": {Roles: map[string]config.RoleTarget{"implement": {Template: "two"}}},
+			},
+		},
+	}
+	s, _ := newTestServerWithConfigFile(t, cfg)
+	s.agentSvc = &mockAgentService{records: []agent.Record{
+		{Name: "rk", Template: "rocket"},
+		{Name: "plain", Template: "one"},
+	}}
+	s.consults.ExecCommandContext = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "echo", `{"type":"result","result":"ok"}`)
+	}
+	return s
+}
+
+func lastRecord(t *testing.T, s *Server, id string) consult.Record {
+	t.Helper()
+	rec, err := s.consults.Get(id)
+	if err != nil {
+		t.Fatalf("Get(%s): %v", id, err)
+	}
+	return rec
+}
+
+func startViaAPI(t *testing.T, s *Server, body string) consult.Record {
+	t.Helper()
+	code, got := dispatchRole(t, s, body)
+	if code != http.StatusOK {
+		t.Fatalf("dispatch %s: %d %s", body, code, got)
+	}
+	var out struct {
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(got), &out); err != nil {
+		t.Fatal(err)
+	}
+	return lastRecord(t, s, out.Data.ID)
+}
+
+func TestDispatchFromTemplateProfileAgentRoutesUnderThatProfile(t *testing.T) {
+	s := profileServer(t)
+	rec := startViaAPI(t, s, `{"from":"rk","role":"implement","prompt":"x","cwd":"/tmp","mode":"headless"}`)
+	if rec.Template != "two" || rec.Profile != "b" {
+		t.Fatalf("template=%q profile=%q, want two/b", rec.Template, rec.Profile)
+	}
+}
+
+func TestDispatchFromTemplateProfileAgentFallsBackForUnmappedRole(t *testing.T) {
+	s := profileServer(t)
+	rec := startViaAPI(t, s, `{"from":"rk","role":"review","prompt":"x","cwd":"/tmp","mode":"headless"}`)
+	if rec.Template != "one" || rec.Profile != "b" {
+		t.Fatalf("template=%q profile=%q, want one (fallback) under b", rec.Template, rec.Profile)
+	}
+}
+
+func TestDispatchFromAgentWithoutTemplateProfileUsesActive(t *testing.T) {
+	s := profileServer(t)
+	for _, from := range []string{"plain", "task:nightly", "ghost", ""} {
+		rec := startViaAPI(t, s, `{"from":"`+from+`","role":"implement","prompt":"x","cwd":"/tmp","mode":"headless"}`)
+		if rec.Template != "one" || rec.Profile != "a" {
+			t.Fatalf("from %q: template=%q profile=%q, want one/a", from, rec.Template, rec.Profile)
+		}
+	}
+}
+
+func TestExpectTemplateIsCheckedAgainstTheEffectiveProfile(t *testing.T) {
+	s := profileServer(t)
+	code, got := dispatchRole(t, s, `{"from":"rk","role":"implement","expect_template":"one","prompt":"x","cwd":"/tmp"}`)
+	if code != http.StatusConflict {
+		t.Fatalf("stale expectation under the template profile: %d %s", code, got)
+	}
+	startViaAPI(t, s, `{"from":"rk","role":"implement","expect_template":"two","prompt":"x","cwd":"/tmp","mode":"headless"}`)
+}
+
+func TestExplicitTemplateDispatchRecordsTheEffectiveProfile(t *testing.T) {
+	s := profileServer(t)
+	rec := startViaAPI(t, s, `{"from":"rk","template":"one","prompt":"x","cwd":"/tmp","mode":"headless"}`)
+	if rec.Profile != "b" {
+		t.Fatalf("profile = %q, want b so its children keep it", rec.Profile)
+	}
+}
+
+func TestNestedDispatchInheritsParentProfileNotCallerTemplate(t *testing.T) {
+	s := profileServer(t)
+	parent := startViaAPI(t, s, `{"from":"rk","role":"implement","prompt":"x","cwd":"/tmp","mode":"headless"}`)
+	// A subagent reports whatever process name it inherited; "plain" has no
+	// profile of its own, but the tree is on b.
+	child := startViaAPI(t, s, `{"from":"plain","role":"implement","parent_dispatch_id":"`+parent.ID+`","prompt":"x","cwd":"/tmp","mode":"headless"}`)
+	if child.Template != "two" || child.Profile != "b" {
+		t.Fatalf("child template=%q profile=%q, want two/b", child.Template, child.Profile)
+	}
+}
+
+func TestNestedDispatchUnderUnknownParentIsRefused(t *testing.T) {
+	s := profileServer(t)
+	code, got := dispatchRole(t, s, `{"from":"rk","role":"implement","parent_dispatch_id":"d-nonexistent","prompt":"x","cwd":"/tmp"}`)
+	if code != http.StatusBadRequest || !strings.Contains(got, consult.PolicyRefusedCode) {
+		t.Fatalf("%d %s", code, got)
+	}
+}

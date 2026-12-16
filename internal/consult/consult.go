@@ -522,6 +522,13 @@ func (d *Dispatcher) Start(ctx context.Context, cfg *config.Config, req Request)
 	if err != nil {
 		return Started{}, err
 	}
+	// A nested run routes under its parent's recorded profile, whatever the
+	// request says, so a tree stays on one profile at any depth.
+	if req.ParentDispatchID != "" {
+		if req.Profile, warnings, err = d.inheritProfile(cfg, req.ParentDispatchID, warnings); err != nil {
+			return Started{}, err
+		}
+	}
 	if err := d.checkReadOnlyParent(cfg, tree, req); err != nil {
 		return Started{}, err
 	}

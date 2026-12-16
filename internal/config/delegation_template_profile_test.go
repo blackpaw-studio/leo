@@ -183,3 +183,35 @@ func TestRenderDelegationInstructionsDeclaredRolesIgnoreProfile(t *testing.T) {
 		t.Fatal("declared roles must render the same under any profile")
 	}
 }
+
+func TestNormalizeProfile(t *testing.T) {
+	cfg := partialProfileFixture()
+	cases := []struct {
+		name         string
+		cfg          *Config
+		in           string
+		want         string
+		wantDegraded bool
+	}{
+		{"empty is the active profile", cfg, "", "primary", false},
+		{"known profile is kept", cfg, "partial", "partial", false},
+		{"deleted profile degrades to active", cfg, "gone", "primary", true},
+		{"no delegation block leaves it alone", &Config{}, "", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, degraded := tc.cfg.NormalizeProfile(tc.in)
+			if got != tc.want || degraded != tc.wantDegraded {
+				t.Fatalf("NormalizeProfile(%q) = %q, %v; want %q, %v", tc.in, got, degraded, tc.want, tc.wantDegraded)
+			}
+		})
+	}
+}
+
+func TestNormalizeProfileDisabledDelegationLeavesNameAlone(t *testing.T) {
+	cfg := partialProfileFixture()
+	cfg.Delegation.SetEnabled(false)
+	if got, degraded := cfg.NormalizeProfile(""); got != "" || degraded {
+		t.Fatalf("NormalizeProfile = %q, %v", got, degraded)
+	}
+}

@@ -79,9 +79,13 @@ func (s *Server) handleAPIDispatch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, apiResponse{Error: fmt.Sprintf("loading config: %v", err)})
 		return
 	}
-	profile := ""
+	profile, err := s.effectiveProfile(cfg, req.From, req.ParentDispatchID)
+	if err != nil {
+		writeJSON(w, dispatchStartStatus(err), apiResponse{Error: err.Error()})
+		return
+	}
 	if req.Role != "" {
-		resolved, err := cfg.ResolveRole("", req.Role)
+		resolved, err := cfg.ResolveRole(profile, req.Role)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
 			return
@@ -418,6 +422,59 @@ func (s *Server) handleAPIConsult(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, apiResponse{OK: true, Data: result})
 }
 
+// dispatchStartStatus is the HTTP status for an error from resolving or
+// starting a dispatch: a validation error is the caller's.
+func dispatchStartStatus(err error) int {
+	var validationErr *consult.ValidationError
+	if errors.As(err, &validationErr) {
+		return http.StatusBadRequest
+	}
+	return http.StatusInternalServerError
+}
+
+// effectiveProfile is the delegation profile a dispatch routes under: the
+// recorded profile of its parent dispatch when nested (an unverifiable parent
+// is refused), else the profile of the calling agent's template, else the
+// active profile. It is the concrete profile name, or "" when delegation is
+// not configured or is off.
+func (s *Server) effectiveProfile(cfg *config.Config, from, parentID string) (string, error) {
+	if cfg.Delegation == nil || !cfg.Delegation.IsEnabled() {
+		return "", nil
+	}
+	recorded := ""
+	if parentID != "" {
+		var err error
+		if recorded, err = s.consults.TreeProfile(parentID); err != nil {
+			return "", err
+		}
+	} else {
+		recorded = cfg.TemplateDelegationProfile(s.callerTemplate(from))
+	}
+	profile, _ := cfg.NormalizeProfile(recorded)
+	return profile, nil
+}
+
+// callerRecord is the supervised agent named from. A one-shot task ("task:…")
+// or an unknown name is not one.
+func (s *Server) callerRecord(from string) (agent.Record, bool) {
+	if from == "" || s.agentSvc == nil || strings.HasPrefix(from, "task:") {
+		return agent.Record{}, false
+	}
+	for _, rec := range s.agentSvc.List() {
+		if rec.Name == from {
+			return rec, true
+		}
+	}
+	return agent.Record{}, false
+}
+
+// callerTemplate is the template of the agent named from, "" when from names
+// none.
+func (s *Server) callerTemplate(from string) string {
+	rec, _ := s.callerRecord(from)
+	return rec.Template
+}
+
 // callerEnvironments is the effective environment list of the agent or
 // one-shot task named from, which its dispatches inherit; nil when from names
 // neither. A
@@ -435,14 +492,9 @@ func (s *Server) callerEnvironments(cfg *config.Config, from string) []string {
 		}
 		return nil
 	}
-	if s.agentSvc == nil {
-		return nil
-	}
-	for _, rec := range s.agentSvc.List() {
-		if rec.Name == from {
-			names, _, _ := agent.ResolveAgentEnvironments(cfg, rec.Name, rec.Template, rec.Environments)
-			return names
-		}
+	if rec, ok := s.callerRecord(from); ok {
+		names, _, _ := agent.ResolveAgentEnvironments(cfg, rec.Name, rec.Template, rec.Environments)
+		return names
 	}
 	return nil
 }
