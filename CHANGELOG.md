@@ -6,6 +6,23 @@ All notable user-visible changes to Leo are documented here.
 
 ### Added
 
+- **Templates can pick a delegation profile.** Set
+  `templates.<t>.delegation_profile` and an agent from that template routes
+  `leo_dispatch(role: …)` through that profile, and so does every dispatch
+  nested under it, whatever template each runs on.
+  - `delegation.active_profile` stays the default.
+  - Roles the template profile doesn't map fall back to the default.
+  - The profile is recorded on each dispatch, so a tree keeps it across config
+    changes and restarts.
+  - `leo_delegation` and `/api/delegation[/resolve]` accept the caller through
+    `from` and `parent_dispatch_id`, and mark which roles fell back.
+  - `leo delegation show|resolve|render` take `--template <t>`.
+  - Renaming a profile rewrites the templates that reference it, and deleting a
+    profile a template references is refused.
+  - Dispatch records from explicit-template dispatches now carry `profile` too.
+  - Agents still running a pre-update `leo mcp` must be relaunched before their
+    template's profile takes effect.
+
 - **Sections can hide stopped agents.** Sidebar sections take an optional
   `hide_stopped` boolean, always emitted (false included) on
   `GET`/`PUT /api/v1/sidebar/layout`, the 409 body and `sidebar_layout_changed`.
