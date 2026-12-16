@@ -118,7 +118,7 @@ func (s *Server) setupConsultRuntime(opts Options, resolveCallerSession func(str
 		hub.AddSubscriber(runtime.DispatchBridgeSubscriber(s.consults))
 		s.dispatchBridge = runtime
 		hub.SetRequestHandler(s.consults.BridgeRequestHandler())
-		delegation := &delegationSource{path: s.configPath, load: s.loadConfig, templateOf: s.callerTemplate}
+		delegation := &delegationSource{path: s.configPath, load: s.loadConfig, loadAgents: agentTemplatesFromStore}
 		s.delegationCtx = s.newDelegationContext(delegation.ForAgent)
 		agentOfKey := s.agentForBridgeKey(opts.Bridge.Router)
 		forKey := func(key string) bridge.DelegationState {

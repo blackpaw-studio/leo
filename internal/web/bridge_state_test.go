@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/blackpaw-studio/leo/internal/agentstore"
 	"github.com/blackpaw-studio/leo/internal/bridge"
 	"github.com/blackpaw-studio/leo/internal/config"
 	"github.com/blackpaw-studio/leo/internal/harness/claude/bridgemod"
@@ -120,31 +122,77 @@ func TestSetupConsultRuntimeServesBridgeRequestsAndPushesState(t *testing.T) {
 	}
 }
 
-// Two agents whose templates name different delegation profiles are told
-// different role lists, from one config load.
-func TestDelegationSourceServesEachAgentItsTemplateProfile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "leo.yaml")
+// profileSource builds a delegationSource over a config where template rocket
+// names delegation profile "extra"; agents maps agent name to template.
+func profileSource(t *testing.T, loads, agentLoads *int, agents map[string]string) *delegationSource {
+	t.Helper()
+	home := t.TempDir()
+	path := filepath.Join(home, "leo.yaml")
 	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config.Config{Web: config.WebConfig{Enabled: true},
+	cfg := &config.Config{HomePath: home, Web: config.WebConfig{Enabled: true},
 		Templates: map[string]config.TemplateConfig{"plain": {}, "rocket": {DelegationProfile: "extra"}},
 		Delegation: &config.DelegationConfig{ActiveProfile: "p", Profiles: map[string]config.Profile{
 			"p":     {Roles: map[string]config.RoleTarget{"implement": {Template: "plain"}}},
 			"extra": {Roles: map[string]config.RoleTarget{"scout": {Template: "plain"}}},
 		}}}
-	loads := 0
-	templates := map[string]string{"a": "plain", "b": "rocket", "c": "rocket"}
-	src := &delegationSource{path: path, templateOf: func(agent string) string { return templates[agent] },
-		load: func() (*config.Config, error) { loads++; return cfg, nil }}
+	return &delegationSource{path: path,
+		load:       func() (*config.Config, error) { *loads++; return cfg, nil },
+		loadAgents: func(*config.Config) map[string]string { *agentLoads++; return agents }}
+}
+
+// Two agents whose templates name different delegation profiles are told
+// different role lists, from one config load and one agent-store read.
+func TestDelegationSourceServesEachAgentItsTemplateProfile(t *testing.T) {
+	loads, agentLoads := 0, 0
+	src := profileSource(t, &loads, &agentLoads, map[string]string{"a": "plain", "b": "rocket", "c": "rocket"})
 	plain, rocket := src.ForAgent("a"), src.ForAgent("b")
 	if strings.Contains(plain.Section, "scout") || !strings.Contains(rocket.Section, "- scout\n") || !strings.Contains(rocket.Section, "- implement\n") {
 		t.Fatalf("plain = %q\nrocket = %q", plain.Section, rocket.Section)
 	}
-	if again := src.ForAgent("c"); again.Section != rocket.Section || loads != 1 {
-		t.Fatalf("agents on one profile share state and one load; loads = %d", loads)
+	if again := src.ForAgent("c"); again.Section != rocket.Section || loads != 1 || agentLoads != 1 {
+		t.Fatalf("agents on one profile share state; loads = %d, agent loads = %d", loads, agentLoads)
 	}
 	if unknown := src.ForAgent("ghost"); unknown.Section != plain.Section {
 		t.Fatalf("an unknown agent gets the default profile, got %q", unknown.Section)
+	}
+}
+
+// The state pusher asks once per connected key every second: the cost must not
+// grow with the number of keys, nor with the number of ticks while nothing
+// changed.
+func TestDelegationSourceWorkIsBoundedAcrossKeysAndTicks(t *testing.T) {
+	loads, agentLoads := 0, 0
+	agents := map[string]string{}
+	for i := range 20 {
+		agents[fmt.Sprintf("agent-%d", i)] = "rocket"
+	}
+	src := profileSource(t, &loads, &agentLoads, agents)
+	for range 5 {
+		for name := range agents {
+			src.ForAgent(name)
+		}
+	}
+	if loads != 1 || agentLoads != 1 {
+		t.Fatalf("100 lookups did %d config loads and %d agent-store reads; want 1 and 1", loads, agentLoads)
+	}
+}
+
+func TestDelegationSourceRereadsAgentsWhenTheStoreChanges(t *testing.T) {
+	loads, agentLoads := 0, 0
+	src := profileSource(t, &loads, &agentLoads, map[string]string{"a": "plain"})
+	src.ForAgent("a")
+	store := agentstore.FilePath(filepath.Dir(src.path))
+	if err := os.MkdirAll(filepath.Dir(store), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(store, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	src.ForAgent("a")
+	src.ForAgent("a")
+	if loads != 1 || agentLoads != 2 {
+		t.Fatalf("a changed agent store: config loads = %d (want 1), agent loads = %d (want 2)", loads, agentLoads)
 	}
 }
