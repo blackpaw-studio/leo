@@ -103,6 +103,23 @@ func TestExpectTemplateIsCheckedAgainstTheEffectiveProfile(t *testing.T) {
 	startViaAPI(t, s, `{"from":"rk","role":"implement","expect_template":"two","prompt":"x","cwd":"/tmp","mode":"headless"}`)
 }
 
+// An agent launched before per-template profiles resolves roles client-side
+// under the active profile, so its expect_template never matches. Retrying
+// cannot clear that; the answer must say to relaunch.
+func TestStaleExpectTemplateFromAnOldMCPTellsTheAgentToRelaunch(t *testing.T) {
+	s := profileServer(t)
+	// "one" is what the active profile resolves implement to; rk's template profile says "two".
+	code, got := dispatchRole(t, s, `{"from":"rk","role":"implement","expect_template":"one","prompt":"x","cwd":"/tmp"}`)
+	if code != http.StatusConflict || !strings.Contains(got, "relaunch") || strings.Contains(got, "retry") {
+		t.Fatalf("%d %s", code, got)
+	}
+	// A caller on the active profile keeps the ordinary retry hint.
+	code, got = dispatchRole(t, s, `{"from":"plain","role":"implement","expect_template":"two","prompt":"x","cwd":"/tmp"}`)
+	if code != http.StatusConflict || !strings.Contains(got, "retry") || strings.Contains(got, "relaunch") {
+		t.Fatalf("%d %s", code, got)
+	}
+}
+
 func TestExplicitTemplateDispatchRecordsTheEffectiveProfile(t *testing.T) {
 	s := profileServer(t)
 	rec := startViaAPI(t, s, `{"from":"rk","template":"one","prompt":"x","cwd":"/tmp","mode":"headless"}`)

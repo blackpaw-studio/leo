@@ -91,7 +91,7 @@ func (s *Server) handleAPIDispatch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if req.ExpectTemplate != "" && req.ExpectTemplate != resolved.Template {
-			writeJSON(w, http.StatusConflict, apiResponse{Error: "delegation profile changed during dispatch; retry"})
+			writeJSON(w, http.StatusConflict, apiResponse{Error: s.expectTemplateConflict(cfg, req.From, req.ParentDispatchID)})
 			return
 		}
 		resolved = resolved.WithOverrides(req.Model, req.Effort)
@@ -447,6 +447,26 @@ func (s *Server) handleAPIConsult(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, apiResponse{OK: true, Data: result})
+}
+
+const (
+	profileChangedMessage = "delegation profile changed during dispatch; retry"
+	// staleMCPMessage is for a caller whose template names a delegation
+	// profile but whose role expectation was resolved under another: its MCP
+	// server predates per-template profiles and resolves roles under the
+	// active profile every time, so retrying cannot succeed.
+	staleMCPMessage = "this agent's leo MCP server predates per-template delegation profiles and resolves roles under the wrong profile; relaunch the agent (restart it so it starts a new leo MCP server), then dispatch again"
+)
+
+// expectTemplateConflict is the 409 message for an expect_template that does
+// not match the effective profile's resolution.
+func (s *Server) expectTemplateConflict(cfg *config.Config, from, parentID string) string {
+	if parentID == "" && from != "" {
+		if profile := cfg.TemplateDelegationProfile(s.callerTemplate(from)); profile != "" && profile != cfg.Delegation.ActiveProfile {
+			return staleMCPMessage
+		}
+	}
+	return profileChangedMessage
 }
 
 // dispatchStartStatus is the HTTP status for an error from resolving or
