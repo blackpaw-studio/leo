@@ -47,7 +47,7 @@ func (d *Dispatcher) treeOf(id string) (treeVerdict, error) {
 		rec, ok := d.dispatchRecord(id)
 		if !ok {
 			if i == 0 {
-				return treeVerdict{}, invalidf("%s: parent dispatch %q cannot be verified (unknown, or not a dispatch); refusing rather than treating the caller as top-level", PolicyRefusedCode, id)
+				return treeVerdict{}, unverifiableParent(id)
 			}
 			return treeVerdict{}, nil
 		}
@@ -63,6 +63,40 @@ func (d *Dispatcher) treeOf(id string) (treeVerdict, error) {
 		id = rec.ParentDispatchID
 	}
 	return treeVerdict{}, nil
+}
+
+func unverifiableParent(id string) error {
+	return invalidf("%s: parent dispatch %q cannot be verified (unknown, or not a dispatch); refusing rather than treating the caller as top-level", PolicyRefusedCode, id)
+}
+
+// TreeProfile is the delegation profile recorded on the parent dispatch id,
+// which every dispatch nested under it inherits. An empty id is a top-level
+// caller and has none; an id that names no dispatch is refused like treeOf
+// refuses it. A legacy record without a profile yields "".
+func (d *Dispatcher) TreeProfile(parentID string) (string, error) {
+	if parentID == "" {
+		return "", nil
+	}
+	rec, ok := d.dispatchRecord(parentID)
+	if !ok {
+		return "", unverifiableParent(parentID)
+	}
+	return rec.Profile, nil
+}
+
+// inheritProfile is the profile a run nested under parentID records: the
+// parent's, normalized against cfg. A parent profile deleted since degrades to
+// the active one with a warning rather than refusing the child.
+func (d *Dispatcher) inheritProfile(cfg *config.Config, parentID string, warnings []string) (string, []string, error) {
+	recorded, err := d.TreeProfile(parentID)
+	if err != nil {
+		return "", warnings, err
+	}
+	profile, degraded := cfg.NormalizeProfile(recorded)
+	if degraded {
+		warnings = append(warnings, fmt.Sprintf("delegation profile %q of the parent dispatch no longer exists; routing under %q", recorded, profile))
+	}
+	return profile, warnings, nil
 }
 
 // dispatchRecord is the record of a dispatch (not a consult) by id.
@@ -100,7 +134,7 @@ func (d *Dispatcher) checkReadOnlyParent(cfg *config.Config, parent treeVerdict,
 		return nil
 	}
 	if requestKind(req) == "consult" {
-		if isReadOnlyRoleTemplate(cfg, req.Template) {
+		if isReadOnlyRoleTemplate(cfg, req.Profile, req.Template) {
 			return nil
 		}
 		return invalidf("%s: dispatch %s runs as read-only role %q and may only consult a read-only role's template (the %q role's, for one); template %q is not one", PolicyRefusedCode, parent.via, parent.role, ReadOnlyChildRole, req.Template)
@@ -108,7 +142,7 @@ func (d *Dispatcher) checkReadOnlyParent(cfg *config.Config, parent treeVerdict,
 	if req.Role == ReadOnlyChildRole {
 		// The role must route to its own template: a caller cannot pair the
 		// explore role with another template.
-		if res, err := cfg.ResolveRole(ReadOnlyChildRole); err == nil && res.Template == req.Template {
+		if res, err := cfg.ResolveRole(req.Profile, ReadOnlyChildRole); err == nil && res.Template == req.Template {
 			return nil
 		}
 	}
@@ -142,16 +176,16 @@ func (d *Dispatcher) CheckSendAllowed(senderID, targetID string) error {
 }
 
 // isReadOnlyRoleTemplate reports whether template is what some read-only role
-// resolves to under the active delegation profile.
-func isReadOnlyRoleTemplate(cfg *config.Config, template string) bool {
+// resolves to under profile ("" is the active delegation profile).
+func isReadOnlyRoleTemplate(cfg *config.Config, profile, template string) bool {
 	if cfg == nil || cfg.Delegation == nil {
 		return false
 	}
-	for role := range cfg.Delegation.Profiles[cfg.Delegation.ActiveProfile].Roles {
+	for _, role := range cfg.VisibleRoles(profile) {
 		if !config.IsReadOnlyRole(role) {
 			continue
 		}
-		if res, err := cfg.ResolveRole(role); err == nil && res.Template == template {
+		if res, err := cfg.ResolveRole(profile, role); err == nil && res.Template == template {
 			return true
 		}
 	}

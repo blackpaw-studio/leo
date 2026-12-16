@@ -202,6 +202,14 @@ apply to that creating write, so a stale revision is 409 `revision_mismatch`.
 
 A cell's validation errors land on `template`, `model` or `effort`.
 
+Templates reference profiles through their optional `delegation_profile` field
+(a select over profile names in the template schema; empty = the global
+default), editable like any template field with an unknown name failing as a 422
+on `delegation_profile`. `POST .../profiles/{p}/rename` rewrites the templates
+that name `{p}`, and `DELETE .../profiles/{p}` answers 422, listing the
+templates, while any still names it. See
+[Per-template profiles](delegation.md#per-template-profiles).
+
 ## Follow lead
 
 On a host with a `follow:` block ([Following a lead host](follow-lead.md)),

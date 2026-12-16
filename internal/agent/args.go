@@ -83,7 +83,7 @@ func resolveTemplateLaunch(cfg *config.Config, tmpl config.TemplateConfig, agent
 		Channels:      tmpl.Channels,
 		DevChannels:   tmpl.DevChannels,
 		Prompt:        prompt,
-		SystemContext: leomcp.LeoNudge(cfg),
+		SystemContext: leomcp.LeoNudge(cfg, cfg.DelegationProfileOf(tmpl)),
 	}
 
 	if (h.Name() == "codex" || h.Name() == "antigravity" || h.Name() == "pi") && cfg.Web.Enabled {

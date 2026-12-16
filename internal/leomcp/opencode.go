@@ -44,9 +44,9 @@ func openCodeAgentsPath() (string, error) {
 // AGENTS.md; it never overwrites) is preserved.
 //
 // Idempotent: no write occurs if the file already contains the current
-// managed block. Returns nil without writing if LeoNudge(cfg) is empty.
+// managed block. Returns nil without writing if LeoNudge(cfg, "") is empty.
 func EnsureOpenCodeContext(cfg *config.Config) error {
-	nudge := LeoNudge(cfg)
+	nudge := LeoNudge(cfg, "")
 	if nudge == "" {
 		return nil
 	}

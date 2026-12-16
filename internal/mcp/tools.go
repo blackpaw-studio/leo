@@ -115,6 +115,16 @@ type registry struct {
 // registryOption adjusts a registry before its tools are registered.
 type registryOption func(*registry)
 
+// callerName is the agent name to report as the caller. Inside a dispatch the
+// process name is the child's own and names no agent, so it is left out and the
+// dispatch id identifies the caller instead.
+func (r *registry) callerName(processName string) string {
+	if r.dispatchID != "" {
+		return ""
+	}
+	return processName
+}
+
 // withNoTools leaves the registry empty: a server outside any leo session.
 func withNoTools() registryOption {
 	return func(r *registry) { r.noTools = true }
@@ -540,7 +550,7 @@ func newRegistry(client *daemonClient, processName string, perms leotools.Permis
 		}
 		resolvedTemplate := template
 		if role != "" {
-			resolved, err := client.resolveRole(ctx, role)
+			resolved, err := client.resolveRole(ctx, role, r.callerName(processName), r.dispatchID)
 			if err != nil {
 				return "", err
 			}
@@ -626,7 +636,9 @@ func newRegistry(client *daemonClient, processName string, perms leotools.Permis
 	r.registerProgress(client, objectSchema)
 	r.registerBrief(client, objectSchema)
 
-	r.addContext(toolDef{Name: "leo_delegation", Description: "Show active delegation routing.", InputSchema: emptyArgs}, func(ctx context.Context, _ map[string]any) (string, error) { return client.delegationStatus(ctx) })
+	r.addContext(toolDef{Name: "leo_delegation", Description: "Show active delegation routing.", InputSchema: emptyArgs}, func(ctx context.Context, _ map[string]any) (string, error) {
+		return client.delegationStatus(ctx, r.callerName(processName), r.dispatchID)
+	})
 
 	r.addContext(toolDef{
 		Name: "leo_send_dispatch", Description: allowNote("Continue a terminal headless dispatch in its captured native session, or send a follow-up to an idle interactive dispatch. Sending to a running claude interactive dispatch steers its current turn instead: the message is seen at its next tool boundary (or runs as the next turn if the turn ends first), opens no turn of its own, and returns its own turn id plus the turn it steered; it resolves with the result that covered it. One unseen steer at a time ('a steer is already pending' is transient: wait and retry). Other harnesses and headless dispatches refuse while running. Returns a turn id; with notify on, end your turn and the completion message carries its result; leo_wait on it only to block in-turn. Headless continuation requires a resumable session and available retained workspace; interactive delivery may be acknowledged asynchronously, so never re-send based on delivered alone — wait on the turn id. If every dispatch slot is busy the follow-up queues (FIFO with new dispatches), for headless continuation as well as interactive, and the turn id is returned at once; leo_wait on it blocks until it has run, and it resolves interrupted or lost if the run is canceled, closed, steered or the daemon shuts down first. Permission decisions never queue. A run whose pane closed on a delivered result reopens: the follow-up relaunches its own session (claude --resume, codex resume) in the same cwd or worktree and becomes the opening turn, queueing like a new dispatch when every slot is busy. A reopen never starts a fresh session: one that cannot resume is rejected (closed and is not resumable) and the run stays as it was. A rejection means nothing was sent, as for a released run (leo_release, or 7 days without a follow-up). A rejection because the composer is busy or unknown, or the paste failed, is transient: wait and retry.", "send to dispatched templates", perms.CanConsult),

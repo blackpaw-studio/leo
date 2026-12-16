@@ -65,11 +65,32 @@ func newDelegationListCmd() *cobra.Command {
 	}}
 }
 
+const templateFlagUsage = "report for the delegation profile this template selects (unmapped roles show as fallback to the default profile)"
+
+// templateProfile is the delegation profile the named template selects ("" for
+// the default). An empty name is no template; an unknown one is an error.
+func templateProfile(cfg *config.Config, template string) (string, error) {
+	if template == "" {
+		return "", nil
+	}
+	if _, ok := cfg.Templates[template]; !ok {
+		return "", fmt.Errorf("template %q not found", template)
+	}
+	return cfg.TemplateDelegationProfile(template), nil
+}
+
 func newDelegationShowCmd() *cobra.Command {
-	return &cobra.Command{Use: "show [profile]", Args: cobra.MaximumNArgs(1), Short: "Show a delegation profile", RunE: func(cmd *cobra.Command, args []string) error {
+	var template string
+	cmd := &cobra.Command{Use: "show [profile]", Args: cobra.MaximumNArgs(1), Short: "Show a delegation profile", RunE: func(cmd *cobra.Command, args []string) error {
 		cfg, err := localDelegationConfig()
 		if err != nil {
 			return err
+		}
+		if template != "" {
+			if len(args) == 1 {
+				return fmt.Errorf("pass either a profile or --template, not both")
+			}
+			return showTemplateProfile(cmd, cfg, template)
 		}
 		name := cfg.Delegation.ActiveProfile
 		if len(args) == 1 {
@@ -95,11 +116,50 @@ func newDelegationShowCmd() *cobra.Command {
 		}
 		return nil
 	}}
+	cmd.Flags().StringVar(&template, "template", "", templateFlagUsage)
+	return cmd
+}
+
+// showTemplateProfile prints the routing an agent of template sees: its
+// profile's roles plus the default profile's, with a fallback marker on the
+// roles the profile does not map.
+func showTemplateProfile(cmd *cobra.Command, cfg *config.Config, template string) error {
+	profile, err := templateProfile(cfg, template)
+	if err != nil {
+		return err
+	}
+	if profile == "" {
+		profile = cfg.Delegation.ActiveProfile
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "%s\n", profile)
+	for _, role := range cfg.VisibleRoles(profile) {
+		r, err := cfg.ResolveRole(profile, role)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), resolutionLine(r, true))
+	}
+	return nil
+}
+
+// resolutionLine is one tab-separated routing row; withFallback appends the
+// fallback marker for a role resolved through the default profile.
+func resolutionLine(r config.Resolution, withFallback bool) string {
+	line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s", r.Role, r.Template, r.EffectiveModel, r.ModelSource, r.Effort)
+	if withFallback && r.Fallback {
+		line += "\tfallback"
+	}
+	return line
 }
 
 func newDelegationRenderCmd() *cobra.Command {
-	return &cobra.Command{Use: "render", Short: "Render injected delegation instructions", RunE: func(cmd *cobra.Command, _ []string) error {
+	var template string
+	cmd := &cobra.Command{Use: "render", Short: "Render injected delegation instructions", RunE: func(cmd *cobra.Command, _ []string) error {
 		cfg, err := localDelegationConfig()
+		if err != nil {
+			return err
+		}
+		profile, err := templateProfile(cfg, template)
 		if err != nil {
 			return err
 		}
@@ -107,13 +167,16 @@ func newDelegationRenderCmd() *cobra.Command {
 			fmt.Fprintln(cmd.ErrOrStderr(), "delegation is disabled; nothing is injected")
 			return nil
 		}
-		_, err = fmt.Fprint(cmd.OutOrStdout(), leomcp.DelegationBlock(cfg))
+		_, err = fmt.Fprint(cmd.OutOrStdout(), leomcp.DelegationBlock(cfg, profile))
 		return err
 	}}
+	cmd.Flags().StringVar(&template, "template", "", "render for the agents of this template (its delegation profile)")
+	return cmd
 }
 
 func newDelegationResolveCmd() *cobra.Command {
-	return &cobra.Command{Use: "resolve <role>", Args: cobra.ExactArgs(1), Short: "Resolve a role", RunE: func(cmd *cobra.Command, args []string) error {
+	var template string
+	cmd := &cobra.Command{Use: "resolve <role>", Args: cobra.ExactArgs(1), Short: "Resolve a role", RunE: func(cmd *cobra.Command, args []string) error {
 		cfg, err := localDelegationConfig()
 		if err != nil {
 			return err
@@ -121,13 +184,19 @@ func newDelegationResolveCmd() *cobra.Command {
 		if err := delegationName("role", args[0]); err != nil {
 			return err
 		}
-		r, err := cfg.ResolveRole(args[0])
+		profile, err := templateProfile(cfg, template)
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\t%s\t%s\n", r.Role, r.Template, r.EffectiveModel, r.ModelSource, r.Effort)
+		r, err := cfg.ResolveRole(profile, args[0])
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(cmd.OutOrStdout(), resolutionLine(r, template != ""))
 		return err
 	}}
+	cmd.Flags().StringVar(&template, "template", "", templateFlagUsage)
+	return cmd
 }
 
 func newDelegationUseCmd() *cobra.Command {

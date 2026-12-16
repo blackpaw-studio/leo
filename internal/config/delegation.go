@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"sort"
 	"strings"
@@ -167,6 +168,9 @@ type Resolution struct {
 	// ModelSource says where EffectiveModel came from (ModelSource* consts).
 	ModelSource string `json:"model_source"`
 	Effort      string `json:"effort"`
+	// Fallback is set when the effective profile did not map the role and it
+	// resolved through the active profile.
+	Fallback bool `json:"fallback,omitempty"`
 }
 
 // WithOverrides applies explicit dispatch values over profile values.
@@ -180,8 +184,11 @@ func (r Resolution) WithOverrides(model, effort string) Resolution {
 	return r
 }
 
-// ResolveRole performs an exact role lookup in the active profile.
-func (c *Config) ResolveRole(role string) (Resolution, error) {
+// ResolveRole performs an exact role lookup in profile, falling back to the
+// active profile for a role the profile does not map. An empty profile means
+// the active profile. Resolution.Profile is the effective profile asked for;
+// Fallback marks a role that came from the active profile instead.
+func (c *Config) ResolveRole(profile, role string) (Resolution, error) {
 	if c.Delegation == nil {
 		return Resolution{}, ErrDelegationNotConfigured
 	}
@@ -189,20 +196,65 @@ func (c *Config) ResolveRole(role string) (Resolution, error) {
 		return Resolution{}, ErrDelegationDisabled
 	}
 	d := c.Delegation
-	p, ok := d.Profiles[d.ActiveProfile]
-	if !ok {
-		if err := c.invalidEntry(KindProfile, d.ActiveProfile); err != nil {
-			return Resolution{}, err
-		}
-		return Resolution{}, fmt.Errorf("active delegation profile %q does not exist", d.ActiveProfile)
+	active, err := c.activeProfile()
+	if err != nil {
+		return Resolution{}, err
 	}
-	target, ok := p.Roles[role]
+	if profile == "" {
+		profile = d.ActiveProfile
+	}
+	chosen, ok := d.Profiles[profile]
 	if !ok {
-		mapped := sortedRoleNames(p.Roles)
+		// An invalid lead profile is treated as mapping nothing, so every
+		// role falls back to the active profile.
+		if !c.isInvalidLead(KindProfile, profile) {
+			return Resolution{}, fmt.Errorf("delegation profile %q does not exist", profile)
+		}
+	}
+	target, found := chosen.Roles[role]
+	fallback := false
+	if !found && profile != d.ActiveProfile {
+		target, found = active.Roles[role]
+		fallback = found
+	}
+	if !found {
+		mapped := sortedRoleNames(active.Roles)
 		return Resolution{}, fmt.Errorf("role %q is not mapped in active delegation profile %q (mapped: %s)", role, d.ActiveProfile, strings.Join(mapped, ", "))
 	}
 	effective, source := c.RoleTargetModel(target)
-	return Resolution{Role: role, Profile: d.ActiveProfile, Template: target.Template, Model: target.Model, EffectiveModel: effective, ModelSource: source, Effort: target.Effort}, nil
+	return Resolution{Role: role, Profile: profile, Fallback: fallback, Template: target.Template, Model: target.Model, EffectiveModel: effective, ModelSource: source, Effort: target.Effort}, nil
+}
+
+// NormalizeProfile turns a recorded or requested profile name into the
+// concrete one to route under: "" becomes the active profile, and a profile
+// that no longer exists degrades to the active one (degraded is true). With
+// delegation unconfigured or off the name is returned untouched.
+func (c *Config) NormalizeProfile(name string) (resolved string, degraded bool) {
+	d := c.Delegation
+	if d == nil || !d.IsEnabled() {
+		return name, false
+	}
+	if name == "" {
+		return d.ActiveProfile, false
+	}
+	if hasProfile(d.Profiles, name) || c.isInvalidLead(KindProfile, name) {
+		return name, false
+	}
+	return d.ActiveProfile, true
+}
+
+// activeProfile returns the active profile, or the invalid-lead / missing
+// error ResolveRole has always reported for it.
+func (c *Config) activeProfile() (Profile, error) {
+	d := c.Delegation
+	p, ok := d.Profiles[d.ActiveProfile]
+	if ok {
+		return p, nil
+	}
+	if err := c.invalidEntry(KindProfile, d.ActiveProfile); err != nil {
+		return Profile{}, err
+	}
+	return Profile{}, fmt.Errorf("active delegation profile %q does not exist", d.ActiveProfile)
 }
 
 // RoleTargetModel reports the model a role target runs with and its source:
@@ -235,9 +287,58 @@ func (c *Config) DelegationWarnings() []string {
 	return warnings
 }
 
+// TemplateDelegationProfile returns the delegation profile the named template
+// selects, or "" for the global default: an unknown template, a template that
+// sets none, or one naming a follow-lead profile isolated as invalid.
+func (c *Config) TemplateDelegationProfile(template string) string {
+	return c.DelegationProfileOf(c.Templates[template])
+}
+
+// DelegationProfileOf is TemplateDelegationProfile for a template value.
+func (c *Config) DelegationProfileOf(tmpl TemplateConfig) string {
+	profile := tmpl.DelegationProfile
+	if profile == "" || c.isInvalidLead(KindProfile, profile) {
+		return ""
+	}
+	return profile
+}
+
+func hasProfile(profiles map[string]Profile, name string) bool {
+	_, ok := profiles[name]
+	return ok
+}
+
+// TemplatesUsingProfile lists, sorted, the templates whose delegation_profile
+// names profile.
+func (c *Config) TemplatesUsingProfile(profile string) []string {
+	var names []string
+	for _, name := range sortedRoleNames(c.Templates) {
+		if c.Templates[name].DelegationProfile == profile {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// validateTemplateDelegationProfiles checks every template's delegation_profile
+// names a configured profile.
+func (c *Config) validateTemplateDelegationProfiles() []string {
+	var errs []string
+	for _, name := range sortedRoleNames(c.Templates) {
+		profile := c.Templates[name].DelegationProfile
+		if profile == "" || c.isInvalidLead(KindProfile, profile) {
+			continue
+		}
+		if c.Delegation == nil || !hasProfile(c.Delegation.Profiles, profile) {
+			errs = append(errs, fmt.Sprintf("templates.%s.delegation_profile %q does not exist", name, profile))
+		}
+	}
+	return errs
+}
+
 func (c *Config) validateDelegation() []string {
 	if c.Delegation == nil {
-		return nil
+		return c.validateTemplateDelegationProfiles()
 	}
 	d := c.Delegation
 	var errs []string
@@ -267,6 +368,7 @@ func (c *Config) validateDelegation() []string {
 	for _, profileName := range sortedProfileNames(d.Profiles) {
 		errs = append(errs, c.validateProfile(profileName, d.Profiles[profileName])...)
 	}
+	errs = append(errs, c.validateTemplateDelegationProfiles()...)
 	if d.Roles != nil && d.ActiveProfile != "" {
 		if profile, ok := d.Profiles[d.ActiveProfile]; ok {
 			for _, role := range sortedRoleNames(d.Roles) {
@@ -325,28 +427,28 @@ func (c *Config) validateProfile(profileName string, profile Profile) []string {
 	return errs
 }
 
-// RenderDelegationInstructions returns the profile-independent prompt block.
-func RenderDelegationInstructions(cfg *Config) string {
-	return renderDelegationInstructions(cfg, delegationDispatchLine)
+// RenderDelegationInstructions returns the prompt block for an agent whose
+// delegation profile is profile ("" is the active profile). It lists role
+// names and purposes only, never routing.
+func RenderDelegationInstructions(cfg *Config, profile string) string {
+	return renderDelegationInstructions(cfg, profile, delegationDispatchLine)
 }
 
 // RenderLegacyDelegationInstructions renders the block with the dispatch line
 // leo used before model/effort overrides were allowed, as persisted agent
 // records still carry it undelimited; only for recognizing that block.
 func RenderLegacyDelegationInstructions(cfg *Config) string {
-	return renderDelegationInstructions(cfg, legacyDelegationDispatchLine)
+	return renderDelegationInstructions(cfg, "", legacyDelegationDispatchLine)
 }
 
-func renderDelegationInstructions(cfg *Config, dispatchLine string) string {
+func renderDelegationInstructions(cfg *Config, profile, dispatchLine string) string {
 	if cfg == nil || !cfg.Delegation.IsEnabled() {
 		return ""
 	}
 	d := cfg.Delegation
 	roles := sortedRoleNames(d.Roles)
 	if d.Roles == nil {
-		if profile, ok := d.Profiles[d.ActiveProfile]; ok {
-			roles = sortedRoleNames(profile.Roles)
-		}
+		roles = sortedRoleNames(cfg.profileRoleUnion(profile))
 	}
 	var b strings.Builder
 	b.WriteString("Delegation roles:\n")
@@ -364,8 +466,31 @@ func renderDelegationInstructions(cfg *Config, dispatchLine string) string {
 	return b.String()
 }
 
-// RenderDelegationStatus returns a deterministic current-profile routing table.
-func RenderDelegationStatus(cfg *Config) string {
+// VisibleRoles lists, sorted, the role names visible under profile ("" is the
+// active profile): its own plus the active profile's. Nil without delegation.
+func (c *Config) VisibleRoles(profile string) []string {
+	if c.Delegation == nil {
+		return nil
+	}
+	return sortedRoleNames(c.profileRoleUnion(profile))
+}
+
+// profileRoleUnion is the role set visible under profile: its own roles plus
+// the active profile's, which every role falls back to.
+func (c *Config) profileRoleUnion(profile string) map[string]RoleTarget {
+	d := c.Delegation
+	union := map[string]RoleTarget{}
+	maps.Copy(union, d.Profiles[d.ActiveProfile].Roles)
+	if profile != "" && profile != d.ActiveProfile {
+		maps.Copy(union, d.Profiles[profile].Roles)
+	}
+	return union
+}
+
+// RenderDelegationStatus returns a deterministic routing table for profile
+// ("" is the active profile). A non-active profile adds a fallback column
+// marking roles that resolved through the active profile.
+func RenderDelegationStatus(cfg *Config, profile string) string {
 	if cfg == nil || cfg.Delegation == nil {
 		return ""
 	}
@@ -373,18 +498,38 @@ func RenderDelegationStatus(cfg *Config) string {
 		return ErrDelegationDisabled.Error() + "\n"
 	}
 	d := cfg.Delegation
-	profile, ok := d.Profiles[d.ActiveProfile]
-	if !ok {
+	if profile == "" {
+		profile = d.ActiveProfile
+	}
+	if _, ok := d.Profiles[profile]; !ok {
 		return ""
 	}
+	showFallback := profile != d.ActiveProfile
 	var b strings.Builder
-	b.WriteString("profile\trole\ttemplate\tmodel\tmodel_source\teffort\n")
-	for _, role := range sortedRoleNames(profile.Roles) {
-		t := profile.Roles[role]
-		model, source := cfg.RoleTargetModel(t)
-		fmt.Fprintf(&b, "%s\t%s\t%s\t%s\t%s\t%s\n", d.ActiveProfile, role, t.Template, model, source, t.Effort)
+	b.WriteString("profile\trole\ttemplate\tmodel\tmodel_source\teffort")
+	if showFallback {
+		b.WriteString("\tfallback")
+	}
+	b.WriteByte('\n')
+	for _, role := range sortedRoleNames(cfg.profileRoleUnion(profile)) {
+		res, err := cfg.ResolveRole(profile, role)
+		if err != nil {
+			continue
+		}
+		fmt.Fprintf(&b, "%s\t%s\t%s\t%s\t%s\t%s", res.Profile, role, res.Template, res.EffectiveModel, res.ModelSource, res.Effort)
+		if showFallback {
+			b.WriteString("\t" + yesNo(res.Fallback))
+		}
+		b.WriteByte('\n')
 	}
 	return b.String()
+}
+
+func yesNo(v bool) string {
+	if v {
+		return "yes"
+	}
+	return "no"
 }
 
 func sortedRoleNames[T any](m map[string]T) []string {

@@ -118,8 +118,10 @@ type StatePusher struct {
 	Hub StateHub
 	// Records returns the dispatcher's current records.
 	Records func() []Record
-	// Delegation returns the policy agents get (dispatches get it off).
-	Delegation func() bridge.DelegationState
+	// Delegation returns the policy the agent behind a bridge key gets
+	// (dispatches get it off). It runs once per connected key per tick, so it
+	// must be cheap.
+	Delegation func(key string) bridge.DelegationState
 	Now        func() time.Time
 	// Cutoffs hides what a caller's /clear left finished; nil hides nothing.
 	Cutoffs *RosterCutoffs
@@ -141,7 +143,6 @@ func (p *StatePusher) Tick() {
 	}
 	now := p.Now()
 	records := WithChildWait(p.Cutoffs.Visible(p.Records()))
-	delegation := p.Delegation()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.last == nil {
@@ -150,7 +151,7 @@ func (p *StatePusher) Tick() {
 	live := make(map[string]bool, len(keys))
 	for _, key := range keys {
 		live[key] = true
-		p.pushLocked(key, p.snapshot(key, records, delegation, now))
+		p.pushLocked(key, p.snapshot(key, records, now))
 	}
 	for key := range p.last {
 		if !live[key] {
@@ -159,9 +160,10 @@ func (p *StatePusher) Tick() {
 	}
 }
 
-func (p *StatePusher) snapshot(key string, records []Record, delegation bridge.DelegationState, now time.Time) bridge.StateSnapshot {
-	if strings.HasPrefix(key, dispatchBridgeKeyPrefix) {
-		delegation = bridge.DelegationState{}
+func (p *StatePusher) snapshot(key string, records []Record, now time.Time) bridge.StateSnapshot {
+	delegation := bridge.DelegationState{}
+	if !strings.HasPrefix(key, dispatchBridgeKeyPrefix) {
+		delegation = p.Delegation(key)
 	}
 	return bridge.StateSnapshot{Delegation: delegation, Dispatches: bridgeDispatchStates(records, key, now)}
 }

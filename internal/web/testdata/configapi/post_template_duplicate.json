@@ -9,6 +9,7 @@
         "values": {
           "add_dirs": [],
           "channels": [],
+          "delegation_profile": "",
           "dev_channels": [],
           "env": {},
           "environments": [],

@@ -32,7 +32,7 @@ func TestDelegationFirstRoleDeclarationMigratesMappedRoles(t *testing.T) {
 			t.Fatalf("role %q not declared: %#v", role, loaded.Delegation.Roles)
 		}
 	}
-	block := config.RenderDelegationInstructions(loaded)
+	block := config.RenderDelegationInstructions(loaded, "")
 	for _, role := range []string{"implement", "plan", "review"} {
 		if !strings.Contains(block, "- "+role) {
 			t.Fatalf("block missing %q:\n%s", role, block)

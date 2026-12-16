@@ -571,3 +571,27 @@ func TestResolveTemplateLaunchPiFillsLeoMCPBridge(t *testing.T) {
 		t.Fatalf("LeoMCP = %+v", opts.LeoMCP)
 	}
 }
+
+func TestTemplateLaunchInjectsTheTemplateProfileRoleList(t *testing.T) {
+	cfg := &config.Config{Web: config.WebConfig{Enabled: true}, Delegation: &config.DelegationConfig{
+		ActiveProfile: "p",
+		Profiles: map[string]config.Profile{
+			"p":     {Roles: map[string]config.RoleTarget{"implement": {Template: "t"}}},
+			"extra": {Roles: map[string]config.RoleTarget{"scout": {Template: "t"}}},
+		},
+	}, Templates: map[string]config.TemplateConfig{
+		"t":      {},
+		"rocket": {DelegationProfile: "extra"},
+	}}
+	_, plain, err := resolveTemplateLaunch(cfg, cfg.Templates["t"], "a", "/tmp/ws", "", "tok", leomcp.Server{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rocket, err := resolveTemplateLaunch(cfg, cfg.Templates["rocket"], "b", "/tmp/ws", "", "tok", leomcp.Server{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(plain.SystemContext, "scout") || !strings.Contains(rocket.SystemContext, "- scout\n") || !strings.Contains(rocket.SystemContext, "- implement\n") {
+		t.Fatalf("plain = %q\nrocket = %q", plain.SystemContext, rocket.SystemContext)
+	}
+}

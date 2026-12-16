@@ -40,6 +40,7 @@ var roundTripOverrides = map[string]any{
 	"timeout":              "45m",
 	"remote_control_name":  "roundtrip",
 	"isolation":            "worktree",
+	"delegation_profile":   "deep",
 	"runtime":              "persistent",
 	"prompt_file":          "roundtrip.md",
 	"permission_mode":      "plan",

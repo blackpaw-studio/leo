@@ -113,6 +113,20 @@ func (c *Config) TemplateSource(name string) TemplateSource {
 	return SourceLocal
 }
 
+// SourceFiles lists the files besides leo.yaml that the effective config is
+// merged from: the shared templates_file and, on a follower, the cached lead
+// export. A caller that caches the config watches them for changes.
+func (c *Config) SourceFiles() []string {
+	var files []string
+	if c.TemplatesFile != "" {
+		files = append(files, resolveTemplatesFile(c.HomePath, c.TemplatesFile))
+	}
+	if c.Follow != nil {
+		files = append(files, filepath.Join(c.StatePath(), followCacheFile))
+	}
+	return files
+}
+
 // resolveTemplatesFile expands ~ and resolves a relative path against home,
 // the directory holding leo.yaml.
 func resolveTemplatesFile(home, p string) string {

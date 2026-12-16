@@ -19,15 +19,15 @@ func toggleConfig() *config.Config {
 
 func TestLeoNudgeWithDelegationOffMatchesNoDelegation(t *testing.T) {
 	cfg := toggleConfig()
-	if !strings.Contains(LeoNudge(cfg), "Delegation roles:") {
+	if !strings.Contains(LeoNudge(cfg, ""), "Delegation roles:") {
 		t.Fatal("precondition: enabled delegation injects its block")
 	}
 	cfg.Delegation.SetEnabled(false)
 	without := &config.Config{Web: config.WebConfig{Enabled: true}}
-	if got, want := LeoNudge(cfg), LeoNudge(without); got != want {
+	if got, want := LeoNudge(cfg, ""), LeoNudge(without, ""); got != want {
 		t.Fatalf("nudge with delegation off differs from no delegation:\n%q\n%q", got, want)
 	}
-	if !strings.Contains(LeoNudge(cfg), "leo_consult") {
+	if !strings.Contains(LeoNudge(cfg, ""), "leo_consult") {
 		t.Fatal("dispatch/consult nudge must stay when delegation is off")
 	}
 }

@@ -65,7 +65,7 @@ func TestDelegationRenderResolveAndAbsentConfig(t *testing.T) {
 	t.Cleanup(func() { cfgFile = old })
 	out, _, err := delegationCommand(t, "render")
 	// render prints what is injected: the instructions inside their delimiters.
-	if err != nil || out.String() != leomcp.DelegationBlock(delegationCLIConfig()) {
+	if err != nil || out.String() != leomcp.DelegationBlock(delegationCLIConfig(), "") {
 		t.Fatalf("render=%q err=%v", out, err)
 	}
 	out, _, err = delegationCommand(t, "resolve", "implement")

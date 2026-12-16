@@ -210,7 +210,7 @@ func reopenRequest(rec Record, cwd, message string) Request {
 		caller = ""
 	}
 	return Request{
-		Template: rec.Template, Model: rec.Model, Effort: rec.Effort, Role: rec.Role, Name: rec.Name, Kind: rec.Kind,
+		Template: rec.Template, Model: rec.Model, Effort: rec.Effort, Role: rec.Role, Profile: rec.Profile, Name: rec.Name, Kind: rec.Kind,
 		Prompt: message, Cwd: cwd, Timeout: rec.Timeout, Caller: caller, Mode: ModeInteractive,
 		CallerPaneID: rec.CallerPaneID, CallerHarness: rec.CallerHarness, CallerSessionID: rec.CallerSessionID, CallerWindowID: rec.CallerWindowID,
 		ParentDispatchID: rec.ParentDispatchID, CallerBridgeKey: rec.CallerBridgeKey, CallerBridgeLaunch: rec.CallerBridgeLaunch,

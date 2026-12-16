@@ -51,6 +51,8 @@ func (o OptionSources) TryFor(name string) []Option {
 		return []Option{{"", "default"}, {"pane", "pane"}, {"window", "window"}, {"background", "background"}}
 	case "isolations":
 		return []Option{{"", "none"}, {"worktree", "worktree"}}
+	case "delegation_profiles":
+		return namedKeys(delegationProfileNames(o.Cfg), "global default")
 	case "templates":
 		return namedKeys(keysOf(o.Cfg.Templates), "none")
 	case "agents":
@@ -61,6 +63,13 @@ func (o OptionSources) TryFor(name string) []Option {
 		return namedKeys(names, "none")
 	}
 	return nil
+}
+
+func delegationProfileNames(cfg *config.Config) []string {
+	if cfg == nil || cfg.Delegation == nil {
+		return nil
+	}
+	return keysOf(cfg.Delegation.Profiles)
 }
 
 func keysOf[T any](m map[string]T) []string {

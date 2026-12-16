@@ -175,3 +175,45 @@ func replaceName(list []string, oldName, newName string) []string {
 	}
 	return renameEntries(list, oldName, newName)
 }
+
+// RenameProfile returns a copy of cfg with the delegation profile oldName
+// renamed to newName, following active_profile and every template's
+// delegation_profile that named it. cfg is not modified. As with
+// RenameEnvironment, name-shape validation is the caller's job.
+func RenameProfile(cfg *Config, oldName, newName string) (*Config, error) {
+	if newName == "" {
+		return nil, fmt.Errorf("new profile name must not be empty")
+	}
+	if newName == oldName {
+		return nil, fmt.Errorf("new profile name is the same as the current name")
+	}
+	if cfg.Delegation == nil {
+		return nil, ErrDelegationNotConfigured
+	}
+	profile, ok := cfg.Delegation.Profiles[oldName]
+	if !ok {
+		return nil, fmt.Errorf("profile %q not found", oldName)
+	}
+	if hasProfile(cfg.Delegation.Profiles, newName) {
+		return nil, fmt.Errorf("profile %q already exists", newName)
+	}
+
+	next := *cfg
+	delegation := *cfg.Delegation
+	delegation.Profiles = maps.Clone(cfg.Delegation.Profiles)
+	delegation.Profiles[newName] = profile
+	delete(delegation.Profiles, oldName)
+	if delegation.ActiveProfile == oldName {
+		delegation.ActiveProfile = newName
+	}
+	next.Delegation = &delegation
+
+	next.Templates = maps.Clone(cfg.Templates)
+	for name, tmpl := range next.Templates {
+		if tmpl.DelegationProfile == oldName {
+			tmpl.DelegationProfile = newName
+			next.Templates[name] = tmpl
+		}
+	}
+	return &next, nil
+}

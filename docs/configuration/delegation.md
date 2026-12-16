@@ -42,6 +42,58 @@ have different mappings. A declared role must be mapped in the active profile;
 it may be absent from an inactive profile while that profile is being edited.
 If `roles` is omitted, the active profile's roles are canonical instead.
 
+## Per-template profiles
+
+A template can name its own profile, so one agent routes roles differently from
+the rest:
+
+```yaml
+templates:
+  rocket:
+    delegation_profile: codex-heavy   # optional; empty = active_profile
+```
+
+`delegation_profile` must name a key of `delegation.profiles` (a validation
+error otherwise; a name that only a follow-lead's invalid entry supplies is
+skipped and falls back to the default). The effective profile for a dispatch is
+resolved in this order:
+
+1. **Nested dispatch** (`parent_dispatch_id` set): the profile recorded on the
+   parent dispatch. An unknown parent is refused (`policy_refused`), as the
+   read-only guard does.
+2. **Top-level call from an agent**: that agent's template's
+   `delegation_profile`, read from config at dispatch time.
+3. **Anything else** (a one-shot task's `task:<name>` caller, an agent with no
+   template or a template with no profile): `active_profile`.
+
+The resolved profile name is recorded on the dispatch, and every child
+inherits it from that record, so a tree stays on one profile whatever template
+each nested dispatch runs on, even if config changes mid-run or the daemon
+restarts. An explicit-`template` dispatch records and passes on the profile too.
+Records from before this feature carry no profile and resolve under
+`active_profile`. If the recorded profile was deleted mid-run the child
+falls back to `active_profile` and the record carries a warning.
+
+**Partial profiles fall back.** A template profile may map any subset of roles;
+a role it does not map resolves through `active_profile`. Validation still
+requires `active_profile` to map every declared role. The read-only guard, the
+`expect_template` check and the role list injected into agents all use the
+effective profile.
+
+`leo_delegation` and `GET /api/delegation[/resolve]` take the caller
+(`from`, `parent_dispatch_id`) and report routing under its effective profile,
+marking roles that fell back to the default (`fallback`). `leo delegation
+show|resolve|render --template <t>` does the same from the CLI.
+
+Lifecycle: renaming a profile rewrites the templates that name it; deleting a
+profile a template uses is refused, listing the templates. Changing a
+template's profile applies to new top-level dispatches at once; running trees
+keep their recorded profile. A running unbridged agent's role list refreshes on
+relaunch, and a bridged agent's through the live mod. Out of scope:
+`delegation_profile` on one-shot tasks (they use the default; persistent tasks
+inherit through their owner agent's template), cross-host propagation, and
+per-profile `hide_native_agents`.
+
 ## Turning delegation off
 
 `enabled` is a global switch. It defaults to on when omitted, so existing
@@ -111,7 +163,8 @@ When `delegation` is configured and enabled, and `web.enabled: true` is set, Leo
 declared roles and their `use_for` text to the built-in system guidance for
 managed agents and tasks. The block deliberately contains no profile routing,
 template, model, or effort values, so changing the active profile does not
-change the guidance. One-off dispatches and consults do **not** receive this
+change the guidance. An agent whose template sets a `delegation_profile` sees
+the union of that profile's roles and the default profile's. One-off dispatches and consults do **not** receive this
 block.
 
 Daemon config reload replaces an existing managed OpenCode agent's `AGENTS.md`

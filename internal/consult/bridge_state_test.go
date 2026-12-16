@@ -105,7 +105,7 @@ func newPusherFixture(records *[]Record, deleg *bridge.DelegationState, now *tim
 	p := &StatePusher{
 		Hub:        hub,
 		Records:    func() []Record { return *records },
-		Delegation: func() bridge.DelegationState { return *deleg },
+		Delegation: func(string) bridge.DelegationState { return *deleg },
 		Now:        func() time.Time { return *now },
 	}
 	return p, hub
@@ -199,7 +199,7 @@ func TestStatePusherTellsADispatchDelegationIsOff(t *testing.T) {
 func TestStatePusherSkipsWhenNothingIsConnected(t *testing.T) {
 	calls := 0
 	hub := &fakeStateHub{}
-	p := &StatePusher{Hub: hub, Records: func() []Record { calls++; return nil }, Delegation: func() bridge.DelegationState { calls++; return bridge.DelegationState{} }, Now: func() time.Time { return stateNow }}
+	p := &StatePusher{Hub: hub, Records: func() []Record { calls++; return nil }, Delegation: func(string) bridge.DelegationState { calls++; return bridge.DelegationState{} }, Now: func() time.Time { return stateNow }}
 	p.Tick()
 	if calls != 0 || len(hub.sets) != 0 {
 		t.Fatalf("idle tick read %d inputs and pushed %v", calls, hub.sets)
@@ -252,5 +252,27 @@ func TestDispatchRequestHandlerServesCancelOnly(t *testing.T) {
 	}
 	if err := serve("alpha", bridge.RequestDispatchCancel, "mine"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestStatePusherAsksForEachKeysOwnDelegationPolicy(t *testing.T) {
+	hub := &fakeStateHub{connected: []string{"alpha", "beta", DispatchBridgeKey("d1")}, gens: map[string]uint64{"alpha": 1, "beta": 1, DispatchBridgeKey("d1"): 1}}
+	p := &StatePusher{
+		Hub:     hub,
+		Records: func() []Record { return nil },
+		Delegation: func(key string) bridge.DelegationState {
+			return bridge.DelegationState{Enabled: true, Section: "roles for " + key}
+		},
+		Now: func() time.Time { return stateNow },
+	}
+	p.Tick()
+	if got := hub.sets["alpha"][0].Delegation.Section; got != "roles for alpha" {
+		t.Fatalf("alpha section = %q", got)
+	}
+	if got := hub.sets["beta"][0].Delegation.Section; got != "roles for beta" {
+		t.Fatalf("beta section = %q", got)
+	}
+	if got := hub.sets[DispatchBridgeKey("d1")][0].Delegation; got.Enabled || got.Section != "" {
+		t.Fatalf("a dispatch key must still get no delegation, got %+v", got)
 	}
 }

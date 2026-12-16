@@ -1128,7 +1128,7 @@ func buildArgs(cfg *config.Config, task config.TaskConfig, taskName, prompt, ses
 		DevChannels:   task.DevChannels,
 		Prompt:        prompt,
 		Session:       sess,
-		SystemContext: leomcp.LeoNudge(cfg),
+		SystemContext: leomcp.LeoNudge(cfg, ""),
 	}
 
 	switch opts := decoded.(type) {

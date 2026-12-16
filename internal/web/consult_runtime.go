@@ -118,9 +118,14 @@ func (s *Server) setupConsultRuntime(opts Options, resolveCallerSession func(str
 		hub.AddSubscriber(runtime.DispatchBridgeSubscriber(s.consults))
 		s.dispatchBridge = runtime
 		hub.SetRequestHandler(s.consults.BridgeRequestHandler())
-		delegation := &delegationSource{path: s.configPath, load: s.loadConfig}
-		s.delegationCtx = s.newDelegationContext(delegation.Get)
-		pusher = &consult.StatePusher{Hub: hub, Records: s.consults.RunRecords, Delegation: delegation.Get, Now: time.Now, Cutoffs: cutoffs}
+		delegation := &delegationSource{path: s.configPath, load: s.loadConfig, loadAgents: agentTemplatesFromStore}
+		s.delegationCtx = s.newDelegationContext(delegation.ForAgent)
+		agentOfKey := s.agentForBridgeKey(opts.Bridge.Router)
+		forKey := func(key string) bridge.DelegationState {
+			agent, _ := agentOfKey(key)
+			return delegation.ForAgent(agent)
+		}
+		pusher = &consult.StatePusher{Hub: hub, Records: s.consults.RunRecords, Delegation: forKey, Now: time.Now, Cutoffs: cutoffs}
 		hub.AddSubscriber(cutoffs)
 		// The tmux roster leaves out what a bridged caller's band shows, so
 		// only while the pusher feeds those bands state.

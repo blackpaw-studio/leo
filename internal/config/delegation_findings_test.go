@@ -42,7 +42,7 @@ func TestResolveRoleReportsEffectiveModel(t *testing.T) {
 		{"review", "", DefaultModel, ModelSourceDefault},
 	}
 	for _, tt := range tests {
-		got, err := cfg.ResolveRole(tt.role)
+		got, err := cfg.ResolveRole("", tt.role)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -50,7 +50,7 @@ func TestResolveRoleReportsEffectiveModel(t *testing.T) {
 			t.Fatalf("%s: %#v", tt.role, got)
 		}
 	}
-	got, _ := cfg.ResolveRole("plan")
+	got, _ := cfg.ResolveRole("", "plan")
 	got = got.WithOverrides("request-model", "")
 	if got.Model != "request-model" || got.EffectiveModel != "request-model" || got.ModelSource != ModelSourceRequest {
 		t.Fatalf("override: %#v", got)
@@ -58,7 +58,7 @@ func TestResolveRoleReportsEffectiveModel(t *testing.T) {
 }
 
 func TestDelegationStatusShowsInheritedModel(t *testing.T) {
-	status := RenderDelegationStatus(delegationFixture())
+	status := RenderDelegationStatus(delegationFixture(), "")
 	if !strings.Contains(status, "primary\tplan\tplanner-template\tplanner-model\ttemplate\t") {
 		t.Fatalf("status missing inherited model:\n%s", status)
 	}

@@ -117,6 +117,10 @@ A subagent that calls `leo_dispatch` starts a nested dispatch. Leo records the
 calling dispatch as its `parent_dispatch_id` and files the child under the same
 `caller` as the parent, so a whole tree reports the root agent as its caller.
 
+A nested dispatch also inherits its parent's delegation profile (the one
+recorded on the parent's record), so role routing stays on one profile through
+the whole tree; see [Delegation](delegation.md#per-template-profiles).
+
 Every dispatch and consult run carries `LEO_DISPATCH_ID` (headless, interactive,
 and headless continuations alike), which Leo's MCP server uses to refuse
 caller-only tools such as `leo_chat_post`: a subagent inherits its

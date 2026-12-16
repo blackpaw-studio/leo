@@ -199,11 +199,11 @@ func TestLeadProfileOverInvalidTemplateDoesNotCascade(t *testing.T) {
 	if _, err := cfg.LookupProfile("day"); err != nil {
 		t.Fatalf("profile day cascaded into invalid: %v", err)
 	}
-	res, err := cfg.ResolveRole("review")
+	res, err := cfg.ResolveRole("", "review")
 	if err != nil || res.Template != "good" {
 		t.Fatalf("review = %+v, %v", res, err)
 	}
-	res, err = cfg.ResolveRole("implement")
+	res, err = cfg.ResolveRole("", "implement")
 	if err != nil {
 		t.Fatalf("implement resolves to the template name; spawning it reports the reason: %v", err)
 	}
@@ -222,7 +222,7 @@ func TestInvalidLeadActiveProfile(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate: %v", err)
 	}
-	_, err = cfg.ResolveRole("implement")
+	_, err = cfg.ResolveRole("", "implement")
 	if inv := invalidReason(t, err); inv.Kind != KindProfile || inv.Name != "day" {
 		t.Fatalf("ResolveRole = %+v", inv)
 	}
