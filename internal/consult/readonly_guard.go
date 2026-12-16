@@ -108,7 +108,7 @@ func (d *Dispatcher) checkReadOnlyParent(cfg *config.Config, parent treeVerdict,
 	if req.Role == ReadOnlyChildRole {
 		// The role must route to its own template: a caller cannot pair the
 		// explore role with another template.
-		if res, err := cfg.ResolveRole(ReadOnlyChildRole); err == nil && res.Template == req.Template {
+		if res, err := cfg.ResolveRole("", ReadOnlyChildRole); err == nil && res.Template == req.Template {
 			return nil
 		}
 	}
@@ -151,7 +151,7 @@ func isReadOnlyRoleTemplate(cfg *config.Config, template string) bool {
 		if !config.IsReadOnlyRole(role) {
 			continue
 		}
-		if res, err := cfg.ResolveRole(role); err == nil && res.Template == template {
+		if res, err := cfg.ResolveRole("", role); err == nil && res.Template == template {
 			return true
 		}
 	}

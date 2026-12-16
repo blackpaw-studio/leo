@@ -30,7 +30,7 @@ func TestDelegationEnabledDefaultsOn(t *testing.T) {
 func TestDisabledDelegationRejectsRolesButStillValidates(t *testing.T) {
 	cfg := delegationFixture()
 	cfg.Delegation.SetEnabled(false)
-	_, err := cfg.ResolveRole("plan")
+	_, err := cfg.ResolveRole("", "plan")
 	if !errors.Is(err, ErrDelegationDisabled) || err.Error() != `delegation is disabled (enable it with "leo delegation enable" or the web Delegation page)` {
 		t.Fatalf("err = %v", err)
 	}

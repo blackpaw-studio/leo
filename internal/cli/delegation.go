@@ -121,7 +121,7 @@ func newDelegationResolveCmd() *cobra.Command {
 		if err := delegationName("role", args[0]); err != nil {
 			return err
 		}
-		r, err := cfg.ResolveRole(args[0])
+		r, err := cfg.ResolveRole("", args[0])
 		if err != nil {
 			return err
 		}

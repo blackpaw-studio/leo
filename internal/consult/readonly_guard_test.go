@@ -35,7 +35,7 @@ func guardConfig() *config.Config {
 func startRole(t *testing.T, d *Dispatcher, role, parentID string) (Record, error) {
 	t.Helper()
 	cfg := guardConfig()
-	res, err := cfg.ResolveRole(role)
+	res, err := cfg.ResolveRole("", role)
 	if err != nil {
 		t.Fatalf("ResolveRole(%s): %v", role, err)
 	}

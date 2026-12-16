@@ -190,7 +190,7 @@ func TestFollowLayerLocalActiveProfileUsesLeadProfiles(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate: %v", err)
 	}
-	res, err := cfg.ResolveRole("implement")
+	res, err := cfg.ResolveRole("", "implement")
 	if err != nil || res.Profile != "night" || res.Template != "t1" {
 		t.Fatalf("ResolveRole = %+v, %v", res, err)
 	}

@@ -81,7 +81,7 @@ func (s *Server) handleAPIDispatch(w http.ResponseWriter, r *http.Request) {
 	}
 	profile := ""
 	if req.Role != "" {
-		resolved, err := cfg.ResolveRole(req.Role)
+		resolved, err := cfg.ResolveRole("", req.Role)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
 			return
@@ -156,7 +156,7 @@ func (s *Server) handleAPIDelegationResolve(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusBadRequest, apiResponse{Error: "role is required"})
 		return
 	}
-	resolved, err := cfg.ResolveRole(role)
+	resolved, err := cfg.ResolveRole("", role)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, apiResponse{Error: err.Error()})
 		return

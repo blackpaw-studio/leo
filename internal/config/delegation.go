@@ -167,6 +167,9 @@ type Resolution struct {
 	// ModelSource says where EffectiveModel came from (ModelSource* consts).
 	ModelSource string `json:"model_source"`
 	Effort      string `json:"effort"`
+	// Fallback is set when the effective profile did not map the role and it
+	// resolved through the active profile.
+	Fallback bool `json:"fallback,omitempty"`
 }
 
 // WithOverrides applies explicit dispatch values over profile values.
@@ -180,8 +183,11 @@ func (r Resolution) WithOverrides(model, effort string) Resolution {
 	return r
 }
 
-// ResolveRole performs an exact role lookup in the active profile.
-func (c *Config) ResolveRole(role string) (Resolution, error) {
+// ResolveRole performs an exact role lookup in profile, falling back to the
+// active profile for a role the profile does not map. An empty profile means
+// the active profile. Resolution.Profile is the effective profile asked for;
+// Fallback marks a role that came from the active profile instead.
+func (c *Config) ResolveRole(profile, role string) (Resolution, error) {
 	if c.Delegation == nil {
 		return Resolution{}, ErrDelegationNotConfigured
 	}
@@ -189,20 +195,47 @@ func (c *Config) ResolveRole(role string) (Resolution, error) {
 		return Resolution{}, ErrDelegationDisabled
 	}
 	d := c.Delegation
-	p, ok := d.Profiles[d.ActiveProfile]
-	if !ok {
-		if err := c.invalidEntry(KindProfile, d.ActiveProfile); err != nil {
-			return Resolution{}, err
-		}
-		return Resolution{}, fmt.Errorf("active delegation profile %q does not exist", d.ActiveProfile)
+	active, err := c.activeProfile()
+	if err != nil {
+		return Resolution{}, err
 	}
-	target, ok := p.Roles[role]
+	if profile == "" {
+		profile = d.ActiveProfile
+	}
+	chosen, ok := d.Profiles[profile]
 	if !ok {
-		mapped := sortedRoleNames(p.Roles)
+		// An invalid lead profile is treated as mapping nothing, so every
+		// role falls back to the active profile.
+		if !c.isInvalidLead(KindProfile, profile) {
+			return Resolution{}, fmt.Errorf("delegation profile %q does not exist", profile)
+		}
+	}
+	target, found := chosen.Roles[role]
+	fallback := false
+	if !found && profile != d.ActiveProfile {
+		target, found = active.Roles[role]
+		fallback = found
+	}
+	if !found {
+		mapped := sortedRoleNames(active.Roles)
 		return Resolution{}, fmt.Errorf("role %q is not mapped in active delegation profile %q (mapped: %s)", role, d.ActiveProfile, strings.Join(mapped, ", "))
 	}
 	effective, source := c.RoleTargetModel(target)
-	return Resolution{Role: role, Profile: d.ActiveProfile, Template: target.Template, Model: target.Model, EffectiveModel: effective, ModelSource: source, Effort: target.Effort}, nil
+	return Resolution{Role: role, Profile: profile, Fallback: fallback, Template: target.Template, Model: target.Model, EffectiveModel: effective, ModelSource: source, Effort: target.Effort}, nil
+}
+
+// activeProfile returns the active profile, or the invalid-lead / missing
+// error ResolveRole has always reported for it.
+func (c *Config) activeProfile() (Profile, error) {
+	d := c.Delegation
+	p, ok := d.Profiles[d.ActiveProfile]
+	if ok {
+		return p, nil
+	}
+	if err := c.invalidEntry(KindProfile, d.ActiveProfile); err != nil {
+		return Profile{}, err
+	}
+	return Profile{}, fmt.Errorf("active delegation profile %q does not exist", d.ActiveProfile)
 }
 
 // RoleTargetModel reports the model a role target runs with and its source:

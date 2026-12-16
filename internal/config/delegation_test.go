@@ -107,18 +107,18 @@ func TestDelegationDeclaredRoleErrorsAreSorted(t *testing.T) {
 
 func TestResolveRoleAndOverrides(t *testing.T) {
 	cfg := delegationFixture()
-	resolved, err := cfg.ResolveRole("implement")
+	resolved, err := cfg.ResolveRole("", "implement")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := resolved.WithOverrides("request-model", "request-effort"); got.Model != "request-model" || got.Effort != "request-effort" {
 		t.Fatalf("overrides = %#v", got)
 	}
-	if _, err := cfg.ResolveRole("review.security"); err == nil || err.Error() != `role "review.security" is not mapped in active delegation profile "primary" (mapped: implement, plan)` {
+	if _, err := cfg.ResolveRole("", "review.security"); err == nil || err.Error() != `role "review.security" is not mapped in active delegation profile "primary" (mapped: implement, plan)` {
 		t.Fatalf("error = %v", err)
 	}
 	cfg.Delegation = nil
-	if _, err := cfg.ResolveRole("plan"); !errors.Is(err, ErrDelegationNotConfigured) {
+	if _, err := cfg.ResolveRole("", "plan"); !errors.Is(err, ErrDelegationNotConfigured) {
 		t.Fatalf("error = %v", err)
 	}
 }
