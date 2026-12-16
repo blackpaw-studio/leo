@@ -142,7 +142,7 @@ func (s *Server) handleAPIDelegation(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, apiResponse{Error: fmt.Sprintf("loading config: %v", err)})
 		return
 	}
-	writeJSON(w, http.StatusOK, apiResponse{OK: true, Data: config.RenderDelegationStatus(cfg)})
+	writeJSON(w, http.StatusOK, apiResponse{OK: true, Data: config.RenderDelegationStatus(cfg, "")})
 }
 
 func (s *Server) handleAPIDelegationResolve(w http.ResponseWriter, r *http.Request) {

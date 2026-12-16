@@ -128,3 +128,58 @@ func TestResolveRoleInvalidLeadProfileFallsBackToActive(t *testing.T) {
 		t.Fatalf("res = %+v, err = %v", res, err)
 	}
 }
+
+func TestRenderDelegationStatusDefaultProfileIsUnchanged(t *testing.T) {
+	want := "profile\trole\ttemplate\tmodel\tmodel_source\teffort\n" +
+		"primary\timplement\tworker-template\trole-model\tprofile\thigh\n" +
+		"primary\tplan\tplanner-template\tplanner-model\ttemplate\t\n"
+	cfg := partialProfileFixture()
+	for _, profile := range []string{"", "primary"} {
+		if got := RenderDelegationStatus(cfg, profile); got != want {
+			t.Fatalf("status(%q) =\n%q\nwant\n%q", profile, got, want)
+		}
+	}
+}
+
+func TestRenderDelegationStatusPartialProfileMarksFallback(t *testing.T) {
+	got := RenderDelegationStatus(partialProfileFixture(), "partial")
+	want := "profile\trole\ttemplate\tmodel\tmodel_source\teffort\tfallback\n" +
+		"partial\timplement\tplanner-template\tplanner-model\ttemplate\tlow\tno\n" +
+		"partial\tplan\tplanner-template\tplanner-model\ttemplate\t\tyes\n"
+	if got != want {
+		t.Fatalf("status =\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestRenderDelegationStatusUnknownProfileIsEmpty(t *testing.T) {
+	if got := RenderDelegationStatus(partialProfileFixture(), "ghost"); got != "" {
+		t.Fatalf("status = %q", got)
+	}
+}
+
+func TestRenderDelegationInstructionsListsUnionOfProfileAndActiveRoles(t *testing.T) {
+	cfg := partialProfileFixture()
+	cfg.Delegation.Roles = nil
+	cfg.Delegation.Profiles["partial"] = Profile{Roles: map[string]RoleTarget{
+		"implement": {Template: "planner-template"},
+		"extra":     {Template: "worker-template"},
+	}}
+	got := RenderDelegationInstructions(cfg, "partial")
+	for _, role := range []string{"- extra\n", "- implement\n", "- plan\n"} {
+		if !strings.Contains(got, role) {
+			t.Fatalf("block missing %q: %s", role, got)
+		}
+	}
+	for _, leak := range []string{"planner-template", "worker-template"} {
+		if strings.Contains(got, leak) {
+			t.Fatalf("block leaked routing %q: %s", leak, got)
+		}
+	}
+}
+
+func TestRenderDelegationInstructionsDeclaredRolesIgnoreProfile(t *testing.T) {
+	cfg := partialProfileFixture()
+	if RenderDelegationInstructions(cfg, "partial") != RenderDelegationInstructions(cfg, "") {
+		t.Fatal("declared roles must render the same under any profile")
+	}
+}

@@ -34,10 +34,10 @@ func TestDisabledDelegationRejectsRolesButStillValidates(t *testing.T) {
 	if !errors.Is(err, ErrDelegationDisabled) || err.Error() != `delegation is disabled (enable it with "leo delegation enable" or the web Delegation page)` {
 		t.Fatalf("err = %v", err)
 	}
-	if status := RenderDelegationStatus(cfg); !strings.Contains(status, "delegation is disabled") {
+	if status := RenderDelegationStatus(cfg, ""); !strings.Contains(status, "delegation is disabled") {
 		t.Fatalf("status = %q", status)
 	}
-	if RenderDelegationInstructions(cfg) != "" {
+	if RenderDelegationInstructions(cfg, "") != "" {
 		t.Fatal("disabled delegation must render no instructions")
 	}
 	cfg.Delegation.Profiles["primary"].Roles["plan"] = RoleTarget{Template: "missing"}

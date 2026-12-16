@@ -58,7 +58,7 @@ func TestResolveRoleReportsEffectiveModel(t *testing.T) {
 }
 
 func TestDelegationStatusShowsInheritedModel(t *testing.T) {
-	status := RenderDelegationStatus(delegationFixture())
+	status := RenderDelegationStatus(delegationFixture(), "")
 	if !strings.Contains(status, "primary\tplan\tplanner-template\tplanner-model\ttemplate\t") {
 		t.Fatalf("status missing inherited model:\n%s", status)
 	}

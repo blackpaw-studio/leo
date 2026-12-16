@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"sort"
 	"strings"
@@ -391,28 +392,28 @@ func (c *Config) validateProfile(profileName string, profile Profile) []string {
 	return errs
 }
 
-// RenderDelegationInstructions returns the profile-independent prompt block.
-func RenderDelegationInstructions(cfg *Config) string {
-	return renderDelegationInstructions(cfg, delegationDispatchLine)
+// RenderDelegationInstructions returns the prompt block for an agent whose
+// delegation profile is profile ("" is the active profile). It lists role
+// names and purposes only, never routing.
+func RenderDelegationInstructions(cfg *Config, profile string) string {
+	return renderDelegationInstructions(cfg, profile, delegationDispatchLine)
 }
 
 // RenderLegacyDelegationInstructions renders the block with the dispatch line
 // leo used before model/effort overrides were allowed, as persisted agent
 // records still carry it undelimited; only for recognizing that block.
 func RenderLegacyDelegationInstructions(cfg *Config) string {
-	return renderDelegationInstructions(cfg, legacyDelegationDispatchLine)
+	return renderDelegationInstructions(cfg, "", legacyDelegationDispatchLine)
 }
 
-func renderDelegationInstructions(cfg *Config, dispatchLine string) string {
+func renderDelegationInstructions(cfg *Config, profile, dispatchLine string) string {
 	if cfg == nil || !cfg.Delegation.IsEnabled() {
 		return ""
 	}
 	d := cfg.Delegation
 	roles := sortedRoleNames(d.Roles)
 	if d.Roles == nil {
-		if profile, ok := d.Profiles[d.ActiveProfile]; ok {
-			roles = sortedRoleNames(profile.Roles)
-		}
+		roles = sortedRoleNames(cfg.profileRoleUnion(profile))
 	}
 	var b strings.Builder
 	b.WriteString("Delegation roles:\n")
@@ -430,8 +431,22 @@ func renderDelegationInstructions(cfg *Config, dispatchLine string) string {
 	return b.String()
 }
 
-// RenderDelegationStatus returns a deterministic current-profile routing table.
-func RenderDelegationStatus(cfg *Config) string {
+// profileRoleUnion is the role set visible under profile: its own roles plus
+// the active profile's, which every role falls back to.
+func (c *Config) profileRoleUnion(profile string) map[string]RoleTarget {
+	d := c.Delegation
+	union := map[string]RoleTarget{}
+	maps.Copy(union, d.Profiles[d.ActiveProfile].Roles)
+	if profile != "" && profile != d.ActiveProfile {
+		maps.Copy(union, d.Profiles[profile].Roles)
+	}
+	return union
+}
+
+// RenderDelegationStatus returns a deterministic routing table for profile
+// ("" is the active profile). A non-active profile adds a fallback column
+// marking roles that resolved through the active profile.
+func RenderDelegationStatus(cfg *Config, profile string) string {
 	if cfg == nil || cfg.Delegation == nil {
 		return ""
 	}
@@ -439,18 +454,38 @@ func RenderDelegationStatus(cfg *Config) string {
 		return ErrDelegationDisabled.Error() + "\n"
 	}
 	d := cfg.Delegation
-	profile, ok := d.Profiles[d.ActiveProfile]
-	if !ok {
+	if profile == "" {
+		profile = d.ActiveProfile
+	}
+	if _, ok := d.Profiles[profile]; !ok {
 		return ""
 	}
+	showFallback := profile != d.ActiveProfile
 	var b strings.Builder
-	b.WriteString("profile\trole\ttemplate\tmodel\tmodel_source\teffort\n")
-	for _, role := range sortedRoleNames(profile.Roles) {
-		t := profile.Roles[role]
-		model, source := cfg.RoleTargetModel(t)
-		fmt.Fprintf(&b, "%s\t%s\t%s\t%s\t%s\t%s\n", d.ActiveProfile, role, t.Template, model, source, t.Effort)
+	b.WriteString("profile\trole\ttemplate\tmodel\tmodel_source\teffort")
+	if showFallback {
+		b.WriteString("\tfallback")
+	}
+	b.WriteByte('\n')
+	for _, role := range sortedRoleNames(cfg.profileRoleUnion(profile)) {
+		res, err := cfg.ResolveRole(profile, role)
+		if err != nil {
+			continue
+		}
+		fmt.Fprintf(&b, "%s\t%s\t%s\t%s\t%s\t%s", res.Profile, role, res.Template, res.EffectiveModel, res.ModelSource, res.Effort)
+		if showFallback {
+			b.WriteString("\t" + yesNo(res.Fallback))
+		}
+		b.WriteByte('\n')
 	}
 	return b.String()
+}
+
+func yesNo(v bool) string {
+	if v {
+		return "yes"
+	}
+	return "no"
 }
 
 func sortedRoleNames[T any](m map[string]T) []string {

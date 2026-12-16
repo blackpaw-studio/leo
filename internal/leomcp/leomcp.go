@@ -157,7 +157,7 @@ func delegationInstructions(cfg *config.Config) string {
 	if cfg == nil || cfg.Delegation == nil || !cfg.Web.Enabled {
 		return ""
 	}
-	return config.RenderDelegationInstructions(cfg)
+	return config.RenderDelegationInstructions(cfg, "")
 }
 
 // StripDelegationBlock returns prompt without the delegation block: the

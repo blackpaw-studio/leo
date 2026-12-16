@@ -202,7 +202,7 @@ func TestDelegationWarningsAndRenames(t *testing.T) {
 
 func TestDelegationRenderers(t *testing.T) {
 	cfg := delegationFixture()
-	block := RenderDelegationInstructions(cfg)
+	block := RenderDelegationInstructions(cfg, "")
 	for _, want := range []string{"plan", "implement", "Make a design", "Write the code"} {
 		if !strings.Contains(block, want) {
 			t.Fatalf("block missing %q: %s", want, block)
@@ -214,17 +214,17 @@ func TestDelegationRenderers(t *testing.T) {
 		}
 	}
 	cfg.Delegation.ActiveProfile = "secondary"
-	if got := RenderDelegationInstructions(cfg); got != block {
+	if got := RenderDelegationInstructions(cfg, ""); got != block {
 		t.Fatalf("profile switch changed instructions:\n%s", got)
 	}
 	cfg.Delegation.Roles = nil
-	block = RenderDelegationInstructions(cfg)
+	block = RenderDelegationInstructions(cfg, "")
 	for _, want := range []string{"plan", "implement"} {
 		if !strings.Contains(block, want) {
 			t.Fatalf("fallback missing %q", want)
 		}
 	}
-	status := RenderDelegationStatus(cfg)
+	status := RenderDelegationStatus(cfg, "")
 	for _, want := range []string{"secondary", "planner-template", "worker-template"} {
 		if !strings.Contains(status, want) {
 			t.Fatalf("status missing %q", want)
@@ -236,7 +236,7 @@ func TestDelegationRenderers(t *testing.T) {
 // "do not pick models" wording survives only for matching legacy blocks.
 func TestDelegationBlockAllowsModelAndEffortOverrides(t *testing.T) {
 	cfg := delegationFixture()
-	block := RenderDelegationInstructions(cfg)
+	block := RenderDelegationInstructions(cfg, "")
 	if !strings.Contains(block, "override `model` and `effort`") || strings.Contains(block, "or models yourself") {
 		t.Fatalf("block does not allow model/effort overrides: %s", block)
 	}
