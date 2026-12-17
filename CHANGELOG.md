@@ -4,6 +4,17 @@ All notable user-visible changes to Leo are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- **A blocking `leo_chat_ask` answer is also delivered as a chat turn.** Claude
+  Code's auto-mode classifier only trusts user turns, so an approval returned
+  solely as the tool result did not unlock a held push or merge. The answer is
+  now also injected as a `[Leo Chat]` message replying to the ask, with a note
+  that it duplicates the tool result so the agent does not act twice; its
+  reply is not captured into the thread. chat.db migrates to schema version 7.
+  Agents running a pre-update `leo mcp` must be relaunched to see the new tool
+  description.
+
 ### Added
 
 - **Templates can pick a delegation profile.** Set

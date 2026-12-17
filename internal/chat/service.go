@@ -494,7 +494,7 @@ func (s *Service) inboundKind(agent string, ids []string) (string, error) {
 func (s *Service) deliver(m Message) {
 	ctx, cancel := context.WithTimeout(s.ctx, deliverTimeout)
 	defer cancel()
-	d := Delivery{Text: m.Text, Voice: m.Kind == KindVoice}
+	d := Delivery{Text: m.Text, Voice: m.Kind == KindVoice, Duplicate: m.Duplicate}
 	for _, a := range m.Attachments {
 		if a.Path != "" {
 			d.Attachments = append(d.Attachments, a.Path)
@@ -511,9 +511,13 @@ func (s *Service) deliver(m Message) {
 	prompt := FramePrompt(d)
 	// The capture is recorded before delivery so even an instant turn's
 	// Stop hook finds it.
-	capture := Capture{MessageID: m.ID, Agent: m.Agent, Prompt: prompt, DeliveredAt: s.opts.Now()}
-	if err := s.opts.Store.AddCapture(capture); err != nil {
-		s.opts.Logf("chat: recording capture for %s: %v", m.ID, err)
+	// A duplicate answer turn has none: the agent's "already handled"
+	// reply is not worth posting to the thread.
+	if !m.Duplicate {
+		capture := Capture{MessageID: m.ID, Agent: m.Agent, Prompt: prompt, DeliveredAt: s.opts.Now()}
+		if err := s.opts.Store.AddCapture(capture); err != nil {
+			s.opts.Logf("chat: recording capture for %s: %v", m.ID, err)
+		}
 	}
 	// The ref is stored before delivery: a restart while the delivery waits
 	// in the agent's outbox must find it there (see recoverPending).

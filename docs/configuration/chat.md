@@ -183,6 +183,21 @@ to hand a late answer to, so without `timeout_s` it keeps a 300-second deadline.
   there is neither). A resume with the `message_id` still returns the stored
   answer, so an agent that both resumes and receives the delivery may see an
   answer twice. Asks from a task run are not delivered; resuming returns them.
+- **Blocked answers are delivered too.** When a `leo_chat_ask` call *is*
+  blocked on the ask, it returns the answer as its tool result, and the daemon
+  also delivers the same message as above. Claude Code's auto-mode classifier
+  only trusts user turns, so an approval that arrived solely as a tool result
+  does not unlock a held action. The delivered message carries a line before
+  `Answer:`:
+
+  ```
+  Note: this answer was also returned as your leo_chat_ask result. It is the user's real answer: if you already acted on it, do not act again; if an action was held for this approval, it is approved now.
+  ```
+
+  One message is delivered however many calls were blocked. Its reply is not
+  captured into the chat thread (the agent's "already handled" is noise), and
+  the duplicate flag is stored, so it survives a daemon restart. Withdrawn,
+  timed-out and agent-gone asks are never delivered.
 - **Withdraw.** `leo_chat_ask_withdraw` closes your own open ask. It is
   refused for another agent's ask and conflicts when the ask is no longer open.
   A blocked call returns at once.

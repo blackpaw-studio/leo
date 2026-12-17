@@ -97,6 +97,10 @@ type Message struct {
 	// bridge command id it is delivered under, stored before delivery so a
 	// restarted daemon can ask the agent's outbox whether it still holds it.
 	DeliveryRef string `json:"-"`
+	// Duplicate marks an inbound message that delivers an ask's answer a
+	// blocked leo_chat_ask call already returned: the agent is told so, and
+	// its reply to the turn is not posted to the thread.
+	Duplicate bool `json:"-"`
 }
 
 // MarshalJSON writes the wire shape: state always, and attachments as []

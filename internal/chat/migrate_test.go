@@ -268,3 +268,42 @@ func TestOpenStoreUpgradesAV5DatabaseKeepingItsRowsAndAddsAgentSeen(t *testing.T
 		t.Fatalf("Seen on an upgraded database = %v, %v; want empty", seen, err)
 	}
 }
+
+func TestDuplicateFlagSurvivesTheStore(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "chat.db")
+	raw, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw.SetMaxOpenConns(1)
+	if err := migrate(raw, migrations[:6]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`INSERT INTO messages (id, agent, direction, kind, text, state, ts) VALUES
+		('01A', 'assistant', 'in', 'text', 'old', 'delivered', 1000)`); err != nil {
+		t.Fatal(err)
+	}
+	_ = raw.Close()
+
+	st, err := OpenStore(path)
+	if err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	if old, err := st.Message("01A"); err != nil || old.Duplicate {
+		t.Fatalf("pre-v7 row = %+v, %v; want Duplicate false", old, err)
+	}
+	at := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+	if err := st.InsertMessage(Message{ID: "01B", Agent: "assistant", Direction: DirectionIn, Kind: KindText, Text: "Yes", State: StatePending, Duplicate: true, TS: at}); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+
+	reopened, err := OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reopened.Close() }()
+	if got, err := reopened.Message("01B"); err != nil || !got.Duplicate {
+		t.Fatalf("after reopen = %+v, %v; want Duplicate true", got, err)
+	}
+}
