@@ -3,7 +3,6 @@ package web
 import (
 	"context"
 	"encoding/json"
-	"github.com/blackpaw-studio/leo/internal/bridge"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -79,6 +78,10 @@ func TestServeClientMessage_PeerStillSanitizesText(t *testing.T) {
 // blank body must be rejected before that prefix makes it non-empty and the
 // handler delivers an empty message to a bridged agent.
 func TestServeClientMessage_BlankTextNeverReachesABridgedAgent(t *testing.T) {
+	// Keeps the unfixed behavior (a held then queued send) from taking 10s.
+	orig := bridgeMessageWait
+	bridgeMessageWait = 10 * time.Millisecond
+	t.Cleanup(func() { bridgeMessageWait = orig })
 	for _, body := range []string{
 		`{"from":"docker-scout#probe"}`,
 		`{"from":"docker-scout#probe","text":""}`,
@@ -92,22 +95,12 @@ func TestServeClientMessage_BlankTextNeverReachesABridgedAgent(t *testing.T) {
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("body %s: status = %d, want 400; body = %s", body, w.Code, w.Body.String())
 		}
-		select {
-		case cmd := <-nextAsync(b):
+		// The deliver is enqueued before the handler returns, so with a
+		// cancelled context Next yields a queued command or nothing, at once.
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if cmd, err := b.stream.Next(ctx); err == nil {
 			t.Errorf("body %s: bridge received a command: %+v", body, cmd)
-		case <-time.After(50 * time.Millisecond):
 		}
 	}
-}
-
-func nextAsync(b *bridgedAgent) <-chan bridge.Command {
-	out := make(chan bridge.Command, 1)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-		defer cancel()
-		if cmd, err := b.stream.Next(ctx); err == nil {
-			out <- cmd
-		}
-	}()
-	return out
 }
