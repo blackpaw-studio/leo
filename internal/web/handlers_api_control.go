@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/blackpaw-studio/leo/internal/bridge"
 )
@@ -140,7 +141,7 @@ func (s *Server) handleAPIControlMessage(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	switch {
-	case req.Text == "":
+	case strings.TrimSpace(req.Text) == "":
 		writeJSON(w, http.StatusBadRequest, apiResponse{Error: "text is required"})
 		return
 	case len(req.Text) > maxControlMessageBytes:

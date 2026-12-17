@@ -365,6 +365,12 @@ func (s *Server) serveClientMessage(w http.ResponseWriter, r *http.Request, poli
 		writeJSON(w, http.StatusBadRequest, apiResponse{Error: fromRuleMessage(policy)})
 		return
 	}
+	// Checked here, before the sender prefix below makes a blank body
+	// non-empty and past the handler's own text check.
+	if strings.TrimSpace(sanitizeClientText(payload.Text)) == "" {
+		writeJSON(w, http.StatusBadRequest, apiResponse{Error: "text is required"})
+		return
+	}
 
 	// Rewrite the body rather than forwarding it. Leo types `text` verbatim
 	// into the target's pane and never renders `from` there, so validating

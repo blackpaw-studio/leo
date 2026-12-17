@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/blackpaw-studio/leo/internal/agent"
@@ -162,7 +163,7 @@ func (s *Server) handleWebAgentMessage(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, apiResponse{Error: fmt.Sprintf("invalid request: %v", err)})
 		return
 	}
-	if req.Text == "" {
+	if strings.TrimSpace(req.Text) == "" {
 		writeJSON(w, http.StatusBadRequest, apiResponse{Error: "text is required"})
 		return
 	}

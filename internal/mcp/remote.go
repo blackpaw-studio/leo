@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/blackpaw-studio/leo/internal/leotools"
 )
 
 // parseTarget splits a leo_send_message `to` argument. A bare name is a local
@@ -42,7 +44,10 @@ func isSpace(r rune) bool { return strings.ContainsRune(" \t\r\n\v\f", r) }
 
 // remoteTimeout bounds one request to a peer host. There is no retry: a peer
 // that is asleep or unreachable fails the send, and the agent decides.
-const remoteTimeout = 10 * time.Second
+// It must outlast the receiver's longest hold on a busy agent
+// (leotools.BridgeMessageWait, after which it answers 202 "queued"), or the
+// sender reports a timeout for a message that was in fact queued.
+const remoteTimeout = leotools.BridgeMessageWait + 5*time.Second
 
 // maxRemoteResponseBytes caps what is read back from a peer. A peer is
 // outside this machine's trust boundary, unlike the local daemon.

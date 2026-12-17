@@ -19,6 +19,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // SkillTool is the one tool that can never be denied. Every agent's system
@@ -247,3 +248,9 @@ func ValidPattern(entry string) bool {
 func HasGlob(entry string) bool {
 	return strings.ContainsAny(entry, "*?[")
 }
+
+// BridgeMessageWait is the longest a daemon holds a message to a bridged
+// agent waiting for the mod's ack before answering 202 "queued". A busy agent
+// acks only once its turn ends, so this is the receiver's maximum hold. Peer
+// clients (internal/mcp remoteTimeout) must wait strictly longer.
+const BridgeMessageWait = 10 * time.Second

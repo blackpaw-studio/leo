@@ -304,7 +304,7 @@ func TestMapRemoteError(t *testing.T) {
 		{"502 without a body", "rocket", 502, []byte("<html>"), nil, "host laptop returned status 502: no detail", ""},
 		{"3xx", "rocket", 307, nil, nil, "redirected the request (status 307)", ""},
 		{"connection refused", "rocket", 0, nil, &url.Error{Op: "Post", URL: h.URL + "?t=" + peerToken, Err: syscall.ECONNREFUSED}, "host laptop unreachable at http://10.0.4.7:8370", peerToken},
-		{"timeout", "rocket", 0, nil, &url.Error{Op: "Post", URL: h.URL, Err: context.DeadlineExceeded}, "did not answer within 10s", ""},
+		{"timeout", "rocket", 0, nil, &url.Error{Op: "Post", URL: h.URL, Err: context.DeadlineExceeded}, "did not answer within 15s", ""},
 		{"token echoed by the peer is redacted", "rocket", 403, body("saw " + peerToken), nil, "saw [redacted]", peerToken},
 		{"long peer text is bounded", "rocket", 500, body(strings.Repeat("x", 500)), nil, strings.Repeat("x", 200) + "…", strings.Repeat("x", 201)},
 		{"control characters are stripped", "rocket", 500, body("a\nb\x1b[31mc"), nil, "a b [31mc", "\x1b"},
@@ -390,5 +390,13 @@ func TestListAgents_NoHostStaysLocal(t *testing.T) {
 		if out, err := callTool(reg, "leo_list_agents", args); err != nil || out != `[{"name":"local-1"}]` {
 			t.Fatalf("args %v: out=%q err=%v", args, out, err)
 		}
+	}
+}
+
+// remoteTimeout must exceed the receiver's longest hold on a busy agent, so a
+// peer that queued the message answers 202 before the client gives up.
+func TestRemoteTimeoutOutlastsReceiverHold(t *testing.T) {
+	if remoteTimeout <= leotools.BridgeMessageWait {
+		t.Fatalf("remoteTimeout %v must exceed receiver hold %v", remoteTimeout, leotools.BridgeMessageWait)
 	}
 }

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/blackpaw-studio/leo/internal/leotools"
+
 	"github.com/blackpaw-studio/leo/internal/bridge"
 )
 
@@ -375,5 +377,13 @@ func TestWebAgentMessageWhoseLaunchEndsFirstFailsWithoutAnOutbox(t *testing.T) {
 	b.hub.Forget(b.key)
 	if w := <-done; w.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, body = %s; want 500", w.Code, w.Body.String())
+	}
+}
+
+// A peer sender's client timeout must outlast the receiver's hold on a busy
+// agent, or the sender reports "did not answer" for a message that queued.
+func TestBridgeMessageWaitFitsInsidePeerClientTimeout(t *testing.T) {
+	if bridgeMessageWait != leotools.BridgeMessageWait {
+		t.Fatalf("bridgeMessageWait = %v, want leotools.BridgeMessageWait", bridgeMessageWait)
 	}
 }
