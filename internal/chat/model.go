@@ -99,7 +99,8 @@ type Message struct {
 	DeliveryRef string `json:"-"`
 	// Duplicate marks an inbound message that delivers an ask's answer a
 	// blocked leo_chat_ask call already returned: the agent is told so, and
-	// its reply to the turn is not posted to the thread.
+	// its reply to the turn is not posted to the thread. In memory only: it
+	// rides the delivery queue and is not stored.
 	Duplicate bool `json:"-"`
 }
 

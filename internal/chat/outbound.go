@@ -501,6 +501,7 @@ func (s *Service) deliverAnswer(ask Message, duplicate bool) {
 		return
 	}
 	s.publish(EventMessage, messageEvent(stored))
+	stored.Duplicate = duplicate // in-memory only: the store does not keep it
 	s.queues.enqueue(ask.Agent, func() { s.deliver(stored) })
 }
 

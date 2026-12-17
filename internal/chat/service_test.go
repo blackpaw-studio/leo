@@ -1239,7 +1239,7 @@ func TestAnswerWhileACallWaitsIsAlsoDeliveredAsADuplicate(t *testing.T) {
 			replies = append(replies, m)
 		}
 	}
-	if len(replies) != 1 || !replies[0].Duplicate || replies[0].State != StateDelivered {
+	if len(replies) != 1 || replies[0].State != StateDelivered {
 		t.Fatalf("inbound replies = %+v", replies)
 	}
 }

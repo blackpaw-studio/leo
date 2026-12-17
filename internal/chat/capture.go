@@ -355,6 +355,9 @@ func resolveCapture(entries []TranscriptEntry, c Capture, start int, claimed map
 	for i, e := range entries[start+1:] {
 		switch e.kind {
 		case entryPrompt:
+			if isDuplicateAnswerPrompt(e.text) && !claimed[start+1+i] {
+				continue // no capture of its own: neither owner nor boundary
+			}
 			if claimed[start+1+i] || isChatPrompt(e.text) {
 				// Another chat prompt in the same turn owns the reply.
 				return CaptureOutcome{Capture: c, Action: CaptureDrop, Reason: reasonChatOwns}
@@ -391,4 +394,11 @@ func replyOutcome(c Capture, reply string, toolPosted bool, posted, empty string
 // isChatPrompt reports whether a prompt is a Leo Chat delivery.
 func isChatPrompt(text string) bool {
 	return strings.HasPrefix(strings.TrimSpace(text), PromptPrefix)
+}
+
+// isDuplicateAnswerPrompt reports whether a prompt is a duplicate answer
+// turn (see duplicateNote): a Leo Chat delivery that registers no capture,
+// so it owns no reply and ends no span.
+func isDuplicateAnswerPrompt(text string) bool {
+	return isChatPrompt(text) && strings.Contains(normalize(text), normalize(duplicateNote))
 }

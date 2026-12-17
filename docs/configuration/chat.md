@@ -195,9 +195,11 @@ to hand a late answer to, so without `timeout_s` it keeps a 300-second deadline.
   ```
 
   One message is delivered however many calls were blocked. Its reply is not
-  captured into the chat thread (the agent's "already handled" is noise), and
-  the duplicate flag is stored, so it survives a daemon restart. Withdrawn,
-  timed-out and agent-gone asks are never delivered.
+  captured into the chat thread (the agent's "already handled" is noise).
+  Withdrawn, timed-out and agent-gone asks are never delivered. Task-run asks
+  get no user turn, so auto-mode approval from a task-run ask is not covered.
+  The turn arrives after the agent's current turn ends, so an action denied in
+  that turn should be retried on the next turn.
 - **Withdraw.** `leo_chat_ask_withdraw` closes your own open ask. It is
   refused for another agent's ask and conflicts when the ask is no longer open.
   A blocked call returns at once.

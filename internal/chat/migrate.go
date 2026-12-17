@@ -106,10 +106,6 @@ CREATE TABLE agent_seen (
 	agent   TEXT PRIMARY KEY,
 	seen_at INTEGER NOT NULL
 );`},
-	// Duplicate answer turns: an inbound message that delivers an ask's
-	// answer a blocked call already returned is flagged, so its framing and
-	// capture decision survive a restart. 0 for every earlier message.
-	{version: 7, sql: `ALTER TABLE messages ADD COLUMN duplicate INTEGER NOT NULL DEFAULT 0;`},
 }
 
 // schemaVersion is the user_version of a database with every migration
