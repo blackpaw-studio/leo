@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"github.com/blackpaw-studio/leo/internal/leotools"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -10,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/blackpaw-studio/leo/internal/leotools"
 
 	"github.com/blackpaw-studio/leo/internal/bridge"
 )

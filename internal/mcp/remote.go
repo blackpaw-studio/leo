@@ -6,13 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/blackpaw-studio/leo/internal/leotools"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/blackpaw-studio/leo/internal/leotools"
 )
 
 // parseTarget splits a leo_send_message `to` argument. A bare name is a local
