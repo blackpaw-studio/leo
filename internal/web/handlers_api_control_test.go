@@ -296,6 +296,7 @@ func TestAPIControlRejectsBadRequests(t *testing.T) {
 	}{
 		{"bad json", "/api/v1/agents/assistant/message", `{"text":`, http.StatusBadRequest},
 		{"empty text", "/api/v1/agents/assistant/message", `{"text":""}`, http.StatusBadRequest},
+		{"whitespace text", "/api/v1/agents/assistant/message", `{"text":" \n\t"}`, http.StatusBadRequest},
 		{"no body", "/api/v1/agents/assistant/message", ``, http.StatusBadRequest},
 		{"oversized text", "/api/v1/agents/assistant/message", `{"text":"` + big + `"}`, http.StatusRequestEntityTooLarge},
 		{"oversized body", "/api/v1/agents/assistant/message", `{"text":"hi","pad":"` + strings.Repeat("x", 4*maxControlMessageBytes) + `"}`, http.StatusRequestEntityTooLarge},

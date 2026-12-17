@@ -305,15 +305,17 @@ func TestWebAgentMessageUnknownTargetListsRecipients(t *testing.T) {
 }
 
 func TestWebAgentMessageRejectsEmptyText(t *testing.T) {
-	s, _ := newTestServer(t)
-	body := strings.NewReader(`{"text":""}`)
-	req := httptest.NewRequest("POST", "/web/agent/assistant/message", body)
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	s.httpServer.Handler.ServeHTTP(w, req)
+	for _, text := range []string{`""`, `"  \n\t "`} {
+		s, _ := newTestServer(t)
+		body := strings.NewReader(`{"text":` + text + `}`)
+		req := httptest.NewRequest("POST", "/web/agent/assistant/message", body)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		s.httpServer.Handler.ServeHTTP(w, req)
 
-	if w.Code != 400 {
-		t.Fatalf("status = %d, want 400; body = %s", w.Code, w.Body.String())
+		if w.Code != 400 {
+			t.Fatalf("text %s: status = %d, want 400; body = %s", text, w.Code, w.Body.String())
+		}
 	}
 }
 

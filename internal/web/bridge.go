@@ -43,7 +43,7 @@ var (
 	// the mod's ack before the send is answered 202 (queued, not yet
 	// accepted). A busy agent acks only once its turn ends; the deliver
 	// stays queued until then and is announced on acceptance.
-	bridgeMessageWait = 10 * time.Second
+	bridgeMessageWait = leotools.BridgeMessageWait
 	// bridgeInterruptTimeout bounds an interrupt's ack; the mod interrupts
 	// at once, even mid-turn.
 	bridgeInterruptTimeout = 10 * time.Second
