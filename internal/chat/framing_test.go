@@ -103,3 +103,20 @@ func TestAnswerTextNamesLabelsThenFreeText(t *testing.T) {
 		}
 	}
 }
+
+func TestFramePromptDuplicateAnswerCarriesTheNoteBeforeTheAnswer(t *testing.T) {
+	ask := Message{
+		ID: "01JABC", Kind: KindAsk, Text: "Ship it?", State: StateAnswered,
+		Input:  &Input{Type: InputButtons, Options: []Option{{Value: "y", Label: "Yes"}}},
+		Answer: &Answer{Values: []string{"y"}},
+		TS:     time.Date(2026, 10, 15, 18, 0, 0, 0, time.UTC),
+	}
+	got := FramePrompt(Delivery{Text: "Yes", ReplyTo: &ask, Duplicate: true})
+	want := "[Leo Chat] Yes\n" +
+		"In reply to your leo_chat_ask 01JABC (2026-10-15T18:00:00Z): Ship it?\n" +
+		"Note: this answer was also returned as your leo_chat_ask result. It is the user's real answer: if you already acted on it, do not act again; if an action was held for this approval, it is approved now.\n" +
+		`Answer: {"message_id":"01JABC","values":["y"],"labels":["Yes"],"text":""}`
+	if got != want {
+		t.Fatalf("got %q\nwant %q", got, want)
+	}
+}

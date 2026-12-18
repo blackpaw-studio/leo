@@ -23,7 +23,14 @@ type Delivery struct {
 	Attachments []string
 	// ReplyTo is the message being answered, if any.
 	ReplyTo *Message
+	// Duplicate says the answer ReplyTo quotes was also returned as the
+	// result of a blocked leo_chat_ask call.
+	Duplicate bool
 }
+
+// duplicateNote tells the agent a quoted answer already reached it as a tool
+// result. The user-turn copy is what auto-mode trusts as approval.
+const duplicateNote = "Note: this answer was also returned as your leo_chat_ask result. It is the user's real answer: if you already acted on it, do not act again; if an action was held for this approval, it is approved now."
 
 // FramePrompt renders d as the user turn delivered into the agent:
 //
@@ -41,7 +48,7 @@ func FramePrompt(d Delivery) string {
 		b.WriteString("\nAttachments: " + strings.Join(d.Attachments, ", "))
 	}
 	if d.ReplyTo != nil {
-		b.WriteString("\n" + replyLine(*d.ReplyTo))
+		b.WriteString("\n" + replyLine(*d.ReplyTo, d.Duplicate))
 	}
 	return b.String()
 }
@@ -64,12 +71,15 @@ func body(d Delivery) string {
 	return text
 }
 
-func replyLine(m Message) string {
+func replyLine(m Message, duplicate bool) string {
 	ts := m.TS.UTC().Format(time.RFC3339)
 	quoted := clipRunes(strings.TrimSpace(m.Text), MaxReplyCardRunes)
 	if m.Kind == KindAsk {
 		line := "In reply to your leo_chat_ask " + m.ID + " (" + ts + "): " + quoted
 		if m.State == StateAnswered && m.Answer != nil {
+			if duplicate {
+				line += "\n" + duplicateNote
+			}
 			line += "\nAnswer: " + answerJSON(m)
 		}
 		return line

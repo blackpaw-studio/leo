@@ -1170,29 +1170,108 @@ func TestLateAnswerIsDeliveredOnce(t *testing.T) {
 	}
 }
 
-func TestAnswerWhileACallWaitsIsNotDelivered(t *testing.T) {
-	f := newFixture(t)
-	done := make(chan AskResult, 1)
+// wantDuplicateNote is the line a delivery of an answer a blocked call already
+// returned carries; pinned literally because agents act on its wording.
+const wantDuplicateNote = "Note: this answer was also returned as your leo_chat_ask result. It is the user's real answer: if you already acted on it, do not act again; if an action was held for this approval, it is approved now.\n"
+
+// lateAnswerPromptDuplicate is lateAnswerPrompt with the duplicate note
+// before the Answer line.
+func lateAnswerPromptDuplicate(ask Message) string {
+	p := lateAnswerPrompt(ask)
+	i := strings.Index(p, "\nAnswer: ")
+	return p[:i+1] + wantDuplicateNote + p[i+1:]
+}
+
+// blockOn starts n blocking asks calls on one ask and returns the ask and a
+// func collecting their results.
+func blockOn(t *testing.T, f *harnessFixture, n int) (Message, func() []AskResult) {
+	t.Helper()
+	results := make(chan AskResult, n)
+	// The first call posts the ask; later ones resume it.
 	go func() {
-		r, _ := f.svc.Ask(context.Background(), AskRequest{Caller: "assistant", Question: "?", Options: []Option{{Value: "y", Label: "Yes"}}, Wait: 30 * time.Minute})
-		done <- r
+		r, _ := f.svc.Ask(context.Background(), AskRequest{Caller: "assistant", Question: "Ship it?", Options: []Option{{Value: "y", Label: "Yes"}}, Wait: 30 * time.Minute})
+		results <- r
 	}()
 	<-f.timers.got
-	open := f.thread(t, "assistant")[0]
-	if _, err := f.svc.Answer("assistant", open.ID, Answer{Values: []string{"y"}}); err != nil {
+	open, _ := f.store.OpenMessages("assistant", KindAsk, StateOpen)
+	if len(open) != 1 {
+		t.Fatalf("open asks = %d", len(open))
+	}
+	for i := 1; i < n; i++ {
+		go func() {
+			r, _ := f.svc.Ask(context.Background(), AskRequest{Caller: "assistant", MessageID: open[0].ID, Wait: 30 * time.Minute})
+			results <- r
+		}()
+		<-f.timers.got
+	}
+	return open[0], func() []AskResult {
+		var out []AskResult
+		for i := 0; i < n; i++ {
+			out = append(out, <-results)
+		}
+		return out
+	}
+}
+
+// A blocked call returns the answer as its tool result, and the answer is
+// also delivered as a user turn marked as a duplicate: the auto-mode
+// classifier only trusts user turns.
+func TestAnswerWhileACallWaitsIsAlsoDeliveredAsADuplicate(t *testing.T) {
+	f := newFixture(t)
+	ask, collect := blockOn(t, f, 1)
+	if _, err := f.svc.Answer("assistant", ask.ID, Answer{Values: []string{"y"}}); err != nil {
 		t.Fatal(err)
 	}
-	if r := <-done; len(r.Values) != 1 || r.Values[0] != "y" {
+	if r := collect()[0]; len(r.Values) != 1 || r.Values[0] != "y" {
 		t.Fatalf("call = %+v", r)
 	}
 	f.svc.Flush()
-	if got := f.deliver.delivered(); len(got) != 0 {
-		t.Fatalf("the blocked call took the answer, yet it was delivered: %q", got)
+	if got := f.deliver.delivered(); len(got) != 1 || got[0] != lateAnswerPromptDuplicate(ask) {
+		t.Fatalf("delivered %q\nwant %q", got, lateAnswerPromptDuplicate(ask))
 	}
+	// The agent's "already handled" reply is not posted to the thread.
+	if caps, _ := f.store.Captures("assistant"); len(caps) != 0 {
+		t.Fatalf("a duplicate turn registered a capture: %+v", caps)
+	}
+	var replies []Message
 	for _, m := range f.thread(t, "assistant") {
 		if m.Direction == DirectionIn {
-			t.Fatalf("inbound message %+v", m)
+			replies = append(replies, m)
 		}
+	}
+	if len(replies) != 1 || replies[0].State != StateDelivered {
+		t.Fatalf("inbound replies = %+v", replies)
+	}
+}
+
+func TestAnswerWithSeveralCallsBlockedDeliversOnce(t *testing.T) {
+	f := newFixture(t)
+	ask, collect := blockOn(t, f, 3)
+	if _, err := f.svc.Answer("assistant", ask.ID, Answer{Values: []string{"y"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range collect() {
+		if len(r.Values) != 1 || r.Values[0] != "y" {
+			t.Fatalf("call = %+v", r)
+		}
+	}
+	f.svc.Flush()
+	if got := f.deliver.delivered(); len(got) != 1 || got[0] != lateAnswerPromptDuplicate(ask) {
+		t.Fatalf("delivered %q", got)
+	}
+}
+
+// The late (nobody blocked) answer keeps its capture and carries no note.
+func TestLateAnswerKeepsItsCaptureAndHasNoDuplicateNote(t *testing.T) {
+	f := newFixture(t)
+	ask := pendingAsk(t, f, "assistant")
+	if _, err := f.svc.Answer("assistant", ask.ID, Answer{Values: []string{"y"}}); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.Flush()
+	caps, _ := f.store.Captures("assistant")
+	if len(caps) != 1 || caps[0].Prompt != lateAnswerPrompt(ask) || strings.Contains(caps[0].Prompt, "Note:") {
+		t.Fatalf("captures = %+v", caps)
 	}
 }
 

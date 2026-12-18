@@ -89,6 +89,7 @@ const (
 		"To avoid blocking your turn on a question that stays open, set wait_s (not timeout_s): it bounds only how long this call blocks, 0 returns pending at once, and the deadline is unchanged. " +
 		"Returns {values, labels, text, timed_out, closed_reason, message_id}; if it closed without an answer, values is empty, timed_out is true and closed_reason says why (timeout, withdrawn, agent_gone). " +
 		"One call waits at most 30 minutes: if the question is still open then, it returns pending: true. You do not need to keep calling: an answer that arrives later is delivered to you as a [Leo Chat] message replying to the ask, naming its message_id. " +
+		"An answer a blocking call returns is also delivered afterward as a [Leo Chat] message, marked as a duplicate: do not act on it twice, and retry an action denied earlier in your turn on your next turn. " +
 		"Call leo_chat_ask again with only that message_id to wait on it again. Withdraw a question that no longer matters with leo_chat_ask_withdraw."
 	chatAskWithdrawDescription = "Withdraw your own open Leo Chat question (message_id from leo_chat_ask): it closes as withdrawn, so a late answer is neither accepted nor delivered. " +
 		"Errors if it is not your ask or no longer open. Returns {message_id, withdrawn: true}."

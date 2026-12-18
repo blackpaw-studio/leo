@@ -337,8 +337,8 @@ func (s *Service) closeAsk(id, reason string) bool {
 
 // waitAsk waits for ask id to settle, up to window (0: no bound), ctx's end
 // or shutdown, any of which leaves it pending. The call counts as blocked
-// on the ask while it waits, so an answer it receives is not also delivered
-// to the agent as a late one.
+// on the ask while it waits, so an answer it receives is also delivered to
+// the agent as a user turn marked as a duplicate (see Answer).
 func (s *Service) waitAsk(ctx context.Context, id string, wt *waiter, window time.Duration, noWait bool) AskResult {
 	if !s.waiters.join(wt) {
 		return s.askOutcome(id) // settled before this call could count itself
@@ -365,8 +365,9 @@ func (s *Service) waitAsk(ctx context.Context, id string, wt *waiter, window tim
 			return s.askOutcome(id)
 		}
 		// The answer landed while this call counted as its reader, but the
-		// caller is gone: nobody else will take it.
-		s.deliverStoredAnswer(id)
+		// caller is gone. Answer delivers every answer as a user turn, so
+		// the agent still gets it (marked as a duplicate of a result this
+		// call can no longer return, which the note's wording covers).
 	}
 	res := noAnswer(id)
 	res.Pending = true
@@ -452,9 +453,10 @@ func (s *Service) Answer(agent, id string, answer Answer) (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
-	if blocked == 0 {
-		s.deliverAnswer(stored)
-	}
+	// A blocked call returned the answer as a tool result, which the
+	// auto-mode classifier does not trust as the user's word: the answer is
+	// delivered as a user turn too, marked so the agent does not act twice.
+	s.deliverAnswer(stored, blocked > 0)
 	return stored, nil
 }
 
@@ -474,29 +476,21 @@ func trimmedAnswer(a Answer) Answer {
 	return a
 }
 
-// deliverStoredAnswer hands ask id's stored answer to its agent.
-func (s *Service) deliverStoredAnswer(id string) {
-	ask, err := s.opts.Store.Message(id)
-	if err != nil {
-		s.opts.Logf("chat: reading ask %s for late delivery: %v", id, err)
-		return
-	}
-	s.deliverAnswer(ask)
-}
-
-// deliverAnswer delivers an answer no call was blocked on to the agent that
-// asked, as an inbound chat message replying to the ask: through the usual
-// delivery, so a suspended agent resumes for it. An ask with no agent to
-// hand it to (a task run's) is skipped; a resume still returns the answer.
-// A questions card is never delivered: its hook waits on no one's reply.
-func (s *Service) deliverAnswer(ask Message) {
+// deliverAnswer delivers an answer to the agent that asked, as an inbound
+// chat message replying to the ask: through the usual delivery, so a
+// suspended agent resumes for it. duplicate says a blocked call already
+// returned the same answer, and flags the message so the agent is told and
+// its reply is not captured. An ask with no agent to hand it to (a task
+// run's) is skipped; a resume still returns the answer. A questions card is
+// never delivered: its hook waits on no one's reply.
+func (s *Service) deliverAnswer(ask Message, duplicate bool) {
 	if ask.Kind != KindAsk || ask.State != StateAnswered || ask.Answer == nil || ask.Asker != ask.Agent {
 		return
 	}
 	if ask.Input != nil && ask.Input.Type == InputQuestions {
 		return // its tool call is gone: nothing can receive the answers
 	}
-	reply, err := s.insert(Message{Agent: ask.Agent, Direction: DirectionIn, Kind: KindText, Text: answerText(ask), ReplyTo: ask.ID, State: StatePending}, nil, nil, nil)
+	reply, err := s.insert(Message{Agent: ask.Agent, Direction: DirectionIn, Kind: KindText, Text: answerText(ask), ReplyTo: ask.ID, State: StatePending, Duplicate: duplicate}, nil, nil, nil)
 	if err != nil {
 		s.opts.Logf("chat: storing the late answer to %s: %v", ask.ID, err)
 		return
@@ -507,6 +501,7 @@ func (s *Service) deliverAnswer(ask Message) {
 		return
 	}
 	s.publish(EventMessage, messageEvent(stored))
+	stored.Duplicate = duplicate // in-memory only: the store does not keep it
 	s.queues.enqueue(ask.Agent, func() { s.deliver(stored) })
 }
 

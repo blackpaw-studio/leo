@@ -320,3 +320,23 @@ func TestCaptureToolPostBeforeASupersedingPromptDoesNotSuppressALaterChat(t *tes
 		t.Fatalf("outcomes = %+v", out)
 	}
 }
+
+// A duplicate answer turn registers no capture, so it must not claim the
+// reply a queued chat message is waiting for.
+func TestCaptureDuplicateAnswerTurnDoesNotOwnAnEarlierChatReply(t *testing.T) {
+	m1 := "[Leo Chat] status?"
+	d := "[Leo Chat]\n" + duplicateNote + "\nAnswer: Yes"
+	tr := transcript{}.user(m1).assistant("thinking").user(d).assistant("Status: fine.")
+	if got := resolveOne(t, tr, capture("m1", m1), "Status: fine."); got.Action != CapturePost || got.Text != "Status: fine." {
+		t.Fatalf("outcome = %+v; want the reply posted", got)
+	}
+}
+
+func TestCaptureDuplicateAnswerTurnAloneIsNotPosted(t *testing.T) {
+	d := "[Leo Chat]\n" + duplicateNote + "\nAnswer: Yes"
+	tr := transcript{}.user(d).assistant("Already handled.")
+	out, _ := ResolveCaptures(ReadTranscript(tr.write(t)), nil, "Already handled.", captureNow, time.Time{})
+	if len(out) != 0 {
+		t.Fatalf("outcomes = %+v; want none", out)
+	}
+}
