@@ -317,3 +317,33 @@ func TestStallNoticeDeliveredHeaderOnlyAndDoesNotRelease(t *testing.T) {
 		t.Fatalf("a stall notice's ack moved the run: status=%s kills=%d", rec.Status, rt.killCount())
 	}
 }
+
+// A follow-up opens a fresh turn on a run whose last hook was long ago: the
+// quiet clock is the turn's own, so no notice fires until the new turn has
+// itself been silent for the threshold, and then exactly one does.
+func TestStallNoticeMeasuresAFollowUpTurnFromItsOwnStart(t *testing.T) {
+	start := time.Date(2026, time.December, 20, 12, 0, 0, 0, time.UTC)
+	now := start
+	d, _, delivery, id := startNotifyingRunning(t, &now)
+	reportAll(t, d, id, claudeStop(t, "stop-1", "done", map[string]any{"background_tasks": []any{}, "session_crons": []any{}}))
+	if rec := idleRecord(t, d, id); rec.Status != StatusIdle {
+		t.Fatalf("setup: status=%s", rec.Status)
+	}
+	sendAt := start.Add(30 * time.Minute)
+	advanceClock(&now, 30*time.Minute)
+	if _, err := d.Send(context.Background(), id, "next"); err != nil {
+		t.Fatal(err)
+	}
+	sweepAt(d, &now, sendAt.Add(5*time.Second))
+	if got := stallNotices(t, d, id); len(got) != 0 || stallCalls(delivery) != 0 {
+		t.Fatalf("notice right after a follow-up: %v calls=%q", got, delivery.calls)
+	}
+	sweepAt(d, &now, sendAt.Add(stalledAfter))
+	sweepAt(d, &now, sendAt.Add(stalledAfter+stallSweepEvery))
+	if got := stallNotices(t, d, id); len(got) != 1 || stallCalls(delivery) != 1 {
+		t.Fatalf("notices=%v calls=%q", got, delivery.calls)
+	}
+	if !strings.Contains(delivery.calls[len(delivery.calls)-1], "stalled on turn 2 · quiet 10m") {
+		t.Fatalf("calls=%q", delivery.calls)
+	}
+}

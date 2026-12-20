@@ -19,6 +19,18 @@ func waitingNotices(t *testing.T, d *Dispatcher, id string) map[string]Notificat
 	return notices
 }
 
+// waitingCalls counts delivered waiting notices; a stall notice for the same
+// run, sent past the stall threshold, is a separate notice.
+func waitingCalls(delivery *fakeNotificationDelivery) int {
+	n := 0
+	for _, call := range delivery.calls {
+		if strings.Contains(call, " waiting on ") {
+			n++
+		}
+	}
+	return n
+}
+
 func sweepAt(d *Dispatcher, now *time.Time, at time.Time) {
 	advanceClock(now, at.Sub(*now))
 	d.Sweep(at)
@@ -44,10 +56,10 @@ func TestWaitingNoticeFiresOnceAfterQuiet(t *testing.T) {
 			t.Fatalf("notice %q lacks %q", delivery.calls[0], want)
 		}
 	}
-	for _, at := range []time.Duration{waitingNoticeAfter + time.Minute, waitingStalledAfter - time.Minute} {
+	for _, at := range []time.Duration{waitingNoticeAfter + time.Minute, 4 * time.Hour} {
 		sweepAt(d, &now, start.Add(at))
 	}
-	if got := waitingNotices(t, d, id); len(got) != 1 || len(delivery.calls) != 1 {
+	if got := waitingNotices(t, d, id); len(got) != 1 || waitingCalls(delivery) != 1 {
 		t.Fatalf("a later sweep repeated the notice: %v calls=%q", got, delivery.calls)
 	}
 	if rec := mustGet(t, d, id); rec.Status != StatusWaiting {

@@ -20,9 +20,20 @@ func isStallNoticeKey(rec Record, key string) bool {
 	return strings.HasPrefix(key, rec.ID+stallNoticeInfix)
 }
 
+func latestTime(times ...time.Time) time.Time {
+	var latest time.Time
+	for _, t := range times {
+		if t.After(latest) {
+			latest = t
+		}
+	}
+	return latest
+}
+
 // stallEpisodeLocked reports whether s has an open turn stalled by the same
-// thresholds as isStalled, and when that stall episode began: the turn's last
-// hook activity, or the moment an approval request last cleared if later. The
+// thresholds as isStalled, and when that stall episode began: the latest of the run's
+// last hook activity, the turn's start and the moment an approval request last
+// cleared. The
 // time a run spent blocked on the user is not a subagent stall, so the clock
 // restarts when the request clears. needsInputClearedAt is not persisted: a
 // restart within the threshold of an approval can fire early, which is
@@ -33,14 +44,11 @@ func stallEpisodeLocked(s *runState, now time.Time) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	for _, t := range rec.Turns {
+		// Quiet is measured from the latest of the run's last hook, this
+		// turn's own start (a follow-up opens a turn long after the last
+		// hook) and the last approval clearing.
 		floored := rec
-		floored.HookActivity = rec.HookActivity
-		if floored.HookActivity.IsZero() {
-			floored.HookActivity = t.StartedAt
-		}
-		if s.needsInputClearedAt.After(floored.HookActivity) {
-			floored.HookActivity = s.needsInputClearedAt
-		}
+		floored.HookActivity = latestTime(rec.HookActivity, t.StartedAt, s.needsInputClearedAt)
 		if turnStalled(floored, t, now) {
 			return floored.HookActivity, true
 		}
