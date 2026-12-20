@@ -705,7 +705,19 @@ After 30 minutes waiting with no hook activity, a caller with notifications
 on (and no `leo_wait` covering the run) gets one notice naming the run, what
 it waits on and how long it has been quiet, and pointing at `leo_release` /
 `leo_cancel`. It changes nothing about the run; hook activity or a fresh
-entry into `waiting` starts a new quiet stretch that can notify again. A
+entry into `waiting` starts a new quiet stretch that can notify again.
+
+A run whose open turn goes quiet past the stalled thresholds (10 minutes, or
+two hours with a tool call open, background work pending, or the run `waiting`)
+sends its caller one stall notice per stall episode, the same way: notify on,
+no `leo_wait` covering the run. It names the run, its role, the stalled turn
+and how long it has been quiet, and points at `leo_send_dispatch` (to steer or
+ask for status), `leo_cancel`, or waiting on. Hook activity that resumes and
+stops again starts a new episode. A run blocked on a pending approval
+(`needs_input`) never stalls, and its stall clock restarts when the request
+clears. The notice is dropped if the run ends, is released, or wakes before it
+is delivered, and it changes nothing about the run. A `waiting` run past two
+hours gets both a waiting notice and a stall notice. A
 pane that dies while waiting loses the turn, as a busy one does. A send to a
 waiting run is rejected, naming `leo_release` and `leo_cancel`; cancel works as
 usual. `leo_release` (and `leo dispatch release`) also accepts a waiting run:

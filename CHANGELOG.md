@@ -17,6 +17,12 @@ All notable user-visible changes to Leo are documented here.
 
 ### Added
 
+- **Stall notice.** A dispatch whose open turn goes quiet past the stalled
+  thresholds (10 minutes, or 2 hours with a tool open, background work pending
+  or `waiting`) sends its caller one notice per stall episode (when notify is
+  on and no `leo_wait` covers it), pointing at `leo_send_dispatch` /
+  `leo_cancel`. Runs blocked on an approval never stall, and the clock restarts
+  when the request clears. It changes no run state.
 - **Templates can pick a delegation profile.** Set
   `templates.<t>.delegation_profile` and an agent from that template routes
   `leo_dispatch(role: …)` through that profile, and so does every dispatch
