@@ -25,10 +25,10 @@ func isWaitingNoticeKey(rec Record, key string) bool {
 }
 
 // isRunNoticeKey reports a notice about the run rather than one of its
-// turns: its close notice or a waiting notice. Such a notice carries no turn
+// turns: its close notice, a waiting notice or a stall notice. Such a notice carries no turn
 // result, so delivering it never collects or releases the run.
 func isRunNoticeKey(rec Record, key string) bool {
-	return isCloseNoticeKey(rec, key) || isWaitingNoticeKey(rec, key)
+	return isCloseNoticeKey(rec, key) || isWaitingNoticeKey(rec, key) || isStallNoticeKey(rec, key)
 }
 
 // waitingEpisodeLocked is when s's current quiet stretch of waiting began:

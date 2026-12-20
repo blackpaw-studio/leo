@@ -99,9 +99,9 @@ func (d *Dispatcher) waitCoversRunLocked(rec Record) bool {
 }
 
 // runNoticeReady reports whether item may be delivered now. A waiting notice
-// is dropped once its quiet stretch is over and held back while a wait
-// covers the run (the wait may end at its ceiling with the run still
-// waiting). A close notice is dropped if a wait on the run came in since it
+// or stall notice is dropped once its quiet stretch is over and held back
+// while a wait covers the run (the wait may end at its ceiling with the run
+// still waiting or stalled). A close notice is dropped if a wait on the run came in since it
 // was recorded (the wait reports the close), and otherwise waits until every
 // turn notice of its run is resolved, so the caller reads the last result
 // before the close.
@@ -116,11 +116,15 @@ func (d *Dispatcher) runNoticeReady(item pendingNotification) bool {
 	if n.Disposition != NotificationPending {
 		return true
 	}
-	if isWaitingNoticeKey(rec, item.key) && !waitingNoticeStale(item.state, item.key) && d.waitCoversRunLocked(rec) {
+	now := d.now()
+	stale := (isWaitingNoticeKey(rec, item.key) && waitingNoticeStale(item.state, item.key)) ||
+		(isStallNoticeKey(rec, item.key) && stallNoticeStale(item.state, item.key, now))
+	covered := d.waitCoversRunLocked(rec)
+	if (isWaitingNoticeKey(rec, item.key) || isStallNoticeKey(rec, item.key)) && !stale && covered {
 		return false
 	}
-	if d.waitCoversRunLocked(rec) || (isWaitingNoticeKey(rec, item.key) && waitingNoticeStale(item.state, item.key)) {
-		n.Disposition, n.SuppressedAt = NotificationSuppressed, d.now()
+	if covered || stale {
+		n.Disposition, n.SuppressedAt = NotificationSuppressed, now
 		item.state.record.Notifications[item.key] = n
 		_ = d.persistNotificationRecordLocked(item.state)
 		return false

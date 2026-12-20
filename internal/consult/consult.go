@@ -211,6 +211,9 @@ type runState struct {
 	// waitingSince is when the run last entered waiting (see
 	// waitingEpisodeLocked); zero after a restart, when HookActivity rules.
 	waitingSince time.Time
+	// needsInputClearedAt is when the run's last approval request cleared;
+	// a stall episode never starts before it (see stallEpisodeLocked).
+	needsInputClearedAt time.Time
 	// closeReason is why the run is closing on its own (idle, a dead pane or
 	// session); its close notice says so once it ends.
 	closeReason string
