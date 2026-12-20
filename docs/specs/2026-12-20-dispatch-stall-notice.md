@@ -50,5 +50,6 @@ Unit tests through `Dispatcher.Sweep` with an injected clock:
 - a terminal or released run drops its pending stall notice
 - the stall key passes `isRunNoticeKey`, and delivering it doesn't collect the run
 
-Live check: dispatch a claude explorer told to run `sleep 900` in the background without
-hooks, or kill its hook activity, and confirm the parent gets the notice in about 10 minutes.
+Live check (isolated test daemon, never production): start a claude dispatch, `kill -STOP` its
+harness process mid-turn, and confirm the parent receives exactly one stall notice about 10
+minutes later; `kill -CONT` and verify no duplicate.
