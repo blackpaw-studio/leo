@@ -44,7 +44,7 @@ func TestWaitingNoticeFiresOnceAfterQuiet(t *testing.T) {
 			t.Fatalf("notice %q lacks %q", delivery.calls[0], want)
 		}
 	}
-	for _, at := range []time.Duration{waitingNoticeAfter + time.Minute, 4 * time.Hour} {
+	for _, at := range []time.Duration{waitingNoticeAfter + time.Minute, waitingStalledAfter - time.Minute} {
 		sweepAt(d, &now, start.Add(at))
 	}
 	if got := waitingNotices(t, d, id); len(got) != 1 || len(delivery.calls) != 1 {

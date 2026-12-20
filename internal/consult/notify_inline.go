@@ -43,7 +43,7 @@ func deliveryMessage(rec Record, key string, n Notification, transport string) s
 	if !inline {
 		return pointer
 	}
-	if isWaitingNoticeKey(rec, key) {
+	if isWaitingNoticeKey(rec, key) || isStallNoticeKey(rec, key) {
 		// No turn has a result to carry: the notice is its header alone.
 		return pointer
 	}

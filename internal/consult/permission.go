@@ -172,6 +172,7 @@ func (d *Dispatcher) refreshNeedsInputLocked(s *runState) {
 	} else {
 		s.record.NeedsInput = nil
 		if s.record.Status == StatusNeedsInput {
+			s.needsInputClearedAt = d.now()
 			s.record.Status = d.interactiveStatusLocked(s, d.now())
 		}
 	}

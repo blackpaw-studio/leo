@@ -1456,6 +1456,7 @@ func (d *Dispatcher) Sweep(now time.Time) {
 				d.finishInteractiveLocked(s, s.settleStatus)
 			}
 			d.waitingNoticeLocked(s, now)
+			d.stallNoticeLocked(s, now)
 		}
 		if s.killPending && s.record.PaneID != "" {
 			cleanups = append(cleanups, s)
