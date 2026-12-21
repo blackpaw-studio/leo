@@ -304,3 +304,57 @@ func (s *Service) closeDeniedCard(cardID, reason string) {
 		s.publishUpdated(cardID, ChangeState)
 	}
 }
+
+// ConsumeDeniedGrant reports whether a live grant exactly matches agent's
+// call of tool with input, and spends it: one grant allows one call, however
+// many ask at once. Anything else is false: no grant, another agent, tool or
+// input, an input that cannot be read, or a grant past its window (which it
+// also drops, closing its card as expired). It never errors: the only safe
+// answer to doubt is no.
+func (s *Service) ConsumeDeniedGrant(agent, tool string, input json.RawMessage) bool {
+	if s.enter() != nil {
+		return false
+	}
+	defer s.leave()
+	if !s.approveDeniedActions() {
+		return false
+	}
+	canonical, err := CanonicalToolInput(tool, input)
+	if err != nil {
+		return false
+	}
+	cardID, outcome := s.denied.consume(deniedKey(agent, tool, canonical), s.opts.Now())
+	switch outcome {
+	case grantSpent:
+		s.closeDeniedCard(cardID, ClosedUsed)
+		return true
+	case grantLapsed:
+		s.closeDeniedCard(cardID, ClosedExpired)
+	}
+	return false
+}
+
+type grantOutcome int
+
+const (
+	grantNone grantOutcome = iota
+	grantSpent
+	grantLapsed
+)
+
+// consume looks key's grant up, checks its window and removes it, as one
+// step under the lock: of any number of concurrent calls exactly one can see
+// the grant.
+func (d *deniedActions) consume(key string, now time.Time) (cardID string, outcome grantOutcome) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	g, ok := d.grants[key]
+	if !ok {
+		return "", grantNone
+	}
+	delete(d.grants, key)
+	if !now.Before(g.expires) {
+		return g.cardID, grantLapsed
+	}
+	return g.cardID, grantSpent
+}

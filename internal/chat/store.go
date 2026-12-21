@@ -742,3 +742,31 @@ func (s *Store) CloseAnswered(id, reason string) (bool, error) {
 	}
 	return n == 1, nil
 }
+
+// CloseUnusedDeniedGrants records reason on every answered denied-action card
+// still holding an unspent grant (no closed_reason yet) and returns their ids.
+// A grant lives in memory only, so at daemon start each such card's is gone.
+func (s *Store) CloseUnusedDeniedGrants(reason string) ([]string, error) {
+	// A card's meta holds "denied":true as an object key only: any such text
+	// inside a string value is quote-escaped.
+	rows, err := s.db.Query(`UPDATE messages SET closed_reason = ? WHERE kind = ? AND state = ? AND closed_reason = '' AND meta LIKE '%"denied":true%' RETURNING id`,
+		reason, KindPermission, StateAnswered)
+	if err != nil {
+		return nil, fmt.Errorf("closing unused denied-action cards: %w", err)
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("closing unused denied-action cards: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil {
+		return nil, fmt.Errorf("closing unused denied-action cards: %w", err)
+	}
+	return ids, nil
+}

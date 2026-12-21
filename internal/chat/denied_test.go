@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -267,4 +269,153 @@ func (d *deniedActions) grantCount() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return len(d.grants)
+}
+
+// approvedGrant offers a denial, approves it, and returns the card id.
+func approvedGrant(t *testing.T, f *harnessFixture, agent, tool, input string) string {
+	t.Helper()
+	card := offerCard(t, f, agent, tool, input)
+	if _, err := f.svc.Answer(agent, card.ID, approve(), OriginOperator); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.Flush()
+	return card.ID
+}
+
+func TestConsumeGrant_ExactlyOnce(t *testing.T) {
+	f := newFixture(t)
+	id := approvedGrant(t, f, "assistant", "Bash", `{"command":"git push origin main","description":"push"}`)
+
+	// The retry may differ in key order and description; it is the same action.
+	retry := json.RawMessage(`{"description":"retrying","command":"git push origin main"}`)
+	if !f.svc.ConsumeDeniedGrant("assistant", "Bash", retry) {
+		t.Fatal("the exact action was not allowed")
+	}
+	if f.svc.ConsumeDeniedGrant("assistant", "Bash", retry) {
+		t.Fatal("a grant allowed the action twice")
+	}
+	card, _ := f.store.Message(id)
+	if card.State != StateAnswered || card.ClosedReason != ClosedUsed {
+		t.Fatalf("card = %s/%s, want answered/used", card.State, card.ClosedReason)
+	}
+}
+
+func TestConsumeGrant_NearMissRefused(t *testing.T) {
+	cases := []struct{ name, agent, tool, input string }{
+		{"extra space", "assistant", "Bash", `{"command":"git push  origin main"}`},
+		{"different args", "assistant", "Bash", `{"command":"git push origin dev"}`},
+		{"extra field", "assistant", "Bash", `{"command":"git push origin main","dangerouslyDisableSandbox":true}`},
+		{"other agent", "web", "Bash", `{"command":"git push origin main"}`},
+		{"other tool", "assistant", "Write", `{"command":"git push origin main"}`},
+		{"not an object", "assistant", "Bash", `"git push origin main"`},
+		{"empty", "assistant", "Bash", ``},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			approvedGrant(t, f, "assistant", "Bash", `{"command":"git push origin main"}`)
+			if f.svc.ConsumeDeniedGrant(c.agent, c.tool, json.RawMessage(c.input)) {
+				t.Fatal("a near miss was allowed")
+			}
+			// A refused near miss spends nothing: the exact action still passes.
+			if !f.svc.ConsumeDeniedGrant("assistant", "Bash", json.RawMessage(`{"command":"git push origin main"}`)) {
+				t.Fatal("a near miss consumed the grant")
+			}
+		})
+	}
+}
+
+func TestConsumeGrant_Expired(t *testing.T) {
+	f := newFixture(t)
+	id := approvedGrant(t, f, "assistant", "Bash", `{"command":"ls"}`)
+	f.clock.Advance(DeniedActionTTL + time.Nanosecond)
+
+	if f.svc.ConsumeDeniedGrant("assistant", "Bash", json.RawMessage(`{"command":"ls"}`)) {
+		t.Fatal("an expired grant allowed the action")
+	}
+	card, _ := f.store.Message(id)
+	if card.ClosedReason != ClosedExpired {
+		t.Fatalf("closed_reason = %q, want expired", card.ClosedReason)
+	}
+}
+
+func TestConsumeGrant_StillValidJustBeforeExpiry(t *testing.T) {
+	f := newFixture(t)
+	approvedGrant(t, f, "assistant", "Bash", `{"command":"ls"}`)
+	f.clock.Advance(DeniedActionTTL - time.Nanosecond)
+	if !f.svc.ConsumeDeniedGrant("assistant", "Bash", json.RawMessage(`{"command":"ls"}`)) {
+		t.Fatal("a grant inside its window was refused")
+	}
+}
+
+func TestGrantExpiryTimerClosesTheCard(t *testing.T) {
+	f := newFixture(t)
+	id := approvedGrant(t, f, "assistant", "Bash", `{"command":"ls"}`)
+	f.clock.Advance(DeniedActionTTL)
+	f.timers.fireLast() // the grant's timer is the newest
+	f.pub.waitUpdate(t) // answer update
+	for {
+		u := f.pub.waitUpdate(t)
+		if u.Message.ID == id && u.Message.ClosedReason == ClosedExpired {
+			break
+		}
+	}
+	if f.svc.denied.grantCount() != 0 {
+		t.Fatal("the lapsed grant is still held")
+	}
+}
+
+func TestConsumeGrant_RaceOneWinner(t *testing.T) {
+	f := newFixture(t)
+	approvedGrant(t, f, "assistant", "Bash", `{"command":"ls"}`)
+	const callers = 32
+	var wins int32
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if f.svc.ConsumeDeniedGrant("assistant", "Bash", json.RawMessage(`{"command":"ls"}`)) {
+				atomic.AddInt32(&wins, 1)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if wins != 1 {
+		t.Fatalf("%d callers were allowed, want exactly 1", wins)
+	}
+}
+
+func TestConsumeGrant_ConfigOffRefuses(t *testing.T) {
+	f := newFixture(t)
+	approvedGrant(t, f, "assistant", "Bash", `{"command":"ls"}`)
+	off := false
+	f.cfg.Chat.ApproveDeniedActions = &off
+	if f.svc.ConsumeDeniedGrant("assistant", "Bash", json.RawMessage(`{"command":"ls"}`)) {
+		t.Fatal("a grant was honoured with approve_denied_actions off")
+	}
+}
+
+func TestRecover_ExpiresOpenDeniedCards(t *testing.T) {
+	f := newFixture(t)
+	open := offerCard(t, f, "assistant", "Bash", `{"command":"ls"}`)
+	approved := approvedGrant(t, f, "assistant", "Bash", `{"command":"pwd"}`)
+
+	f.restart(t)
+	if err := f.svc.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	if card, _ := f.store.Message(open.ID); card.State != StateExpired {
+		t.Fatalf("open card state = %s, want expired", card.State)
+	}
+	// The grant lived in memory and is gone, so the approved card says so.
+	if card, _ := f.store.Message(approved); card.State != StateAnswered || card.ClosedReason != ClosedExpired {
+		t.Fatalf("approved card = %s/%s, want answered/expired", card.State, card.ClosedReason)
+	}
+	if f.svc.ConsumeDeniedGrant("assistant", "Bash", json.RawMessage(`{"command":"pwd"}`)) {
+		t.Fatal("a grant survived a restart")
+	}
 }

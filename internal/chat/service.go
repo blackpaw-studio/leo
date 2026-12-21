@@ -150,6 +150,15 @@ func (s *Service) Recover() error {
 	for _, id := range ids {
 		s.publishUpdated(id, ChangeState)
 	}
+	// A denied-action grant lived in memory: an approved card whose grant
+	// went with the old daemon says so.
+	lapsed, err := s.opts.Store.CloseUnusedDeniedGrants(ClosedExpired)
+	if err != nil {
+		return err
+	}
+	for _, id := range lapsed {
+		s.publishUpdated(id, ChangeState)
+	}
 	if err := s.recoverAsks(); err != nil {
 		return err
 	}
