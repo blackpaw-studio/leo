@@ -137,7 +137,8 @@
   "Chat": {
     "WhisperModel": "",
     "PermissionTimeout": "",
-    "QuestionTimeout": ""
+    "QuestionTimeout": "",
+    "ApproveDeniedActions": null
   },
   "Move": {
     "Exclude": null,
