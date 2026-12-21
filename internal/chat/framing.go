@@ -29,8 +29,11 @@ type Delivery struct {
 }
 
 // duplicateNote tells the agent a quoted answer already reached it as a tool
-// result. The user-turn copy is what auto-mode trusts as approval.
-const duplicateNote = "Note: this answer was also returned as your leo_chat_ask result. It is the user's real answer: if you already acted on it, do not act again; if an action was held for this approval, it is approved now."
+// result, and that it does not unlock an action auto mode denied: Claude Code
+// labels every plugin-delivered turn as system-originated, so the classifier
+// does not take it as the user's word. That approval is a denied-action card
+// (denied.go).
+const duplicateNote = "Note: this answer was also returned as your leo_chat_ask result. If you already acted on it, do not act again. It does not override auto mode: an action auto mode denied is approved only from the approval card Leo Chat posts for it."
 
 // FramePrompt renders d as the user turn delivered into the agent:
 //

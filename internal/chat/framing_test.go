@@ -114,7 +114,7 @@ func TestFramePromptDuplicateAnswerCarriesTheNoteBeforeTheAnswer(t *testing.T) {
 	got := FramePrompt(Delivery{Text: "Yes", ReplyTo: &ask, Duplicate: true})
 	want := "[Leo Chat] Yes\n" +
 		"In reply to your leo_chat_ask 01JABC (2026-10-15T18:00:00Z): Ship it?\n" +
-		"Note: this answer was also returned as your leo_chat_ask result. It is the user's real answer: if you already acted on it, do not act again; if an action was held for this approval, it is approved now.\n" +
+		"Note: this answer was also returned as your leo_chat_ask result. If you already acted on it, do not act again. It does not override auto mode: an action auto mode denied is approved only from the approval card Leo Chat posts for it.\n" +
 		`Answer: {"message_id":"01JABC","values":["y"],"labels":["Yes"],"text":""}`
 	if got != want {
 		t.Fatalf("got %q\nwant %q", got, want)

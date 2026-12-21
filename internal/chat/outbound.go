@@ -479,9 +479,10 @@ func (s *Service) Answer(agent, id string, answer Answer, origin AnswerOrigin) (
 		s.settleDeniedCard(stored, len(answer.Values) == 1 && answer.Values[0] == "allow")
 		return stored, nil
 	}
-	// A blocked call returned the answer as a tool result, which the
-	// auto-mode classifier does not trust as the user's word: the answer is
-	// delivered as a user turn too, marked so the agent does not act twice.
+	// A blocked call returned the answer as a tool result, and a call that
+	// gave up waiting still wants it: the answer is delivered as a turn too,
+	// marked so the agent does not act twice. Neither unlocks an action auto
+	// mode denied (see denied.go).
 	s.deliverAnswer(stored, blocked > 0)
 	return stored, nil
 }

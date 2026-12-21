@@ -1172,7 +1172,7 @@ func TestLateAnswerIsDeliveredOnce(t *testing.T) {
 
 // wantDuplicateNote is the line a delivery of an answer a blocked call already
 // returned carries; pinned literally because agents act on its wording.
-const wantDuplicateNote = "Note: this answer was also returned as your leo_chat_ask result. It is the user's real answer: if you already acted on it, do not act again; if an action was held for this approval, it is approved now.\n"
+const wantDuplicateNote = "Note: this answer was also returned as your leo_chat_ask result. If you already acted on it, do not act again. It does not override auto mode: an action auto mode denied is approved only from the approval card Leo Chat posts for it.\n"
 
 // lateAnswerPromptDuplicate is lateAnswerPrompt with the duplicate note
 // before the Answer line.
@@ -1214,8 +1214,8 @@ func blockOn(t *testing.T, f *harnessFixture, n int) (Message, func() []AskResul
 }
 
 // A blocked call returns the answer as its tool result, and the answer is
-// also delivered as a user turn marked as a duplicate: the auto-mode
-// classifier only trusts user turns.
+// also delivered as a turn marked as a duplicate, so an agent whose call gave
+// up waiting still receives it.
 func TestAnswerWhileACallWaitsIsAlsoDeliveredAsADuplicate(t *testing.T) {
 	f := newFixture(t)
 	ask, collect := blockOn(t, f, 1)

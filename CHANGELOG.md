@@ -6,16 +6,26 @@ All notable user-visible changes to Leo are documented here.
 
 ### Changed
 
-- **A blocking `leo_chat_ask` answer is also delivered as a chat turn.** Claude
-  Code's auto-mode classifier only trusts user turns, so an approval returned
-  solely as the tool result did not unlock a held push or merge. The answer is
-  now also injected as a `[Leo Chat]` message replying to the ask, with a note
+- **A blocking `leo_chat_ask` answer is also delivered as a chat turn.** The
+  answer is injected as a `[Leo Chat]` message replying to the ask, with a note
   that it duplicates the tool result so the agent does not act twice; its
-  reply is not captured into the thread.
-  Agents running a pre-update `leo mcp` must be relaunched to see the new tool
-  description.
+  reply is not captured into the thread. It does **not** unlock an action
+  Claude Code's auto mode denied: the classifier never trusts turns a plugin
+  delivers (an earlier note here said it did). Approve those from a denied-action
+  card instead (below). The `leo_chat_ask` description and the duplicate note
+  say so; agents running a pre-update `leo mcp` must be relaunched to see them.
 
 ### Added
+
+- **Approve an auto-mode-denied action from Leo Chat.** When Claude Code's
+  classifier denies a supervised agent's tool call, a card shows the exact
+  call (tool, whole input, the classifier's reason) with Approve / Deny.
+  Approve lets that exact call run once within 30 minutes, through a new
+  `PreToolUse` hook (`leo dispatch preapprove`) that fails closed. Only an
+  operator-authenticated answer over TCP can approve; the unix socket gets
+  `403`. `chat.approve_denied_actions` (default on) switches it; the hook is
+  installed at agent launch, so relaunch agents after changing it. See
+  [Denied actions](docs/configuration/chat.md#denied-actions).
 
 - **Stall notice.** A dispatch whose open turn goes quiet past the stalled
   thresholds (10 minutes, or 2 hours with a tool open, background work pending
