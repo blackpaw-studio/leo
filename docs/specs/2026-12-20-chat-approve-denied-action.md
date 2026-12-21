@@ -72,3 +72,22 @@ action. Approving it lets that exact action run once, through official hooks.
 - Live check on an isolated test daemon with a claude agent in auto mode. Force a denial with
   `--settings` `autoMode.soft_deny`, as in the spike. Approve from chat and confirm the retried
   call runs. Then confirm a second identical call is denied again.
+
+## Addendum (2026-12-20): approvals from the Mac app over the socket
+The Mac app (leoterm) answers chat cards over the unix socket, both locally and through an
+SSH `-L` forward to a remote daemon's socket. It sends no credentials, so under the 403 rule it
+can't approve denied cards. iOS answers over HTTPS with its paired device token, and that
+works. Decision (Evan): the Mac app pairs like iOS, keeps its device token in the Keychain, and
+sends it on the socket.
+
+- The socket chat answer route accepts `Authorization: Bearer <token>`. A token that passes the
+  same check the TCP routes use (a paired device token, or the operator API token) answers with
+  `OriginOperator`.
+- A Bearer header with an invalid token gets 401 and is never downgraded to a socket answer.
+  With no header, behaviour is unchanged (`OriginSocket`).
+- Trusting the socket peer's UID or process ancestry was rejected: agents run as the same user,
+  and an agent can start a process outside its own process tree.
+- The daemon's pairing flow must be usable by a Mac client that reaches the daemon only through
+  the socket (locally or SSH-forwarded). If it isn't, the minimal change that makes it usable is
+  in scope.
+- #380 is not merged until the Mac side ships.
