@@ -215,3 +215,92 @@ func (s *Service) expireCardAfter(id string, ttl time.Duration) {
 		}
 	}()
 }
+
+func isDeniedCard(m Message) bool {
+	return m.Kind == KindPermission && m.Permission != nil && m.Permission.Denied
+}
+
+// settleDeniedCard acts on the operator's answer to a denied-action card
+// that has just been moved to answered. Approve records the one-shot grant
+// first, so it exists before the agent can retry; both answers then tell the
+// agent as a user turn. A card whose answer lost the race to expiry never
+// reaches here, as the transition to answered fails.
+func (s *Service) settleDeniedCard(card Message, approved bool) {
+	key := deniedKey(card.Agent, card.Permission.Tool, string(card.Permission.input))
+	s.denied.clearPending(key, card.ID)
+	text := "Denied: " + card.Permission.Tool + " " + card.Permission.Summary + "."
+	if approved {
+		s.denied.grant(key, card.ID, s.opts.Now().Add(DeniedActionTTL))
+		s.expireGrantAfter(key, card.ID, DeniedActionTTL)
+		text = "Approved: " + card.Permission.Tool + " " + card.Permission.Summary + ". Run it again now, exactly as written."
+	}
+	reply, err := s.insert(Message{Agent: card.Agent, Direction: DirectionIn, Kind: KindText, Text: text, State: StatePending}, nil, nil, nil)
+	if err != nil {
+		s.opts.Logf("chat: storing the answer to denied-action card %s: %v", card.ID, err)
+		return
+	}
+	stored, err := s.opts.Store.Message(reply.ID)
+	if err != nil {
+		s.opts.Logf("chat: reading the answer to denied-action card %s: %v", card.ID, err)
+		return
+	}
+	s.publish(EventMessage, messageEvent(stored))
+	s.queues.enqueue(card.Agent, func() { s.deliver(stored) })
+}
+
+func (d *deniedActions) clearPending(key, cardID string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.pending[key] == cardID {
+		delete(d.pending, key)
+	}
+}
+
+func (d *deniedActions) grant(key, cardID string, expires time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.grants[key] = deniedGrant{cardID: cardID, expires: expires}
+}
+
+// expireGrantAfter, once ttl has passed, drops the grant of card cardID if it
+// is still unspent and closes the card as expired. A later grant for the same
+// key is another card's and is left alone.
+func (s *Service) expireGrantAfter(key, cardID string, ttl time.Duration) {
+	timer := s.opts.After(ttl)
+	s.active.Add(1)
+	go func() {
+		defer s.active.Done()
+		select {
+		case <-timer:
+		case <-s.ctx.Done():
+			return
+		}
+		if s.denied.dropIfExpired(key, cardID, s.opts.Now()) {
+			s.closeDeniedCard(cardID, ClosedExpired)
+		}
+	}()
+}
+
+// dropIfExpired deletes cardID's grant for key if it has lapsed at now.
+func (d *deniedActions) dropIfExpired(key, cardID string, now time.Time) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	g, ok := d.grants[key]
+	if !ok || g.cardID != cardID || now.Before(g.expires) {
+		return false
+	}
+	delete(d.grants, key)
+	return true
+}
+
+// closeDeniedCard marks an answered denied-action card closed with reason.
+func (s *Service) closeDeniedCard(cardID, reason string) {
+	ok, err := s.opts.Store.CloseAnswered(cardID, reason)
+	if err != nil {
+		s.opts.Logf("chat: closing denied-action card %s: %v", cardID, err)
+		return
+	}
+	if ok {
+		s.publishUpdated(cardID, ChangeState)
+	}
+}

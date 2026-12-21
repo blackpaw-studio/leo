@@ -175,13 +175,13 @@ func (d chatDeliverer) start(ctx context.Context, name, harnessName, prompt stri
 //
 // wrapAsks wraps GET <prefix>/asks, which the Needs-you inbox reads and so
 // also admits a trusted proxy's SSO identity on TCP.
-func (s *Server) registerChatRoutes(mux *http.ServeMux, prefix string, wrap, wrapAsks func(http.HandlerFunc) http.HandlerFunc) {
+func (s *Server) registerChatRoutes(mux *http.ServeMux, prefix string, origin chat.AnswerOrigin, wrap, wrapAsks func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("GET "+prefix+"/threads", wrap(s.handleChatThreads))
 	mux.HandleFunc("GET "+prefix+"/asks", wrapAsks(s.handleChatOpenAsks))
 	mux.HandleFunc("GET "+prefix+"/{seg}/{rest}", wrap(s.handleChatGet))
 	mux.HandleFunc("POST "+prefix+"/uploads", wrap(s.handleChatUpload))
 	mux.HandleFunc("POST "+prefix+"/{agent}/messages", wrap(s.handleChatSend))
-	mux.HandleFunc("POST "+prefix+"/{agent}/messages/{id}/answer", wrap(s.handleChatAnswer))
+	mux.HandleFunc("POST "+prefix+"/{agent}/messages/{id}/answer", wrap(s.handleChatAnswer(origin)))
 	mux.HandleFunc("POST "+prefix+"/{agent}/messages/{id}/dismiss", wrap(s.handleChatDismiss))
 	mux.HandleFunc("POST "+prefix+"/{agent}/read", wrap(s.handleChatRead))
 }
@@ -196,7 +196,7 @@ const chatAPIPrefix = "/api/v1/chat"
 func (s *Server) ChatHandler() http.Handler {
 	mux := http.NewServeMux()
 	noAuth := func(h http.HandlerFunc) http.HandlerFunc { return h }
-	s.registerChatRoutes(mux, chatAPIPrefix, noAuth, noAuth)
+	s.registerChatRoutes(mux, chatAPIPrefix, chat.OriginSocket, noAuth, noAuth)
 	s.registerSeenRoutes(mux, noAuth)
 	mux.HandleFunc("POST /chat/task-failure", s.handleChatTaskFailure)
 	return mux
@@ -247,6 +247,8 @@ func writeChatError(w http.ResponseWriter, err error) {
 		status = http.StatusNotFound
 	case errors.Is(err, chat.ErrConflict):
 		status = http.StatusConflict
+	case errors.Is(err, chat.ErrForbidden):
+		status = http.StatusForbidden
 	case errors.Is(err, chat.ErrTooLarge):
 		status = http.StatusRequestEntityTooLarge
 	case errors.Is(err, chat.ErrClosed):
@@ -437,20 +439,25 @@ func (s *Server) serveChatAttachment(w http.ResponseWriter, r *http.Request, id 
 }
 
 // POST /api/v1/chat/{agent}/messages/{id}/answer {values, text}
-func (s *Server) handleChatAnswer(w http.ResponseWriter, r *http.Request) {
-	if !s.chatAvailable(w) {
-		return
+//
+// origin is the route the handler is mounted on: the socket's answers cannot
+// settle a denied-action card (403), the operator-authenticated TCP route's can.
+func (s *Server) handleChatAnswer(origin chat.AnswerOrigin) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.chatAvailable(w) {
+			return
+		}
+		var req chat.Answer
+		if !decodeChatJSON(w, r, &req) {
+			return
+		}
+		m, err := s.chat.Answer(r.PathValue("agent"), r.PathValue("id"), req, origin)
+		if err != nil {
+			writeChatError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, apiResponse{OK: true, Data: m})
 	}
-	var req chat.Answer
-	if !decodeChatJSON(w, r, &req) {
-		return
-	}
-	m, err := s.chat.Answer(r.PathValue("agent"), r.PathValue("id"), req)
-	if err != nil {
-		writeChatError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, apiResponse{OK: true, Data: m})
 }
 
 // POST /api/v1/chat/{agent}/messages/{id}/dismiss — closes an open questions

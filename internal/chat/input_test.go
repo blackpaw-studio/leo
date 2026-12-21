@@ -156,7 +156,7 @@ func askAndAnswer(t *testing.T, f *harnessFixture, req AskRequest, ans Answer) (
 	}()
 	<-f.timers.got
 	open := f.thread(t, "assistant")[0]
-	if _, err := f.svc.Answer("assistant", open.ID, ans); err != nil {
+	if _, err := f.svc.Answer("assistant", open.ID, ans, OriginOperator); err != nil {
 		t.Fatal(err)
 	}
 	return <-done, open
@@ -218,7 +218,7 @@ func TestAnswerRefusesInvalidAnswerAndKeepsAskOpen(t *testing.T) {
 	}()
 	<-f.timers.got
 	open := f.thread(t, "assistant")[0]
-	if _, err := f.svc.Answer("assistant", open.ID, Answer{Values: []string{"a"}}); !errors.Is(err, ErrInvalid) {
+	if _, err := f.svc.Answer("assistant", open.ID, Answer{Values: []string{"a"}}, OriginOperator); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("below min: %v", err)
 	}
 	if m, _ := f.store.Message(open.ID); m.State != StateOpen {
@@ -240,7 +240,7 @@ func TestResumeReturnsTypedAnswer(t *testing.T) {
 	if !first.Pending {
 		t.Fatalf("first = %+v", first)
 	}
-	if _, err := f.svc.Answer("assistant", first.MessageID, Answer{Values: []string{"b"}, Text: ""}); err != nil {
+	if _, err := f.svc.Answer("assistant", first.MessageID, Answer{Values: []string{"b"}, Text: ""}, OriginOperator); err != nil {
 		t.Fatal(err)
 	}
 	r, err := f.svc.Ask(context.Background(), AskRequest{Caller: "assistant", MessageID: first.MessageID})

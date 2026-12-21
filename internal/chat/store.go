@@ -726,3 +726,19 @@ func (s *Store) RemoveCapture(messageID string) (bool, error) {
 	}
 	return n == 1, nil
 }
+
+// CloseAnswered records reason on an answered permission message that has
+// none yet, leaving it answered. It reports false, without error, when id is
+// not such a message — it was already closed.
+func (s *Store) CloseAnswered(id, reason string) (bool, error) {
+	res, err := s.db.Exec(`UPDATE messages SET closed_reason = ? WHERE id = ? AND kind = ? AND state = ? AND closed_reason = ''`,
+		reason, id, KindPermission, StateAnswered)
+	if err != nil {
+		return false, fmt.Errorf("closing chat message: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("closing chat message: %w", err)
+	}
+	return n == 1, nil
+}

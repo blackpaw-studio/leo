@@ -20,6 +20,8 @@ var (
 	ErrInvalid      = errors.New("invalid chat request")
 	ErrUnknownAgent = errors.New("unknown agent")
 	ErrConflict     = errors.New("message already settled")
+	// ErrForbidden: the route the request arrived on may not do this.
+	ErrForbidden = errors.New("not allowed on this route")
 	// ErrClosed: the daemon is shutting chat down.
 	ErrClosed = errors.New("chat is shutting down")
 )

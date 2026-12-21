@@ -1,9 +1,12 @@
 package chat
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCanonicalToolInput(t *testing.T) {
@@ -157,4 +160,111 @@ func TestOfferDeniedAction_UnansweredCardExpiresAfterTheGrantWindow(t *testing.T
 	if got := len(openDeniedCards(t, f, "assistant")); got != 1 {
 		t.Fatalf("%d cards after re-denial, want 1", got)
 	}
+}
+
+func approve() Answer { return Answer{Values: []string{"allow"}} }
+
+// offerCard posts a denied-action card and returns it.
+func offerCard(t *testing.T, f *harnessFixture, agent, tool, input string) Message {
+	t.Helper()
+	f.svc.OnHook(agent, deniedEvent(tool, input, "reason"))
+	cards := openDeniedCards(t, f, agent)
+	if len(cards) == 0 {
+		t.Fatal("no card was posted")
+	}
+	return cards[len(cards)-1]
+}
+
+func TestAnswerDeniedAction_ApproveGrantsAndInjects(t *testing.T) {
+	f := newFixture(t)
+	card := offerCard(t, f, "assistant", "Bash", `{"command":"git push origin main","description":"push"}`)
+
+	got, err := f.svc.Answer("assistant", card.ID, approve(), OriginOperator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != StateAnswered {
+		t.Fatalf("card state = %s", got.State)
+	}
+	f.svc.Flush()
+	const want = `[Leo Chat] Approved: Bash {"command":"git push origin main"}. Run it again now, exactly as written.`
+	if prompts := f.deliver.delivered(); len(prompts) != 1 || prompts[0] != want {
+		t.Fatalf("delivered %q, want exactly %q", prompts, want)
+	}
+	if !f.svc.denied.hasGrant(deniedKey("assistant", "Bash", `{"command":"git push origin main"}`)) {
+		t.Fatal("approving made no grant")
+	}
+	if n := f.svc.denied.grantCount(); n != 1 {
+		t.Fatalf("%d grants, want 1", n)
+	}
+}
+
+func TestAnswerDeniedAction_DenyNoGrant(t *testing.T) {
+	f := newFixture(t)
+	card := offerCard(t, f, "assistant", "Bash", `{"command":"rm -rf build"}`)
+
+	if _, err := f.svc.Answer("assistant", card.ID, Answer{Values: []string{"deny"}}, OriginOperator); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.Flush()
+	const want = `[Leo Chat] Denied: Bash {"command":"rm -rf build"}.`
+	if prompts := f.deliver.delivered(); len(prompts) != 1 || prompts[0] != want {
+		t.Fatalf("delivered %q, want exactly %q", prompts, want)
+	}
+	if n := f.svc.denied.grantCount(); n != 0 {
+		t.Fatalf("deny made %d grants", n)
+	}
+}
+
+func TestAnswerDeniedAction_SocketOriginForbidden(t *testing.T) {
+	f := newFixture(t)
+	card := offerCard(t, f, "assistant", "Bash", `{"command":"git push origin main"}`)
+
+	_, err := f.svc.Answer("assistant", card.ID, approve(), OriginSocket)
+	if !errors.Is(err, ErrForbidden) {
+		t.Fatalf("err = %v, want ErrForbidden", err)
+	}
+	if _, err := f.svc.Answer("assistant", card.ID, Answer{Values: []string{"deny"}}, OriginSocket); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("deny over the socket: err = %v, want ErrForbidden", err)
+	}
+	f.svc.Flush()
+	stored, _ := f.store.Message(card.ID)
+	if stored.State != StateOpen {
+		t.Fatalf("card state = %s, want it left open", stored.State)
+	}
+	if n := f.svc.denied.grantCount(); n != 0 || len(f.deliver.delivered()) != 0 {
+		t.Fatalf("a refused answer left %d grants and %d turns", n, len(f.deliver.delivered()))
+	}
+	// The operator route still works afterwards.
+	if _, err := f.svc.Answer("assistant", card.ID, approve(), OriginOperator); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAnswerDeniedAction_OrdinaryPermissionCardsAcceptSocketAnswers(t *testing.T) {
+	f := newFixture(t)
+	done := make(chan Decision, 1)
+	go func() {
+		done <- f.svc.RequestPermission(context.Background(), "assistant", permissionPayload("Bash", "ls"), PermissionWaits{Permission: time.Minute, Question: time.Minute})
+	}()
+	card := f.pub.waitMessage(t)
+	if _, err := f.svc.Answer("assistant", card.ID, approve(), OriginSocket); err != nil {
+		t.Fatal(err)
+	}
+	if d := <-done; d.Behavior != "allow" {
+		t.Fatalf("decision = %+v", d)
+	}
+}
+
+func (d *deniedActions) hasGrant(key string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, ok := d.grants[key]
+	return ok
+}
+
+func (d *deniedActions) grantCount() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.grants)
 }

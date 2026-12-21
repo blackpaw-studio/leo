@@ -497,7 +497,7 @@ func TestChatToolsDuringAPersistentRunCarryItsTaskAndRun(t *testing.T) {
 	go func() {
 		<-f.timers.got
 		open, _ := f.store.OpenMessages("assistant", KindAsk, StateOpen)
-		_, _ = f.svc.Answer("assistant", open[0].ID, Answer{Values: []string{"y"}})
+		_, _ = f.svc.Answer("assistant", open[0].ID, Answer{Values: []string{"y"}}, OriginOperator)
 	}()
 	res, err := f.svc.Ask(context.Background(), AskRequest{Caller: "assistant", Question: "Publish?", Options: []Option{{Value: "y"}}, Wait: 30 * time.Minute})
 	if err != nil || len(res.Values) != 1 || res.Values[0] != "y" {
@@ -608,17 +608,17 @@ func TestAskReturnsTheChosenOption(t *testing.T) {
 	if open.Kind != KindAsk || open.State != StateOpen {
 		t.Fatalf("ask message = %+v", open)
 	}
-	if _, err := f.svc.Answer("assistant", open.ID, Answer{Values: []string{"maybe"}}); !errors.Is(err, ErrInvalid) {
+	if _, err := f.svc.Answer("assistant", open.ID, Answer{Values: []string{"maybe"}}, OriginOperator); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("a value outside the options must be refused: %v", err)
 	}
-	if _, err := f.svc.Answer("assistant", open.ID, Answer{Values: []string{"y"}}); err != nil {
+	if _, err := f.svc.Answer("assistant", open.ID, Answer{Values: []string{"y"}}, OriginOperator); err != nil {
 		t.Fatal(err)
 	}
 	got := <-done
 	if got.err != nil || len(got.r.Values) != 1 || got.r.Values[0] != "y" || got.r.Labels[0] != "Yes" || got.r.TimedOut {
 		t.Fatalf("ask result = %+v", got)
 	}
-	if _, err := f.svc.Answer("assistant", open.ID, Answer{Values: []string{"n"}}); !errors.Is(err, ErrConflict) {
+	if _, err := f.svc.Answer("assistant", open.ID, Answer{Values: []string{"n"}}, OriginOperator); !errors.Is(err, ErrConflict) {
 		t.Fatalf("second answer err = %v", err)
 	}
 }
@@ -681,7 +681,7 @@ func TestPermissionAnsweredFromChat(t *testing.T) {
 	if m.Input == nil || m.Input.Type != InputButtons || len(m.Input.Options) != 2 || m.Input.Options[0].Value != "allow" || m.Input.Options[1].Value != "deny" {
 		t.Fatalf("permission input = %+v, want allow and deny buttons", m.Input)
 	}
-	if _, err := f.svc.Answer("assistant", m.ID, Answer{Values: []string{"allow"}}); err != nil {
+	if _, err := f.svc.Answer("assistant", m.ID, Answer{Values: []string{"allow"}}, OriginOperator); err != nil {
 		t.Fatal(err)
 	}
 	if got := <-done; got.Behavior != "allow" || got.UpdatedInput != nil {
@@ -969,7 +969,7 @@ func TestAskOutlastsOneCallAndResumes(t *testing.T) {
 	if !first.Pending || first.TimedOut || first.MessageID != open.ID || open.State != StateOpen {
 		t.Fatalf("first call = %+v, message %s", first, open.State)
 	}
-	if _, err := f.svc.Answer("assistant", open.ID, Answer{Values: []string{"y"}}); err != nil {
+	if _, err := f.svc.Answer("assistant", open.ID, Answer{Values: []string{"y"}}, OriginOperator); err != nil {
 		t.Fatal(err)
 	}
 	r, err := f.svc.Ask(context.Background(), AskRequest{Caller: "assistant", MessageID: open.ID, Wait: 30 * time.Minute})
@@ -1144,7 +1144,7 @@ func lateAnswerPrompt(ask Message) string {
 func TestLateAnswerIsDeliveredOnce(t *testing.T) {
 	f := newFixture(t)
 	ask := pendingAsk(t, f, "assistant")
-	if _, err := f.svc.Answer("assistant", ask.ID, Answer{Values: []string{"y"}}); err != nil {
+	if _, err := f.svc.Answer("assistant", ask.ID, Answer{Values: []string{"y"}}, OriginOperator); err != nil {
 		t.Fatal(err)
 	}
 	f.svc.Flush()
@@ -1219,7 +1219,7 @@ func blockOn(t *testing.T, f *harnessFixture, n int) (Message, func() []AskResul
 func TestAnswerWhileACallWaitsIsAlsoDeliveredAsADuplicate(t *testing.T) {
 	f := newFixture(t)
 	ask, collect := blockOn(t, f, 1)
-	if _, err := f.svc.Answer("assistant", ask.ID, Answer{Values: []string{"y"}}); err != nil {
+	if _, err := f.svc.Answer("assistant", ask.ID, Answer{Values: []string{"y"}}, OriginOperator); err != nil {
 		t.Fatal(err)
 	}
 	if r := collect()[0]; len(r.Values) != 1 || r.Values[0] != "y" {
@@ -1247,7 +1247,7 @@ func TestAnswerWhileACallWaitsIsAlsoDeliveredAsADuplicate(t *testing.T) {
 func TestAnswerWithSeveralCallsBlockedDeliversOnce(t *testing.T) {
 	f := newFixture(t)
 	ask, collect := blockOn(t, f, 3)
-	if _, err := f.svc.Answer("assistant", ask.ID, Answer{Values: []string{"y"}}); err != nil {
+	if _, err := f.svc.Answer("assistant", ask.ID, Answer{Values: []string{"y"}}, OriginOperator); err != nil {
 		t.Fatal(err)
 	}
 	for _, r := range collect() {
@@ -1265,7 +1265,7 @@ func TestAnswerWithSeveralCallsBlockedDeliversOnce(t *testing.T) {
 func TestLateAnswerKeepsItsCaptureAndHasNoDuplicateNote(t *testing.T) {
 	f := newFixture(t)
 	ask := pendingAsk(t, f, "assistant")
-	if _, err := f.svc.Answer("assistant", ask.ID, Answer{Values: []string{"y"}}); err != nil {
+	if _, err := f.svc.Answer("assistant", ask.ID, Answer{Values: []string{"y"}}, OriginOperator); err != nil {
 		t.Fatal(err)
 	}
 	f.svc.Flush()
@@ -1289,7 +1289,7 @@ func TestAnswerAfterTheCallerLeftIsDeliveredOnce(t *testing.T) {
 		<-f.timers.got
 		open, _ := f.store.OpenMessages("assistant", KindAsk, StateOpen)
 		cancel()
-		if _, err := f.svc.Answer("assistant", open[0].ID, Answer{Values: []string{"y"}}); err != nil {
+		if _, err := f.svc.Answer("assistant", open[0].ID, Answer{Values: []string{"y"}}, OriginOperator); err != nil {
 			t.Fatal(err)
 		}
 		if r := <-done; !r.Pending {
@@ -1306,7 +1306,7 @@ func TestLateAnswerWakesASuspendedAgent(t *testing.T) {
 	f := newFixture(t)
 	ask := pendingAsk(t, f, "assistant")
 	f.deliver.stopped["assistant"] = true
-	if _, err := f.svc.Answer("assistant", ask.ID, Answer{Values: []string{"y"}}); err != nil {
+	if _, err := f.svc.Answer("assistant", ask.ID, Answer{Values: []string{"y"}}, OriginOperator); err != nil {
 		t.Fatal(err)
 	}
 	f.svc.Flush()
@@ -1339,7 +1339,7 @@ func TestLateAnswerToATaskRunAskIsNotDelivered(t *testing.T) {
 		t.Fatalf("call = %+v", r)
 	}
 	open := f.thread(t, "web")[0]
-	if _, err := f.svc.Answer("web", open.ID, Answer{Values: []string{"y"}}); err != nil {
+	if _, err := f.svc.Answer("web", open.ID, Answer{Values: []string{"y"}}, OriginOperator); err != nil {
 		t.Fatal(err)
 	}
 	f.svc.Flush()
@@ -1399,7 +1399,7 @@ func TestRestartKeepsADeadlineFreeAskOpen(t *testing.T) {
 	if got, _ := f.store.Message(ask.ID); got.State != StateOpen {
 		t.Fatalf("ask after restart = %s", got.State)
 	}
-	if _, err := f.svc.Answer("assistant", ask.ID, Answer{Values: []string{"y"}}); err != nil {
+	if _, err := f.svc.Answer("assistant", ask.ID, Answer{Values: []string{"y"}}, OriginOperator); err != nil {
 		t.Fatal(err)
 	}
 	f.svc.Flush()
@@ -1444,7 +1444,7 @@ func TestRestartRearmsTheRemainingDeadline(t *testing.T) {
 func TestResumeAfterRestartReturnsTheStoredAnswerOrPending(t *testing.T) {
 	f := newFixture(t)
 	answered := abandonedAsk(t, f, 0)
-	if _, err := f.svc.Answer("assistant", answered.ID, Answer{Values: []string{"y"}}); err != nil {
+	if _, err := f.svc.Answer("assistant", answered.ID, Answer{Values: []string{"y"}}, OriginOperator); err != nil {
 		t.Fatal(err)
 	}
 	open := abandonedAsk(t, f, 0)
@@ -1485,7 +1485,7 @@ func TestWithdrawClosesTheCallersAsk(t *testing.T) {
 	if u, ok := updateOf(f, open.ID); !ok || u.Message.ClosedReason != ClosedWithdrawn || u.Change != ChangeState {
 		t.Fatalf("update event = %+v, %v", u, ok)
 	}
-	if _, err := f.svc.Answer("assistant", open.ID, Answer{Values: []string{"y"}}); !errors.Is(err, ErrConflict) {
+	if _, err := f.svc.Answer("assistant", open.ID, Answer{Values: []string{"y"}}, OriginOperator); !errors.Is(err, ErrConflict) {
 		t.Fatalf("answering a withdrawn ask: %v", err)
 	}
 	f.svc.Flush()
@@ -1509,7 +1509,7 @@ func TestWithdrawRefusesAnotherAgentsAsk(t *testing.T) {
 func TestWithdrawOfASettledAskConflicts(t *testing.T) {
 	f := newFixture(t)
 	ask := abandonedAsk(t, f, 0)
-	if _, err := f.svc.Answer("assistant", ask.ID, Answer{Values: []string{"y"}}); err != nil {
+	if _, err := f.svc.Answer("assistant", ask.ID, Answer{Values: []string{"y"}}, OriginOperator); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.svc.WithdrawAsk(context.Background(), WithdrawRequest{Caller: "assistant", MessageID: ask.ID}); !errors.Is(err, ErrConflict) {
@@ -1591,7 +1591,7 @@ func TestAskNoWaitReturnsPendingAndDeliversTheLateAnswer(t *testing.T) {
 	if open.State != StateOpen || !open.Deadline.IsZero() {
 		t.Fatalf("ask = %s, deadline %v", open.State, open.Deadline)
 	}
-	if _, err := f.svc.Answer("assistant", open.ID, Answer{Values: []string{"y"}}); err != nil {
+	if _, err := f.svc.Answer("assistant", open.ID, Answer{Values: []string{"y"}}, OriginOperator); err != nil {
 		t.Fatal(err)
 	}
 	f.svc.Flush()
