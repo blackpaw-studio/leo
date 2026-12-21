@@ -598,6 +598,7 @@ func New(configPath string, processes ProcessStateProvider, scheduler SchedulerP
 	stop = opts.Startup.Step("web.New: setupChat")
 	s.setupChat(opts.Chat)
 	stop()
+	s.endChatLaunchesWithTheirTokens()
 
 	s.sessions = newSessionStore(sessionTTL)
 	s.parseTemplates()

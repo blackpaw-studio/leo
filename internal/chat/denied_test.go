@@ -24,7 +24,6 @@ func TestCanonicalToolInput(t *testing.T) {
 	same := []struct{ name, a, b string }{
 		{"key order", `{"command":"ls","timeout":5}`, `{"timeout":5,"command":"ls"}`},
 		{"whitespace between tokens", `{"command":"ls"}`, "{ \"command\" :\n \"ls\" }"},
-		{"number format", `{"timeout":5}`, `{"timeout":5.0}`},
 		{"unescaped html", `{"command":"a<b&c"}`, `{"command":"a\u003cb\u0026c"}`},
 	}
 	for _, c := range same {
@@ -38,6 +37,7 @@ func TestCanonicalToolInput(t *testing.T) {
 		{"different args", "Bash", `{"command":"git push origin main"}`, "Bash", `{"command":"git push origin dev"}`},
 		{"sandbox flag is part of the key", "Bash", `{"command":"ls"}`, "Bash", `{"command":"ls","dangerouslyDisableSandbox":true}`},
 		{"background flag is part of the key", "Bash", `{"command":"ls"}`, "Bash", `{"command":"ls","run_in_background":true}`},
+		{"number literals are matched as written", "Bash", `{"command":"ls","timeout":5}`, "Bash", `{"command":"ls","timeout":5.0}`},
 		{"timeout is part of the key", "Bash", `{"command":"ls"}`, "Bash", `{"command":"ls","timeout":9}`},
 		{"description is kept for other tools", "Write", `{"file_path":"/a","description":"x"}`, "Write", `{"file_path":"/a","description":"y"}`},
 	}
@@ -63,8 +63,15 @@ func TestCanonicalToolInput_RejectsNonObjects(t *testing.T) {
 	}
 }
 
+// launchOf is the launch identity the tests give agent: one per agent.
+func launchOf(agent string) string { return "launch-" + agent }
+
+func deniedEventAs(agent, tool, input, reason string) HookEvent {
+	return HookEvent{Event: "PermissionDenied", ToolName: tool, ToolInput: json.RawMessage(input), Reason: reason, Launch: launchOf(agent)}
+}
+
 func deniedEvent(tool, input, reason string) HookEvent {
-	return HookEvent{Event: "PermissionDenied", ToolName: tool, ToolInput: json.RawMessage(input), Reason: reason}
+	return deniedEventAs("assistant", tool, input, reason)
 }
 
 func openDeniedCards(t *testing.T, f *harnessFixture, agent string) []Message {
@@ -105,7 +112,7 @@ func TestOfferDeniedAction_PostsOnceWhileOpen(t *testing.T) {
 	}
 
 	// Another agent, or other input, is a different action: its own card.
-	f.svc.OnHook("web", ev)
+	f.svc.OnHook("web", deniedEventAs("web", "Bash", `{"command":"git push origin main","description":"push"}`, "x"))
 	f.svc.OnHook("assistant", deniedEvent("Bash", `{"command":"git push origin dev"}`, "x"))
 	if got := len(openDeniedCards(t, f, "assistant")); got != 2 {
 		t.Fatalf("assistant has %d open cards, want 2", got)
@@ -169,7 +176,7 @@ func approve() Answer { return Answer{Values: []string{"allow"}} }
 // offerCard posts a denied-action card and returns it.
 func offerCard(t *testing.T, f *harnessFixture, agent, tool, input string) Message {
 	t.Helper()
-	f.svc.OnHook(agent, deniedEvent(tool, input, "reason"))
+	f.svc.OnHook(agent, deniedEventAs(agent, tool, input, "reason"))
 	cards := openDeniedCards(t, f, agent)
 	if len(cards) == 0 {
 		t.Fatal("no card was posted")
@@ -193,7 +200,7 @@ func TestAnswerDeniedAction_ApproveGrantsAndInjects(t *testing.T) {
 	if prompts := f.deliver.delivered(); len(prompts) != 1 || prompts[0] != want {
 		t.Fatalf("delivered %q, want exactly %q", prompts, want)
 	}
-	if !f.svc.denied.hasGrant(deniedKey("assistant", "Bash", `{"command":"git push origin main"}`)) {
+	if !f.svc.denied.hasGrant(deniedKey(launchOf("assistant"), "Bash", `{"command":"git push origin main"}`)) {
 		t.Fatal("approving made no grant")
 	}
 	if n := f.svc.denied.grantCount(); n != 1 {
@@ -258,13 +265,6 @@ func TestAnswerDeniedAction_OrdinaryPermissionCardsAcceptSocketAnswers(t *testin
 	}
 }
 
-func (d *deniedActions) hasGrant(key string) bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	_, ok := d.grants[key]
-	return ok
-}
-
 func (d *deniedActions) grantCount() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -288,10 +288,10 @@ func TestConsumeGrant_ExactlyOnce(t *testing.T) {
 
 	// The retry may differ in key order and description; it is the same action.
 	retry := json.RawMessage(`{"description":"retrying","command":"git push origin main"}`)
-	if !f.svc.ConsumeDeniedGrant("assistant", "Bash", retry) {
+	if !f.svc.ConsumeDeniedGrant(launchOf("assistant"), "Bash", retry) {
 		t.Fatal("the exact action was not allowed")
 	}
-	if f.svc.ConsumeDeniedGrant("assistant", "Bash", retry) {
+	if f.svc.ConsumeDeniedGrant(launchOf("assistant"), "Bash", retry) {
 		t.Fatal("a grant allowed the action twice")
 	}
 	card, _ := f.store.Message(id)
@@ -314,11 +314,11 @@ func TestConsumeGrant_NearMissRefused(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)
 			approvedGrant(t, f, "assistant", "Bash", `{"command":"git push origin main"}`)
-			if f.svc.ConsumeDeniedGrant(c.agent, c.tool, json.RawMessage(c.input)) {
+			if f.svc.ConsumeDeniedGrant(launchOf(c.agent), c.tool, json.RawMessage(c.input)) {
 				t.Fatal("a near miss was allowed")
 			}
 			// A refused near miss spends nothing: the exact action still passes.
-			if !f.svc.ConsumeDeniedGrant("assistant", "Bash", json.RawMessage(`{"command":"git push origin main"}`)) {
+			if !f.svc.ConsumeDeniedGrant(launchOf("assistant"), "Bash", json.RawMessage(`{"command":"git push origin main"}`)) {
 				t.Fatal("a near miss consumed the grant")
 			}
 		})
@@ -330,7 +330,7 @@ func TestConsumeGrant_Expired(t *testing.T) {
 	id := approvedGrant(t, f, "assistant", "Bash", `{"command":"ls"}`)
 	f.clock.Advance(DeniedActionTTL + time.Nanosecond)
 
-	if f.svc.ConsumeDeniedGrant("assistant", "Bash", json.RawMessage(`{"command":"ls"}`)) {
+	if f.svc.ConsumeDeniedGrant(launchOf("assistant"), "Bash", json.RawMessage(`{"command":"ls"}`)) {
 		t.Fatal("an expired grant allowed the action")
 	}
 	card, _ := f.store.Message(id)
@@ -343,7 +343,7 @@ func TestConsumeGrant_StillValidJustBeforeExpiry(t *testing.T) {
 	f := newFixture(t)
 	approvedGrant(t, f, "assistant", "Bash", `{"command":"ls"}`)
 	f.clock.Advance(DeniedActionTTL - time.Nanosecond)
-	if !f.svc.ConsumeDeniedGrant("assistant", "Bash", json.RawMessage(`{"command":"ls"}`)) {
+	if !f.svc.ConsumeDeniedGrant(launchOf("assistant"), "Bash", json.RawMessage(`{"command":"ls"}`)) {
 		t.Fatal("a grant inside its window was refused")
 	}
 }
@@ -377,7 +377,7 @@ func TestConsumeGrant_RaceOneWinner(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			if f.svc.ConsumeDeniedGrant("assistant", "Bash", json.RawMessage(`{"command":"ls"}`)) {
+			if f.svc.ConsumeDeniedGrant(launchOf("assistant"), "Bash", json.RawMessage(`{"command":"ls"}`)) {
 				atomic.AddInt32(&wins, 1)
 			}
 		}()
@@ -394,7 +394,7 @@ func TestConsumeGrant_ConfigOffRefuses(t *testing.T) {
 	approvedGrant(t, f, "assistant", "Bash", `{"command":"ls"}`)
 	off := false
 	f.cfg.Chat.ApproveDeniedActions = &off
-	if f.svc.ConsumeDeniedGrant("assistant", "Bash", json.RawMessage(`{"command":"ls"}`)) {
+	if f.svc.ConsumeDeniedGrant(launchOf("assistant"), "Bash", json.RawMessage(`{"command":"ls"}`)) {
 		t.Fatal("a grant was honoured with approve_denied_actions off")
 	}
 }
@@ -415,7 +415,128 @@ func TestRecover_ExpiresOpenDeniedCards(t *testing.T) {
 	if card, _ := f.store.Message(approved); card.State != StateAnswered || card.ClosedReason != ClosedExpired {
 		t.Fatalf("approved card = %s/%s, want answered/expired", card.State, card.ClosedReason)
 	}
-	if f.svc.ConsumeDeniedGrant("assistant", "Bash", json.RawMessage(`{"command":"pwd"}`)) {
+	if f.svc.ConsumeDeniedGrant(launchOf("assistant"), "Bash", json.RawMessage(`{"command":"pwd"}`)) {
 		t.Fatal("a grant survived a restart")
+	}
+}
+
+func TestCanonicalToolInput_HugeExponentStaysCheap(t *testing.T) {
+	const in = `{"command":"ls","timeout":1e1000000}`
+	start := time.Now()
+	got, err := CanonicalToolInput("Bash", json.RawMessage(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) > len(in) {
+		t.Fatalf("canonical form is %d bytes for a %d byte input", len(got), len(in))
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("took %s: the literal must not be expanded", d)
+	}
+}
+
+func TestCanonicalToolInput_RefusesOversizeInput(t *testing.T) {
+	big := `{"command":"` + strings.Repeat("x", MaxToolInputBytes) + `"}`
+	if got, err := CanonicalToolInput("Bash", json.RawMessage(big)); err == nil {
+		t.Fatalf("a %d byte input was accepted (%d byte key)", len(big), len(got))
+	}
+	atCap := `{"command":"` + strings.Repeat("x", MaxToolInputBytes-len(`{"command":""}`)) + `"}`
+	if _, err := CanonicalToolInput("Bash", json.RawMessage(atCap)); err != nil {
+		t.Fatalf("an input of exactly the cap was refused: %v", err)
+	}
+}
+
+// P1-1: a grant belongs to one launch, not to the name the agent has now.
+func TestConsumeGrant_BoundToTheLaunchNotTheName(t *testing.T) {
+	f := newFixture(t)
+	approvedGrant(t, f, "assistant", "Bash", `{"command":"git push origin main"}`)
+	in := json.RawMessage(`{"command":"git push origin main"}`)
+
+	// Another launch (the attacker, renamed to the victim's old name, or a
+	// relaunch of the same agent) presents the identical call.
+	if f.svc.ConsumeDeniedGrant("some-other-launch", "Bash", in) {
+		t.Fatal("another launch consumed the grant")
+	}
+	if !f.svc.ConsumeDeniedGrant(launchOf("assistant"), "Bash", in) {
+		t.Fatal("a refused launch consumed the victim's grant")
+	}
+}
+
+func TestOfferDeniedAction_NoLaunchNoCard(t *testing.T) {
+	f := newFixture(t)
+	ev := deniedEvent("Bash", `{"command":"ls"}`, "r")
+	ev.Launch = ""
+	f.svc.OnHook("assistant", ev)
+	if got := len(openDeniedCards(t, f, "assistant")); got != 0 {
+		t.Fatalf("%d cards for a denial that names no launch", got)
+	}
+}
+
+func TestEndLaunch_DropsItsGrantsAndClosesItsCards(t *testing.T) {
+	f := newFixture(t)
+	open := offerCard(t, f, "assistant", "Bash", `{"command":"ls"}`)
+	approved := approvedGrant(t, f, "assistant", "Bash", `{"command":"pwd"}`)
+	other := approvedGrant(t, f, "web", "Bash", `{"command":"pwd"}`)
+
+	f.svc.EndLaunch(launchOf("assistant"))
+
+	if f.svc.ConsumeDeniedGrant(launchOf("assistant"), "Bash", json.RawMessage(`{"command":"pwd"}`)) {
+		t.Fatal("an ended launch's grant survived")
+	}
+	if c, _ := f.store.Message(open.ID); c.State != StateExpired {
+		t.Fatalf("open card = %s, want expired", c.State)
+	}
+	if c, _ := f.store.Message(approved); c.ClosedReason != ClosedExpired {
+		t.Fatalf("approved card closed_reason = %q, want expired", c.ClosedReason)
+	}
+	if c, _ := f.store.Message(other); c.ClosedReason != "" {
+		t.Fatalf("another launch's card was closed: %q", c.ClosedReason)
+	}
+	if !f.svc.ConsumeDeniedGrant(launchOf("web"), "Bash", json.RawMessage(`{"command":"pwd"}`)) {
+		t.Fatal("ending one launch dropped another's grant")
+	}
+}
+
+// P1-2: a live approval is not left behind by a later Deny.
+func TestOfferDeniedAction_NoNewCardWhileAGrantIsLive(t *testing.T) {
+	f := newFixture(t)
+	approvedGrant(t, f, "assistant", "Bash", `{"command":"git push origin main"}`)
+	f.svc.OnHook("assistant", deniedEvent("Bash", `{"command":"git push origin main"}`, "again"))
+	if got := len(openDeniedCards(t, f, "assistant")); got != 0 {
+		t.Fatalf("%d cards posted while an approval is live", got)
+	}
+	// Once the grant is spent the same denial is offered afresh.
+	if !f.svc.ConsumeDeniedGrant(launchOf("assistant"), "Bash", json.RawMessage(`{"command":"git push origin main"}`)) {
+		t.Fatal("the grant was not usable")
+	}
+	f.svc.OnHook("assistant", deniedEvent("Bash", `{"command":"git push origin main"}`, "again"))
+	if got := len(openDeniedCards(t, f, "assistant")); got != 1 {
+		t.Fatalf("%d cards after the grant was spent, want 1", got)
+	}
+}
+
+func TestAnswerDeniedAction_DenyRevokesAnOutstandingGrant(t *testing.T) {
+	f := newFixture(t)
+	first := approvedGrant(t, f, "assistant", "Bash", `{"command":"git push origin main"}`)
+	// A second card for the same action that raced the approval.
+	second, err := f.svc.insert(Message{
+		Agent: "assistant", Direction: DirectionOut, Kind: KindPermission, State: StateOpen, Text: "x",
+		Input: &deniedInput,
+		Permission: &Permission{
+			Tool: "Bash", Summary: `{"command":"git push origin main"}`, Denied: true,
+			input: json.RawMessage(`{"command":"git push origin main"}`), launch: launchOf("assistant"),
+		},
+	}, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Answer("assistant", second.ID, Answer{Values: []string{"deny"}}, OriginOperator); err != nil {
+		t.Fatal(err)
+	}
+	if f.svc.ConsumeDeniedGrant(launchOf("assistant"), "Bash", json.RawMessage(`{"command":"git push origin main"}`)) {
+		t.Fatal("the first approval stayed usable after the operator denied the same action")
+	}
+	if c, _ := f.store.Message(first); c.ClosedReason != ClosedRevoked {
+		t.Fatalf("revoked card closed_reason = %q, want %q", c.ClosedReason, ClosedRevoked)
 	}
 }

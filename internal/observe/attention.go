@@ -113,9 +113,12 @@ type AttentionStore struct {
 	// tokens maps each live launch's attention token to its agent's current
 	// name. Hooks address an agent only through its token, so a rename
 	// follows the agent and a stopped launch's late hooks go nowhere.
-	tokens    map[string]string
-	publisher Publisher
-	activity  ActivityProvider
+	tokens map[string]string
+	// tokenRetired, if set, is told of each token that stops routing, outside
+	// mu (see SetTokenRetiredHook).
+	tokenRetired func(token string)
+	publisher    Publisher
+	activity     ActivityProvider
 
 	// bridge counts each bridged agent's running children by bridge key,
 	// kept whether or not the agent is tracked yet. held marks a finished
@@ -630,9 +633,11 @@ func (s *AttentionStore) Remove(agent string) {
 	delete(s.ats, agent)
 	delete(s.pending, agent)
 	delete(s.lastToken, agent)
-	s.unregisterAgentLocked(agent)
+	retired := s.unregisterAgentLocked(agent)
 	s.markDirtyLocked()
+	fn := s.tokenRetired
 	s.mu.Unlock()
+	s.notifyRetired(fn, retired)
 }
 
 // RegisterToken routes hooks carrying token to agent. An empty token is
@@ -650,14 +655,44 @@ func (s *AttentionStore) RegisterToken(token, agent string) {
 	s.mu.Unlock()
 }
 
+// SetTokenRetiredHook has fn called, after the store's lock is released, with
+// each token that stops routing: a launch that ended or was replaced, or an
+// agent that was stopped or removed. A rename retires nothing. It is how
+// state keyed to one launch (Leo Chat's approved denied actions) learns the
+// launch is over.
+func (s *AttentionStore) SetTokenRetiredHook(fn func(token string)) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.tokenRetired = fn
+	s.mu.Unlock()
+}
+
+// notifyRetired tells the hook of tokens, which must already be out of the
+// token map. The caller holds no lock.
+func (s *AttentionStore) notifyRetired(fn func(string), tokens []string) {
+	if fn == nil {
+		return
+	}
+	for _, t := range tokens {
+		fn(t)
+	}
+}
+
 // UnregisterToken stops routing token, leaving the agent's other tokens.
 func (s *AttentionStore) UnregisterToken(token string) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
+	_, was := s.tokens[token]
 	delete(s.tokens, token)
+	fn := s.tokenRetired
 	s.mu.Unlock()
+	if was {
+		s.notifyRetired(fn, []string{token})
+	}
 }
 
 // UnregisterAgent stops routing every token of agent and unbinds its
@@ -667,17 +702,22 @@ func (s *AttentionStore) UnregisterAgent(agent string) {
 		return
 	}
 	s.mu.Lock()
-	s.unregisterAgentLocked(agent)
+	retired := s.unregisterAgentLocked(agent)
 	s.bridge.unbind(agent)
+	fn := s.tokenRetired
 	s.mu.Unlock()
+	s.notifyRetired(fn, retired)
 }
 
-func (s *AttentionStore) unregisterAgentLocked(agent string) {
+// unregisterAgentLocked drops every token of agent and returns them.
+func (s *AttentionStore) unregisterAgentLocked(agent string) (retired []string) {
 	for token, name := range s.tokens {
 		if name == agent {
 			delete(s.tokens, token)
+			retired = append(retired, token)
 		}
 	}
+	return retired
 }
 
 // AgentForToken returns the agent token currently routes to.

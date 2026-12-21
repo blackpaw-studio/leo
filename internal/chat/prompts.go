@@ -279,6 +279,10 @@ type HookEvent struct {
 	// reason, and the subagent that made the call (empty for the agent itself).
 	Reason  string `json:"reason"`
 	AgentID string `json:"agent_id"`
+	// Launch identifies the launch the hook came from (LaunchID of its
+	// attention token), set by the daemon, never read from the payload. A
+	// denial with none is not offered.
+	Launch string `json:"-"`
 }
 
 // OnHook applies one of agent's turn hooks: a Stop resolves pending

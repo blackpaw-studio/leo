@@ -581,3 +581,29 @@ func TestAgentWithoutContentDropsConversationTextAndNeverMutates(t *testing.T) {
 		t.Fatal("redaction mutated the original agent")
 	}
 }
+
+func TestAttentionTokenRetiredHookFiresForEveryWayATokenEnds(t *testing.T) {
+	var retired []string
+	s := NewAttentionStore(nil)
+	s.SetTokenRetiredHook(func(token string) { retired = append(retired, token) })
+
+	s.RegisterToken("t1", "a")
+	s.RegisterToken("t2", "a")
+	s.RegisterToken("t3", "b")
+	s.RegisterToken("t4", "c")
+	s.UnregisterToken("t1")
+	s.UnregisterToken("nope") // never registered: nothing retired
+	s.UnregisterAgent("a")    // t2
+	s.Remove("b")             // t3
+	s.Move("c", "d")          // a rename retires nothing
+
+	want := map[string]bool{"t1": true, "t2": true, "t3": true}
+	if len(retired) != len(want) {
+		t.Fatalf("retired %v, want %v", retired, want)
+	}
+	for _, tok := range retired {
+		if !want[tok] {
+			t.Fatalf("retired %v, want %v", retired, want)
+		}
+	}
+}

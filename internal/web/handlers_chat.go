@@ -670,7 +670,7 @@ func (s *Server) agentPermission(ctx context.Context, token string, payload json
 
 // chatHook hands an agent hook to Leo Chat (auto-capture, terminal-answered
 // permission prompts).
-func (s *Server) chatHook(name string, raw json.RawMessage) {
+func (s *Server) chatHook(name, token string, raw json.RawMessage) {
 	if s.chat == nil {
 		return
 	}
@@ -678,6 +678,9 @@ func (s *Server) chatHook(name string, raw json.RawMessage) {
 	if err := json.Unmarshal(raw, &ev); err != nil {
 		return
 	}
+	// The launch comes from the token the hook authenticated with, never from
+	// the payload.
+	ev.Launch = chat.LaunchID(token)
 	s.chat.OnHook(name, ev)
 }
 
@@ -711,6 +714,18 @@ func (s *Server) handleAPIAgentPreapprove(w http.ResponseWriter, r *http.Request
 		deny()
 		return
 	}
-	allow := s.chat.ConsumeDeniedGrant(name, p.ToolName, p.ToolInput)
+	allow := s.chat.ConsumeDeniedGrant(chat.LaunchID(req.Token), p.ToolName, p.ToolInput)
 	writeJSON(w, http.StatusOK, apiResponse{OK: true, Data: map[string]bool{"allow": allow}})
+}
+
+// endChatLaunchesWithTheirTokens has Leo Chat retire a launch's approved
+// denied actions when its attention token stops routing (the launch ended,
+// was replaced, or its agent was stopped), so a grant never outlives the
+// launch it was made for.
+func (s *Server) endChatLaunchesWithTheirTokens() {
+	if s.chat == nil || s.attention == nil {
+		return
+	}
+	svc := s.chat
+	s.attention.SetTokenRetiredHook(func(token string) { svc.EndLaunch(chat.LaunchID(token)) })
 }

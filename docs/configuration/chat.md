@@ -274,7 +274,8 @@ a card for it instead and lets you approve that exact call.
    `run_in_background` and `timeout` show too). A second denial of the same
    agent, tool and input while the card is open posts no second card. An
    unanswered card expires after 30 minutes. An input too large to show whole
-   is never offered.
+   is never offered (the cap is 64 KiB, and numbers are matched as written: `5`
+   and `5.0` are different calls).
 2. **Approve.** Leo records a one-shot grant for that agent, tool and canonical
    input, then delivers `[Leo Chat] Approved: <tool> <input>. Run it again now,
    exactly as written.` as a user turn.
@@ -289,8 +290,15 @@ a card for it instead and lets you approve that exact call.
    no grant is made.
 
 An approved card stays `answered` and gains `closed_reason`: `used` once the
-grant is spent, `expired` when 30 minutes pass first or the daemon restarts
-(grants live in memory only).
+grant is spent, `expired` when 30 minutes pass first, the daemon restarts
+(grants live in memory only) or the agent launch it was made for ends, and
+`revoked` when you later deny the same action. While a grant is live, a repeat
+denial of the same call posts no new card: the retry just runs.
+
+A card and its grant belong to one *launch* of the agent (the per-launch
+attention token its hooks carry), not to its name. Renaming agents cannot move
+a grant to another agent, and a relaunched agent does not inherit the old
+launch's grants.
 
 **Security.** A `PreToolUse` allow bypasses the classifier, `hard_deny`
 included, so the grant is narrow: exact, one-shot, 30 minutes, one agent.
