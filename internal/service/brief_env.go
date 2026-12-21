@@ -27,3 +27,15 @@ func (sv *Supervisor) storedBrief(name string) *brief.Brief {
 	}
 	return agentstore.BriefOf(sv.homePath, name)
 }
+
+// approveDeniedActions is chat.approve_denied_actions in leo.yaml right now
+// (default on), read at each launch: it decides whether the agent gets the
+// hook that can allow an approved call. An unreadable config reads as off, so
+// the allow hook is never installed on a guess.
+func (sv *Supervisor) approveDeniedActions() bool {
+	if sv.configPath == "" {
+		return false
+	}
+	cfg, err := config.Load(sv.configPath)
+	return err == nil && cfg.ChatApproveDeniedActions()
+}

@@ -17,6 +17,11 @@ import (
 // that block on the operator.
 const attentionNotificationMatcher = "permission_prompt|elicitation_dialog"
 
+// preapproveHookTimeout bounds the PreToolUse preapprove hook, in seconds. It
+// runs ahead of every tool call; `leo dispatch preapprove` fails closed inside
+// its own 2s deadline, so this is only a backstop.
+const preapproveHookTimeout = 3
+
 // attentionPreToolMatcher limits the PreToolUse hook to shell commands.
 const attentionPreToolMatcher = "Bash"
 
@@ -63,6 +68,20 @@ var attentionReportEvents = []string{
 // context`, derived the same way) add the delegation section as
 // additionalContext, and again only when the roster changed.
 func (c Claude) AttentionHooks(reportCmd []string) ([]string, error) {
+	return c.AttentionHooksWith(reportCmd, AttentionOptions{})
+}
+
+// AttentionOptions are the optional parts of AttentionHooks.
+type AttentionOptions struct {
+	// PreapproveDenied adds a synchronous PreToolUse group (`<leo> dispatch
+	// preapprove`, derived from the report command) that asks the daemon
+	// whether the operator approved this exact call after auto mode denied
+	// it. It allows only on a one-shot grant and prints nothing otherwise.
+	PreapproveDenied bool
+}
+
+// AttentionHooksWith is AttentionHooks with opts.
+func (c Claude) AttentionHooksWith(reportCmd []string, opts AttentionOptions) ([]string, error) {
 	turn, err := c.TurnHooks(reportCmd)
 	if err != nil {
 		return nil, err
@@ -94,6 +113,11 @@ func (c Claude) AttentionHooks(reportCmd []string) ([]string, error) {
 			"type": "command", "command": derived("permission"),
 			"timeout": int((AgentPermissionWait + permissionHookGrace).Seconds()),
 		}}})
+		if opts.PreapproveDenied {
+			groups["PreToolUse"] = append(groups["PreToolUse"].([]any), map[string]any{"hooks": []any{map[string]any{
+				"type": "command", "command": derived("preapprove"), "timeout": preapproveHookTimeout,
+			}}})
+		}
 		contextHook := map[string]any{"type": "command", "command": derived("context"), "timeout": contextHookTimeout}
 		groups["SessionStart"] = []any{map[string]any{
 			"matcher": contextSessionStartMatcher,
@@ -110,7 +134,7 @@ func (c Claude) AttentionHooks(reportCmd []string) ([]string, error) {
 
 // attentionLaunch backs the driver's harness.AttentionHooker capability.
 func attentionLaunch(h harness.SessionHandle, args, reportCmd []string) ([]string, error) {
-	hooks, err := (Claude{}).AttentionHooks(reportCmd)
+	hooks, err := (Claude{}).AttentionHooksWith(reportCmd, AttentionOptions{PreapproveDenied: h.ApproveDeniedActions})
 	if err != nil {
 		return nil, err
 	}

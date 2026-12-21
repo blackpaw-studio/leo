@@ -371,3 +371,61 @@ func TestSpillTightensPreexistingSettingsDir(t *testing.T) {
 		t.Fatalf("settings dir mode = %v (err %v), want 0700", info.Mode().Perm(), err)
 	}
 }
+
+func TestAttentionHooks_PreapproveGroup(t *testing.T) {
+	report := []string{"/opt/leo", "dispatch", "report"}
+	asyncBash := hookGroup{Matcher: "Bash", Commands: []hookCommand{{Command: "/opt/leo dispatch report", Async: true}}}
+
+	on, err := (Claude{}).AttentionHooksWith(report, AttentionOptions{PreapproveDenied: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A sync group for every tool (no matcher), bounded to 3s: it runs ahead
+	// of every tool call, and the async Bash group is left as it was.
+	want := []hookGroup{asyncBash, {Commands: []hookCommand{{Command: "/opt/leo dispatch preapprove", Timeout: 3}}}}
+	if got := decodeHooks(t, on)["PreToolUse"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("PreToolUse with the flag on =\n%#v\nwant\n%#v", got, want)
+	}
+
+	for name, opts := range map[string]AttentionOptions{"flag off": {}} {
+		off, err := (Claude{}).AttentionHooksWith(report, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := decodeHooks(t, off)["PreToolUse"]; !reflect.DeepEqual(got, []hookGroup{asyncBash}) {
+			t.Fatalf("%s: PreToolUse = %#v, want only the async Bash group", name, got)
+		}
+	}
+
+	// Without a report command to derive it from, nothing is invented.
+	custom, err := (Claude{}).AttentionHooksWith([]string{"/opt/leo", "custom"}, AttentionOptions{PreapproveDenied: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range decodeHooks(t, custom)["PreToolUse"] {
+		for _, c := range g.Commands {
+			if strings.Contains(c.Command, "preapprove") {
+				t.Fatalf("a preapprove hook was derived from %q", c.Command)
+			}
+		}
+	}
+}
+
+func TestAttentionLaunchInstallsPreapproveOnlyWhenTheHandleAsks(t *testing.T) {
+	report := []string{"/opt/leo", "dispatch", "report"}
+	for _, on := range []bool{false, true} {
+		got, supported, err := attentionHooker(t).AttentionLaunch(harness.SessionHandle{ApproveDeniedActions: on}, nil, report)
+		if err != nil || !supported {
+			t.Fatalf("AttentionLaunch err=%v supported=%v", err, supported)
+		}
+		has := false
+		for _, g := range decodeHooks(t, got)["PreToolUse"] {
+			for _, c := range g.Commands {
+				has = has || strings.HasSuffix(c.Command, "dispatch preapprove")
+			}
+		}
+		if has != on {
+			t.Fatalf("handle flag %v: preapprove installed = %v", on, has)
+		}
+	}
+}
