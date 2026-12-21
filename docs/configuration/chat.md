@@ -322,6 +322,15 @@ the token in its Keychain, and sends it as the Bearer header. The code is the
 credential and is rate-limited as on TCP. Revoke with `leo devices revoke <id>`;
 the token stops working on the next request.
 
+**Threat model.** All of this stops an agent from approving its own denial by
+accident or in passing. It does not stop an agent that deliberately sets out to
+do it. Agents run as your OS user, so an agent with a shell can read the
+operator token from `~/.leo`, or run `leo pair` and redeem the code, and then
+answer its own card. Closing that gap would need operator credentials agents
+can't read, for example agents running as a separate OS user. The classifier
+denial is the guard; the chat card is a convenience for lifting it, not an
+isolation boundary.
+
 **Switch.** `chat.approve_denied_actions` (default `true`). Off posts no cards
 and honours no grants. The `PreToolUse` hook is installed when an agent
 launches, and only with the switch on, so after changing it relaunch the

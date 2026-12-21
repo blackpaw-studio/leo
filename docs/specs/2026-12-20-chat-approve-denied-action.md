@@ -91,3 +91,8 @@ sends it on the socket.
   the socket (locally or SSH-forwarded). If it isn't, the minimal change that makes it usable is
   in scope.
 - #380 is not merged until the Mac side ships.
+- Threat model (Evan, 2026-12-20): this protects against an agent approving its own denial by
+  accident or casually. It does not protect against a deliberately malicious same-user agent,
+  which can read the operator token from `~/.leo`, or run `leo pair` and redeem the code. This
+  is accepted and documented in `chat.md`. The Mac app may run `leo pair --json` itself, locally
+  and over its SSH connection.
