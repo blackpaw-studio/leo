@@ -680,3 +680,37 @@ func (s *Server) chatHook(name string, raw json.RawMessage) {
 	}
 	s.chat.OnHook(name, ev)
 }
+
+// handleAPIAgentPreapprove answers Claude's PreToolUse hook for a supervised
+// agent (`leo dispatch preapprove`): may this call run without the auto-mode
+// classifier, because the operator approved exactly it in Leo Chat? The
+// answer is {allow: true} only when a live one-shot grant matches the agent,
+// tool and input exactly, and the grant is spent by asking. Every other case
+// — unknown token, foreign session, chat off, a bad body — is {allow: false},
+// never an error status the hook would have to interpret.
+//
+// POST /api/agent/preapprove {token, payload}
+func (s *Server) handleAPIAgentPreapprove(w http.ResponseWriter, r *http.Request) {
+	deny := func() { writeJSON(w, http.StatusOK, apiResponse{OK: true, Data: map[string]bool{"allow": false}}) }
+	r.Body = http.MaxBytesReader(w, r.Body, maxHookPayloadBytes)
+	var req struct {
+		Token   string          `json:"token"`
+		Payload json.RawMessage `json:"payload"`
+	}
+	if err := decodeDispatchJSON(r, &req); err != nil || len(req.Payload) == 0 {
+		deny()
+		return
+	}
+	var p agentHookPayload
+	if json.Unmarshal(req.Payload, &p) != nil || p.ToolName == "" || s.chat == nil || s.attention == nil {
+		deny()
+		return
+	}
+	name, known := s.attention.AgentForToken(req.Token)
+	if !known || !s.adoptHookSession(name, req.Token, p.SessionID) {
+		deny()
+		return
+	}
+	allow := s.chat.ConsumeDeniedGrant(name, p.ToolName, p.ToolInput)
+	writeJSON(w, http.StatusOK, apiResponse{OK: true, Data: map[string]bool{"allow": allow}})
+}

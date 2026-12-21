@@ -734,6 +734,7 @@ func New(configPath string, processes ProcessStateProvider, scheduler SchedulerP
 	apiMux.HandleFunc("POST /api/agent/brief/offered", s.handleAPIAgentBriefOffered)
 	apiMux.HandleFunc("POST /api/agent/context", s.handleAPIAgentContext)
 	apiMux.HandleFunc("POST /api/agent/permission", s.handleAPIPermission)
+	apiMux.HandleFunc("POST /api/agent/preapprove", s.handleAPIAgentPreapprove)
 	apiMux.HandleFunc("POST /api/agent/{name}/chat/post", s.handleAgentChatPost)
 	apiMux.HandleFunc("POST /api/agent/{name}/chat/ask", s.handleAgentChatAsk)
 	apiMux.HandleFunc("POST /api/agent/{name}/chat/ask/withdraw", s.handleAgentChatAskWithdraw)
