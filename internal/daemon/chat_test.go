@@ -63,3 +63,25 @@ func TestSocketTaskFailureRouteDelegatesToTheWebServer(t *testing.T) {
 		t.Fatalf("status = %d, delegated %q", w.Code, got)
 	}
 }
+
+// A socket-only client (the Mac app) pairs through the socket: the route is
+// delegated to the web server like the chat routes.
+func TestSocketPairRouteDelegatesToTheWebServer(t *testing.T) {
+	s := New(filepath.Join(t.TempDir(), "d.sock"), "", nil)
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest("POST", pairSocketPath, nil))
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("before the web server: status = %d", w.Code)
+	}
+
+	var got string
+	s.setChat(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Method + " " + r.URL.Path
+		w.WriteHeader(http.StatusTeapot)
+	}))
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest("POST", pairSocketPath, nil))
+	if w.Code != http.StatusTeapot || got != "POST /api/v1/pair" {
+		t.Fatalf("status = %d, delegated %q", w.Code, got)
+	}
+}

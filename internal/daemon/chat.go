@@ -23,6 +23,11 @@ const (
 // the same paths as the TCP API. The 0600 socket is the auth.
 const clientToolsSocketPath = "/api/v1/client-tools"
 
+// pairSocketPath is where the socket serves device pairing, so a client that
+// reaches the daemon only through the socket (the Mac app, locally or over an
+// SSH -L forward) can redeem a `leo pair` code for its device token.
+const pairSocketPath = "/api/v1/pair"
+
 // chatTaskFailurePath is the CLI-only route a `leo run` process reports a
 // failed oneshot task run to. It is served on the socket alone.
 const chatTaskFailurePath = "/chat/task-failure"

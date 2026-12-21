@@ -304,9 +304,23 @@ launch's grants.
 included, so the grant is narrow: exact, one-shot, 30 minutes, one agent.
 Only an operator-authenticated answer creates one: answering a denied-action
 card on the daemon's unix socket (the route every local process of your user
-reaches, an agent included) is refused with `403`, as is an agent token. Over
-TCP it needs the operator token (or a paired device's). A client that only
-speaks to the socket cannot approve these cards.
+reaches, an agent included) with no credentials is refused with `403`, as is an
+agent token. Over TCP it needs the operator token (or a paired device's).
+
+**Approving from the Mac app (socket).** The socket answer route also accepts
+`Authorization: Bearer <token>`, checked exactly as on TCP: the operator
+`api.token` or a paired device's token, which then counts as an operator
+answer. A Bearer header that does not validate (unknown, revoked, an agent
+token, malformed) gets `401`, never a quiet downgrade to an anonymous socket
+answer; with no header nothing changes. Only this route reads the header; the
+other socket routes keep trusting the socket. A client that reaches the daemon
+only through the socket (locally, or an SSH `-L` forward of a remote daemon's
+socket) pairs there too: the operator runs `leo pair --json` on the daemon's
+host and the client redeems the `pairing_code` at `POST /api/v1/pair` on the
+socket (`{"pairing_code", "device_name"}` → `{"device_id", "token"}`), keeps
+the token in its Keychain, and sends it as the Bearer header. The code is the
+credential and is rate-limited as on TCP. Revoke with `leo devices revoke <id>`;
+the token stops working on the next request.
 
 **Switch.** `chat.approve_denied_actions` (default `true`). Off posts no cards
 and honours no grants. The `PreToolUse` hook is installed when an agent

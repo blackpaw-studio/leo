@@ -175,15 +175,48 @@ func (d chatDeliverer) start(ctx context.Context, name, harnessName, prompt stri
 //
 // wrapAsks wraps GET <prefix>/asks, which the Needs-you inbox reads and so
 // also admits a trusted proxy's SSO identity on TCP.
-func (s *Server) registerChatRoutes(mux *http.ServeMux, prefix string, origin chat.AnswerOrigin, wrap, wrapAsks func(http.HandlerFunc) http.HandlerFunc) {
+//
+// originOf names who is answering a card; ok=false means it has already
+// written a refusal.
+func (s *Server) registerChatRoutes(mux *http.ServeMux, prefix string, originOf answerOriginFunc, wrap, wrapAsks func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("GET "+prefix+"/threads", wrap(s.handleChatThreads))
 	mux.HandleFunc("GET "+prefix+"/asks", wrapAsks(s.handleChatOpenAsks))
 	mux.HandleFunc("GET "+prefix+"/{seg}/{rest}", wrap(s.handleChatGet))
 	mux.HandleFunc("POST "+prefix+"/uploads", wrap(s.handleChatUpload))
 	mux.HandleFunc("POST "+prefix+"/{agent}/messages", wrap(s.handleChatSend))
-	mux.HandleFunc("POST "+prefix+"/{agent}/messages/{id}/answer", wrap(s.handleChatAnswer(origin)))
+	mux.HandleFunc("POST "+prefix+"/{agent}/messages/{id}/answer", wrap(s.handleChatAnswer(originOf)))
 	mux.HandleFunc("POST "+prefix+"/{agent}/messages/{id}/dismiss", wrap(s.handleChatDismiss))
 	mux.HandleFunc("POST "+prefix+"/{agent}/read", wrap(s.handleChatRead))
+}
+
+// answerOriginFunc classifies an answer request. It writes the refusal and
+// reports false when the request's credentials are bad.
+type answerOriginFunc func(w http.ResponseWriter, r *http.Request) (chat.AnswerOrigin, bool)
+
+// operatorAnswerOrigin is the TCP routes' origin: their middleware has
+// already authenticated the operator or a paired device.
+func operatorAnswerOrigin(http.ResponseWriter, *http.Request) (chat.AnswerOrigin, bool) {
+	return chat.OriginOperator, true
+}
+
+// socketAnswerOrigin classifies an answer arriving on the unix socket. With
+// no Authorization header it is a plain socket answer (OriginSocket, which
+// may not settle a denied-action card). A header must carry the same
+// credential the TCP routes accept — the operator api.token or a paired
+// device's token — and then counts as an operator answer; anything else is
+// 401, never a quiet downgrade to OriginSocket. Agents share the socket's
+// UID, so the socket alone cannot tell the operator from an agent; a token
+// held in the Mac app's Keychain can.
+func (s *Server) socketAnswerOrigin(w http.ResponseWriter, r *http.Request) (chat.AnswerOrigin, bool) {
+	header := r.Header.Get("Authorization")
+	if header == "" {
+		return chat.OriginSocket, true
+	}
+	if !s.isOperatorBearer(extractBearer(header)) {
+		writeJSON(w, http.StatusUnauthorized, apiResponse{Error: "invalid or revoked token"})
+		return 0, false
+	}
+	return chat.OriginOperator, true
 }
 
 // chatAPIPrefix is where the app routes live, on TCP and on the socket.
@@ -196,7 +229,11 @@ const chatAPIPrefix = "/api/v1/chat"
 func (s *Server) ChatHandler() http.Handler {
 	mux := http.NewServeMux()
 	noAuth := func(h http.HandlerFunc) http.HandlerFunc { return h }
-	s.registerChatRoutes(mux, chatAPIPrefix, chat.OriginSocket, noAuth, noAuth)
+	s.registerChatRoutes(mux, chatAPIPrefix, s.socketAnswerOrigin, noAuth, noAuth)
+	// Pairing is how a socket-only client (the Mac app, locally or through
+	// an SSH -L forward) gets the device token its answers carry. The code
+	// from `leo pair` is the credential, exactly as over TCP.
+	mux.HandleFunc("POST /api/v1/pair", s.handleAPIPair)
 	s.registerSeenRoutes(mux, noAuth)
 	mux.HandleFunc("POST /chat/task-failure", s.handleChatTaskFailure)
 	return mux
@@ -442,9 +479,13 @@ func (s *Server) serveChatAttachment(w http.ResponseWriter, r *http.Request, id 
 //
 // origin is the route the handler is mounted on: the socket's answers cannot
 // settle a denied-action card (403), the operator-authenticated TCP route's can.
-func (s *Server) handleChatAnswer(origin chat.AnswerOrigin) http.HandlerFunc {
+func (s *Server) handleChatAnswer(originOf answerOriginFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.chatAvailable(w) {
+			return
+		}
+		origin, ok := originOf(w, r)
+		if !ok {
 			return
 		}
 		var req chat.Answer

@@ -22,8 +22,10 @@ All notable user-visible changes to Leo are documented here.
   call (tool, whole input, the classifier's reason) with Approve / Deny.
   Approve lets that exact call run once within 30 minutes, through a new
   `PreToolUse` hook (`leo dispatch preapprove`) that fails closed. Only an
-  operator-authenticated answer over TCP can approve; the unix socket gets
-  `403`. `chat.approve_denied_actions` (default on) switches it; the hook is
+  operator-authenticated answer can approve: over TCP, or on the unix socket
+  with `Authorization: Bearer` set to a paired device's token or the operator
+  token (an invalid one is `401`; no header is `403`). `POST /api/v1/pair` is
+  now served on the socket too, so the Mac app can pair without TCP. `chat.approve_denied_actions` (default on) switches it; the hook is
   installed at agent launch, so relaunch agents after changing it. See
   [Denied actions](docs/configuration/chat.md#denied-actions).
 
