@@ -86,6 +86,8 @@ type storedMeta struct {
 	Tool    string          `json:"tool,omitempty"`
 	Summary string          `json:"summary,omitempty"`
 	Input   json.RawMessage `json:"input,omitempty"`
+	Denied  bool            `json:"denied,omitempty"`
+	Reason  string          `json:"reason,omitempty"`
 }
 
 // InsertMessage stores m.
@@ -143,7 +145,7 @@ func encodeExtras(m Message) (input, meta, answer string, err error) {
 		return "", "", "", err
 	}
 	if m.Permission != nil {
-		b, err := json.Marshal(storedMeta{Tool: m.Permission.Tool, Summary: m.Permission.Summary, Input: m.Permission.input})
+		b, err := json.Marshal(storedMeta{Tool: m.Permission.Tool, Summary: m.Permission.Summary, Input: m.Permission.input, Denied: m.Permission.Denied, Reason: m.Permission.Reason})
 		if err != nil {
 			return "", "", "", fmt.Errorf("encoding permission: %w", err)
 		}
@@ -204,7 +206,7 @@ func scanMessage(row interface{ Scan(...any) error }) (Message, error) {
 		if err := json.Unmarshal([]byte(meta), &sm); err != nil {
 			return Message{}, fmt.Errorf("decoding meta of %s: %w", m.ID, err)
 		}
-		m.Permission = &Permission{Tool: sm.Tool, Summary: sm.Summary, input: sm.Input}
+		m.Permission = &Permission{Tool: sm.Tool, Summary: sm.Summary, Denied: sm.Denied, Reason: sm.Reason, input: sm.Input}
 	}
 	return m, nil
 }

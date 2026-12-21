@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
+	"sync"
+	"time"
 )
 
 // bashTool is the tool whose input's description field is commentary, not
@@ -73,4 +75,143 @@ func normalizeNumbers(v any) any {
 		return x
 	}
 	return v
+}
+
+// DeniedActionTTL is how long a denied-action card waits to be answered, and
+// how long an approval stays valid once given.
+const DeniedActionTTL = 30 * time.Minute
+
+// maxDeniedReasonRunes caps the classifier's reason shown on a card.
+const maxDeniedReasonRunes = 1000
+
+// deniedInput is a denied-action card's answer control.
+var deniedInput = Input{Type: InputButtons, Options: []Option{{Value: "allow", Label: "Approve"}, {Value: "deny", Label: "Deny"}}}
+
+// deniedActions is the daemon's memory of denied actions: the cards still
+// open, and the one-shot grants that approving them made. Both live in
+// memory only: a restart drops every grant. The key is agent, tool and the
+// canonical input, so a grant never reaches another agent, tool or input.
+type deniedActions struct {
+	mu      sync.Mutex
+	pending map[string]string // key -> id of the card that is open for it
+	grants  map[string]deniedGrant
+}
+
+type deniedGrant struct {
+	cardID  string
+	expires time.Time
+}
+
+func newDeniedActions() *deniedActions {
+	return &deniedActions{pending: map[string]string{}, grants: map[string]deniedGrant{}}
+}
+
+// deniedKey is the identity of a denied action. The NUL separators cannot
+// occur in an agent name or tool name, so no two triples share a key.
+func deniedKey(agent, tool, canonical string) string {
+	return agent + "\x00" + tool + "\x00" + canonical
+}
+
+// OfferDeniedAction posts a card for a tool call the auto-mode classifier
+// denied, unless a card for the same agent, tool and input is already open.
+// The card shows the whole canonical input: what is approved is exactly what
+// a later call must match, so an input that cannot be shown whole is never
+// offered.
+func (s *Service) OfferDeniedAction(agent string, ev HookEvent) {
+	if !s.approveDeniedActions() || ev.ToolName == "" {
+		return
+	}
+	canonical, err := CanonicalToolInput(ev.ToolName, ev.ToolInput)
+	if err != nil {
+		s.opts.Logf("chat: not offering a denied %s of %s: %v", ev.ToolName, agent, err)
+		return
+	}
+	if len(canonical) > MaxTextBytes/2 {
+		s.opts.Logf("chat: not offering a denied %s of %s: input too large to show in full", ev.ToolName, agent)
+		return
+	}
+	key := deniedKey(agent, ev.ToolName, canonical)
+	s.offerMu.Lock()
+	defer s.offerMu.Unlock()
+	if s.denied.hasOpenCard(key, s.opts.Store) {
+		return
+	}
+	reason := clipRunes(strings.TrimSpace(ev.Reason), maxDeniedReasonRunes)
+	m, err := s.insert(Message{
+		Agent: agent, Direction: DirectionOut, Kind: KindPermission, State: StateOpen,
+		Text:       deniedCardText(ev, canonical, reason),
+		Input:      &deniedInput,
+		Permission: &Permission{Tool: ev.ToolName, Summary: canonical, Denied: true, Reason: reason, input: json.RawMessage(canonical)},
+	}, nil, nil, nil)
+	if err != nil {
+		s.opts.Logf("chat: storing the denied-action card for %s: %v", agent, err)
+		return
+	}
+	s.denied.setPending(key, m.ID)
+	s.publish(EventMessage, messageEvent(m))
+	s.expireCardAfter(m.ID, DeniedActionTTL)
+}
+
+func (s *Service) approveDeniedActions() bool {
+	if s.opts.Config == nil {
+		return false
+	}
+	cfg, err := s.opts.Config()
+	return err == nil && cfg.ChatApproveDeniedActions()
+}
+
+func deniedCardText(ev HookEvent, canonical, reason string) string {
+	var b strings.Builder
+	b.WriteString("Auto mode blocked " + ev.ToolName)
+	if ev.AgentID != "" {
+		b.WriteString(" (from a subagent)")
+	}
+	b.WriteString(": " + canonical)
+	if reason != "" {
+		b.WriteString("\nReason: " + reason)
+	}
+	return b.String()
+}
+
+// hasOpenCard reports whether the card recorded for key is still open. A
+// card settled some other way (expired, answered in the terminal) no longer
+// counts, so the denial is offered afresh.
+func (d *deniedActions) hasOpenCard(key string, store *Store) bool {
+	d.mu.Lock()
+	id, ok := d.pending[key]
+	d.mu.Unlock()
+	if !ok {
+		return false
+	}
+	m, err := store.Message(id)
+	return err == nil && m.State == StateOpen
+}
+
+func (d *deniedActions) setPending(key, cardID string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.pending[key] = cardID
+}
+
+// expireCardAfter expires card id if it is still open after ttl. It ends
+// early at shutdown, when Recover expires every open card of the next start.
+func (s *Service) expireCardAfter(id string, ttl time.Duration) {
+	timer := s.opts.After(ttl)
+	s.active.Add(1)
+	go func() {
+		defer s.active.Done()
+		select {
+		case <-timer:
+		case <-s.ctx.Done():
+			return
+		}
+		ok, err := s.opts.Store.Transition(id, []string{StateOpen}, StateExpired, nil)
+		if err != nil {
+			s.opts.Logf("chat: expiring %s: %v", id, err)
+			return
+		}
+		if ok {
+			s.publishUpdated(id, ChangeState)
+		}
+	}()
 }

@@ -44,6 +44,9 @@ const (
 	ClosedWithdrawn = "withdrawn"
 	ClosedAgentGone = "agent_gone"
 	ClosedDismissed = "dismissed"
+	// A denied-action card closes once its one-shot grant is spent or lapses.
+	ClosedUsed    = "used"
+	ClosedExpired = "expired"
 )
 
 // AnswerTerminal is the value of the answer recorded when a permission
@@ -61,6 +64,12 @@ type Option struct {
 type Permission struct {
 	Tool    string `json:"tool"`
 	Summary string `json:"summary"`
+	// Denied marks a card for an action the auto-mode classifier denied:
+	// Summary is then the canonical tool input in full, and Approve lets
+	// that exact action run once (see denied.go). Reason is the
+	// classifier's.
+	Denied bool   `json:"denied,omitempty"`
+	Reason string `json:"reason,omitempty"`
 	// input is the raw tool input, kept to match the PostToolUse that
 	// settles the prompt in the terminal; it is not sent to clients.
 	input json.RawMessage

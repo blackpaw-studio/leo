@@ -275,6 +275,10 @@ type HookEvent struct {
 	LastAssistantMessage string          `json:"last_assistant_message"`
 	ToolName             string          `json:"tool_name"`
 	ToolInput            json.RawMessage `json:"tool_input"`
+	// Reason and AgentID come with a PermissionDenied: the classifier's
+	// reason, and the subagent that made the call (empty for the agent itself).
+	Reason  string `json:"reason"`
+	AgentID string `json:"agent_id"`
 }
 
 // OnHook applies one of agent's turn hooks: a Stop resolves pending
@@ -293,6 +297,8 @@ func (s *Service) OnHook(agent string, ev HookEvent) {
 		s.resolveCaptures(agent, ev)
 	case "PostToolUse":
 		s.settlePermissionInTerminal(agent, ev)
+	case "PermissionDenied":
+		s.OfferDeniedAction(agent, ev)
 	}
 }
 

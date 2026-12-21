@@ -2,6 +2,7 @@ package chat
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -54,5 +55,106 @@ func TestCanonicalToolInput_RejectsNonObjects(t *testing.T) {
 		if got, err := CanonicalToolInput("Bash", json.RawMessage(in)); err == nil {
 			t.Errorf("CanonicalToolInput(%q) = %q, want error", in, got)
 		}
+	}
+}
+
+func deniedEvent(tool, input, reason string) HookEvent {
+	return HookEvent{Event: "PermissionDenied", ToolName: tool, ToolInput: json.RawMessage(input), Reason: reason}
+}
+
+func openDeniedCards(t *testing.T, f *harnessFixture, agent string) []Message {
+	t.Helper()
+	open, err := f.store.OpenMessages(agent, KindPermission, StateOpen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return open
+}
+
+func TestOfferDeniedAction_PostsOnceWhileOpen(t *testing.T) {
+	f := newFixture(t)
+	ev := deniedEvent("Bash", `{"command":"git push origin main","description":"push"}`, "Destructive or Unwanted Actions")
+
+	f.svc.OnHook("assistant", ev)
+	f.svc.OnHook("assistant", deniedEvent("Bash", `{"description":"again","command":"git push origin main"}`, "Destructive"))
+
+	cards := openDeniedCards(t, f, "assistant")
+	if len(cards) != 1 {
+		t.Fatalf("got %d open cards, want 1 (dedupe)", len(cards))
+	}
+	c := cards[0]
+	if c.Kind != KindPermission || c.Direction != DirectionOut || c.Input == nil || c.Input.Type != InputButtons {
+		t.Fatalf("card shape = %+v", c)
+	}
+	if c.Permission == nil || !c.Permission.Denied || c.Permission.Tool != "Bash" || c.Permission.Reason != "Destructive or Unwanted Actions" {
+		t.Fatalf("permission = %+v", c.Permission)
+	}
+	const wantInput = `{"command":"git push origin main"}`
+	if c.Permission.Summary != wantInput || string(c.Permission.input) != wantInput {
+		t.Fatalf("summary/input = %q / %q, want %s", c.Permission.Summary, c.Permission.input, wantInput)
+	}
+	for _, part := range []string{"Bash", wantInput, "Destructive or Unwanted Actions"} {
+		if !strings.Contains(c.Text, part) {
+			t.Errorf("card text %q lacks %q", c.Text, part)
+		}
+	}
+
+	// Another agent, or other input, is a different action: its own card.
+	f.svc.OnHook("web", ev)
+	f.svc.OnHook("assistant", deniedEvent("Bash", `{"command":"git push origin dev"}`, "x"))
+	if got := len(openDeniedCards(t, f, "assistant")); got != 2 {
+		t.Fatalf("assistant has %d open cards, want 2", got)
+	}
+	if got := len(openDeniedCards(t, f, "web")); got != 1 {
+		t.Fatalf("web has %d open cards, want 1", got)
+	}
+}
+
+func TestOfferDeniedAction_ShowsTheFullInput(t *testing.T) {
+	f := newFixture(t)
+	long := strings.Repeat("x", 2*maxPermissionSummaryRunes)
+	f.svc.OnHook("assistant", deniedEvent("Bash", `{"command":"echo `+long+`"}`, "r"))
+	cards := openDeniedCards(t, f, "assistant")
+	if len(cards) != 1 || !strings.Contains(cards[0].Text, long) || !strings.Contains(cards[0].Permission.Summary, long) {
+		t.Fatal("the card must carry the whole input, unclipped")
+	}
+}
+
+func TestOfferDeniedAction_RefusesWhatItCannotShowInFull(t *testing.T) {
+	f := newFixture(t)
+	huge := strings.Repeat("x", MaxTextBytes)
+	f.svc.OnHook("assistant", deniedEvent("Bash", `{"command":"`+huge+`"}`, "r"))
+	f.svc.OnHook("assistant", deniedEvent("Bash", `not json`, "r"))
+	f.svc.OnHook("assistant", deniedEvent("", `{"command":"ls"}`, "r"))
+	if got := len(openDeniedCards(t, f, "assistant")); got != 0 {
+		t.Fatalf("%d cards for inputs that cannot be shown whole", got)
+	}
+}
+
+func TestOfferDeniedAction_ConfigOffPostsNothing(t *testing.T) {
+	f := newFixture(t)
+	off := false
+	f.cfg.Chat.ApproveDeniedActions = &off
+	f.svc.OnHook("assistant", deniedEvent("Bash", `{"command":"ls"}`, "r"))
+	if got := len(openDeniedCards(t, f, "assistant")); got != 0 {
+		t.Fatalf("%d cards with approve_denied_actions off", got)
+	}
+}
+
+func TestOfferDeniedAction_UnansweredCardExpiresAfterTheGrantWindow(t *testing.T) {
+	f := newFixture(t)
+	f.svc.OnHook("assistant", deniedEvent("Bash", `{"command":"ls"}`, "r"))
+	if d := <-f.timers.got; d != DeniedActionTTL {
+		t.Fatalf("expiry timer = %s, want %s", d, DeniedActionTTL)
+	}
+	f.timers.fireLast()
+	f.pub.waitUpdate(t)
+	if got := len(openDeniedCards(t, f, "assistant")); got != 0 {
+		t.Fatalf("the unanswered card is still open")
+	}
+	// With the card closed, the same denial is offered afresh.
+	f.svc.OnHook("assistant", deniedEvent("Bash", `{"command":"ls"}`, "r"))
+	if got := len(openDeniedCards(t, f, "assistant")); got != 1 {
+		t.Fatalf("%d cards after re-denial, want 1", got)
 	}
 }
