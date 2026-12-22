@@ -600,6 +600,7 @@ func New(configPath string, processes ProcessStateProvider, scheduler SchedulerP
 	stop = opts.Startup.Step("web.New: setupChat")
 	s.setupChat(opts.Chat)
 	stop()
+	s.endChatLaunchesWithTheirTokens()
 
 	s.sessions = newSessionStore(sessionTTL)
 	s.parseTemplates()
@@ -736,6 +737,7 @@ func New(configPath string, processes ProcessStateProvider, scheduler SchedulerP
 	apiMux.HandleFunc("POST /api/agent/brief/offered", s.handleAPIAgentBriefOffered)
 	apiMux.HandleFunc("POST /api/agent/context", s.handleAPIAgentContext)
 	apiMux.HandleFunc("POST /api/agent/permission", s.handleAPIPermission)
+	apiMux.HandleFunc("POST /api/agent/preapprove", s.handleAPIAgentPreapprove)
 	apiMux.HandleFunc("POST /api/agent/{name}/chat/post", s.handleAgentChatPost)
 	apiMux.HandleFunc("POST /api/agent/{name}/chat/ask", s.handleAgentChatAsk)
 	apiMux.HandleFunc("POST /api/agent/{name}/chat/ask/withdraw", s.handleAgentChatAskWithdraw)
@@ -816,7 +818,7 @@ func New(configPath string, processes ProcessStateProvider, scheduler SchedulerP
 	// Leo Chat (docs/configuration/chat.md): the apps' routes, operator or
 	// paired-device token only — the agent token reaches its own thread
 	// through the /api/agent/{name}/chat tool routes instead.
-	s.registerChatRoutes(apiMux, chatAPIPrefix, s.requireOperatorToken, s.requireOperator)
+	s.registerChatRoutes(apiMux, chatAPIPrefix, operatorAnswerOrigin, s.requireOperatorToken, s.requireOperator)
 	// Cross-device agent read state for the apps' inbox: same tokens, and a
 	// trusted proxy's SSO identity as on /api/v1/state.
 	s.registerSeenRoutes(apiMux, s.requireOperator)

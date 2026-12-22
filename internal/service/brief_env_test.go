@@ -146,3 +146,23 @@ func TestSessionEnvArgsIgnoresSpecEnvSocketVar(t *testing.T) {
 		t.Errorf("env = %s, want leo's own socket as the only source", args)
 	}
 }
+
+func TestSupervisorReadsTheApproveDeniedSwitchFromConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "leo.yaml")
+	sv := &Supervisor{configPath: path}
+	if sv.approveDeniedActions() {
+		t.Error("no config must read as off: an unreadable config installs no allow hook")
+	}
+	for body, want := range map[string]bool{
+		"tasks: {}\n": true, // unset defaults to on
+		"chat:\n  approve_denied_actions: false\n": false,
+		"chat:\n  approve_denied_actions: true\n":  true,
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := sv.approveDeniedActions(); got != want {
+			t.Errorf("%q: got %v, want %v", body, got, want)
+		}
+	}
+}

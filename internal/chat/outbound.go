@@ -422,9 +422,28 @@ func (s *Service) resumeAsk(ctx context.Context, req AskRequest) (AskResult, err
 	return s.waitAsk(ctx, m.ID, wt, req.Wait, req.NoWait), nil
 }
 
+// AnswerOrigin is the route an answer arrived on, which decides what it may
+// settle.
+type AnswerOrigin int
+
+const (
+	// OriginSocket is the daemon's unix socket, authenticated only by the
+	// file's mode: any process of the same user reaches it, an agent's
+	// included.
+	OriginSocket AnswerOrigin = iota
+	// OriginOperator is an operator-authenticated request (the operator
+	// token, or a trusted proxy's SSO identity): the person themselves.
+	OriginOperator
+)
+
 // Answer settles an open ask or permission message from the apps. Its
 // text is trimmed before it is checked against the message's input.
-func (s *Service) Answer(agent, id string, answer Answer) (Message, error) {
+//
+// A denied-action card's Approve lets an action the classifier denied run, so
+// only an OriginOperator answer may settle one: anything else is ErrForbidden
+// and leaves the card open. Answering any other message needs no particular
+// origin.
+func (s *Service) Answer(agent, id string, answer Answer, origin AnswerOrigin) (Message, error) {
 	if err := s.enter(); err != nil {
 		return Message{}, err
 	}
@@ -432,6 +451,9 @@ func (s *Service) Answer(agent, id string, answer Answer) (Message, error) {
 	m, err := s.opts.Store.Message(id)
 	if err != nil || m.Agent != agent {
 		return Message{}, ErrNotFound
+	}
+	if isDeniedCard(m) && origin != OriginOperator {
+		return Message{}, ErrForbidden
 	}
 	answer = trimmedAnswer(answer)
 	if err := validAnswer(m, answer); err != nil {
@@ -453,9 +475,14 @@ func (s *Service) Answer(agent, id string, answer Answer) (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
-	// A blocked call returned the answer as a tool result, which the
-	// auto-mode classifier does not trust as the user's word: the answer is
-	// delivered as a user turn too, marked so the agent does not act twice.
+	if isDeniedCard(stored) {
+		s.settleDeniedCard(stored, len(answer.Values) == 1 && answer.Values[0] == "allow")
+		return stored, nil
+	}
+	// A blocked call returned the answer as a tool result, and a call that
+	// gave up waiting still wants it: the answer is delivered as a turn too,
+	// marked so the agent does not act twice. Neither unlocks an action auto
+	// mode denied (see denied.go).
 	s.deliverAnswer(stored, blocked > 0)
 	return stored, nil
 }

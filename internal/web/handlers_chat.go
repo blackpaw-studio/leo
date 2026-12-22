@@ -175,15 +175,48 @@ func (d chatDeliverer) start(ctx context.Context, name, harnessName, prompt stri
 //
 // wrapAsks wraps GET <prefix>/asks, which the Needs-you inbox reads and so
 // also admits a trusted proxy's SSO identity on TCP.
-func (s *Server) registerChatRoutes(mux *http.ServeMux, prefix string, wrap, wrapAsks func(http.HandlerFunc) http.HandlerFunc) {
+//
+// originOf names who is answering a card; ok=false means it has already
+// written a refusal.
+func (s *Server) registerChatRoutes(mux *http.ServeMux, prefix string, originOf answerOriginFunc, wrap, wrapAsks func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("GET "+prefix+"/threads", wrap(s.handleChatThreads))
 	mux.HandleFunc("GET "+prefix+"/asks", wrapAsks(s.handleChatOpenAsks))
 	mux.HandleFunc("GET "+prefix+"/{seg}/{rest}", wrap(s.handleChatGet))
 	mux.HandleFunc("POST "+prefix+"/uploads", wrap(s.handleChatUpload))
 	mux.HandleFunc("POST "+prefix+"/{agent}/messages", wrap(s.handleChatSend))
-	mux.HandleFunc("POST "+prefix+"/{agent}/messages/{id}/answer", wrap(s.handleChatAnswer))
+	mux.HandleFunc("POST "+prefix+"/{agent}/messages/{id}/answer", wrap(s.handleChatAnswer(originOf)))
 	mux.HandleFunc("POST "+prefix+"/{agent}/messages/{id}/dismiss", wrap(s.handleChatDismiss))
 	mux.HandleFunc("POST "+prefix+"/{agent}/read", wrap(s.handleChatRead))
+}
+
+// answerOriginFunc classifies an answer request. It writes the refusal and
+// reports false when the request's credentials are bad.
+type answerOriginFunc func(w http.ResponseWriter, r *http.Request) (chat.AnswerOrigin, bool)
+
+// operatorAnswerOrigin is the TCP routes' origin: their middleware has
+// already authenticated the operator or a paired device.
+func operatorAnswerOrigin(http.ResponseWriter, *http.Request) (chat.AnswerOrigin, bool) {
+	return chat.OriginOperator, true
+}
+
+// socketAnswerOrigin classifies an answer arriving on the unix socket. With
+// no Authorization header it is a plain socket answer (OriginSocket, which
+// may not settle a denied-action card). A header must carry the same
+// credential the TCP routes accept — the operator api.token or a paired
+// device's token — and then counts as an operator answer; anything else is
+// 401, never a quiet downgrade to OriginSocket. Agents share the socket's
+// UID, so the socket alone cannot tell the operator from an agent; a token
+// held in the Mac app's Keychain can.
+func (s *Server) socketAnswerOrigin(w http.ResponseWriter, r *http.Request) (chat.AnswerOrigin, bool) {
+	header := r.Header.Get("Authorization")
+	if header == "" {
+		return chat.OriginSocket, true
+	}
+	if !s.isOperatorBearer(extractBearer(header)) {
+		writeJSON(w, http.StatusUnauthorized, apiResponse{Error: "invalid or revoked token"})
+		return 0, false
+	}
+	return chat.OriginOperator, true
 }
 
 // chatAPIPrefix is where the app routes live, on TCP and on the socket.
@@ -196,7 +229,11 @@ const chatAPIPrefix = "/api/v1/chat"
 func (s *Server) ChatHandler() http.Handler {
 	mux := http.NewServeMux()
 	noAuth := func(h http.HandlerFunc) http.HandlerFunc { return h }
-	s.registerChatRoutes(mux, chatAPIPrefix, noAuth, noAuth)
+	s.registerChatRoutes(mux, chatAPIPrefix, s.socketAnswerOrigin, noAuth, noAuth)
+	// Pairing is how a socket-only client (the Mac app, locally or through
+	// an SSH -L forward) gets the device token its answers carry. The code
+	// from `leo pair` is the credential, exactly as over TCP.
+	mux.HandleFunc("POST /api/v1/pair", s.handleAPIPair)
 	s.registerSeenRoutes(mux, noAuth)
 	mux.HandleFunc("POST /chat/task-failure", s.handleChatTaskFailure)
 	return mux
@@ -247,6 +284,8 @@ func writeChatError(w http.ResponseWriter, err error) {
 		status = http.StatusNotFound
 	case errors.Is(err, chat.ErrConflict):
 		status = http.StatusConflict
+	case errors.Is(err, chat.ErrForbidden):
+		status = http.StatusForbidden
 	case errors.Is(err, chat.ErrTooLarge):
 		status = http.StatusRequestEntityTooLarge
 	case errors.Is(err, chat.ErrClosed):
@@ -437,20 +476,29 @@ func (s *Server) serveChatAttachment(w http.ResponseWriter, r *http.Request, id 
 }
 
 // POST /api/v1/chat/{agent}/messages/{id}/answer {values, text}
-func (s *Server) handleChatAnswer(w http.ResponseWriter, r *http.Request) {
-	if !s.chatAvailable(w) {
-		return
+//
+// origin is the route the handler is mounted on: the socket's answers cannot
+// settle a denied-action card (403), the operator-authenticated TCP route's can.
+func (s *Server) handleChatAnswer(originOf answerOriginFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.chatAvailable(w) {
+			return
+		}
+		origin, ok := originOf(w, r)
+		if !ok {
+			return
+		}
+		var req chat.Answer
+		if !decodeChatJSON(w, r, &req) {
+			return
+		}
+		m, err := s.chat.Answer(r.PathValue("agent"), r.PathValue("id"), req, origin)
+		if err != nil {
+			writeChatError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, apiResponse{OK: true, Data: m})
 	}
-	var req chat.Answer
-	if !decodeChatJSON(w, r, &req) {
-		return
-	}
-	m, err := s.chat.Answer(r.PathValue("agent"), r.PathValue("id"), req)
-	if err != nil {
-		writeChatError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, apiResponse{OK: true, Data: m})
 }
 
 // POST /api/v1/chat/{agent}/messages/{id}/dismiss — closes an open questions
@@ -663,7 +711,7 @@ func (s *Server) agentPermission(ctx context.Context, token string, payload json
 
 // chatHook hands an agent hook to Leo Chat (auto-capture, terminal-answered
 // permission prompts).
-func (s *Server) chatHook(name string, raw json.RawMessage) {
+func (s *Server) chatHook(name, token string, raw json.RawMessage) {
 	if s.chat == nil {
 		return
 	}
@@ -671,5 +719,54 @@ func (s *Server) chatHook(name string, raw json.RawMessage) {
 	if err := json.Unmarshal(raw, &ev); err != nil {
 		return
 	}
+	// The launch comes from the token the hook authenticated with, never from
+	// the payload.
+	ev.Launch = chat.LaunchID(token)
 	s.chat.OnHook(name, ev)
+}
+
+// handleAPIAgentPreapprove answers Claude's PreToolUse hook for a supervised
+// agent (`leo dispatch preapprove`): may this call run without the auto-mode
+// classifier, because the operator approved exactly it in Leo Chat? The
+// answer is {allow: true} only when a live one-shot grant matches the agent,
+// tool and input exactly, and the grant is spent by asking. Every other case
+// — unknown token, foreign session, chat off, a bad body — is {allow: false},
+// never an error status the hook would have to interpret.
+//
+// POST /api/agent/preapprove {token, payload}
+func (s *Server) handleAPIAgentPreapprove(w http.ResponseWriter, r *http.Request) {
+	deny := func() { writeJSON(w, http.StatusOK, apiResponse{OK: true, Data: map[string]bool{"allow": false}}) }
+	r.Body = http.MaxBytesReader(w, r.Body, maxHookPayloadBytes)
+	var req struct {
+		Token   string          `json:"token"`
+		Payload json.RawMessage `json:"payload"`
+	}
+	if err := decodeDispatchJSON(r, &req); err != nil || len(req.Payload) == 0 {
+		deny()
+		return
+	}
+	var p agentHookPayload
+	if json.Unmarshal(req.Payload, &p) != nil || p.ToolName == "" || s.chat == nil || s.attention == nil {
+		deny()
+		return
+	}
+	name, known := s.attention.AgentForToken(req.Token)
+	if !known || !s.adoptHookSession(name, req.Token, p.SessionID) {
+		deny()
+		return
+	}
+	allow := s.chat.ConsumeDeniedGrant(chat.LaunchID(req.Token), p.ToolName, p.ToolInput)
+	writeJSON(w, http.StatusOK, apiResponse{OK: true, Data: map[string]bool{"allow": allow}})
+}
+
+// endChatLaunchesWithTheirTokens has Leo Chat retire a launch's approved
+// denied actions when its attention token stops routing (the launch ended,
+// was replaced, or its agent was stopped), so a grant never outlives the
+// launch it was made for.
+func (s *Server) endChatLaunchesWithTheirTokens() {
+	if s.chat == nil || s.attention == nil {
+		return
+	}
+	svc := s.chat
+	s.attention.SetTokenRetiredHook(func(token string) { svc.EndLaunch(chat.LaunchID(token)) })
 }

@@ -24,6 +24,10 @@ type SessionHandle struct {
 	TmuxPath      string            // tmux binary the daemon resolved; empty means locate one
 	OpeningPrompt string            // delivered by Start for drivers that can't put it in argv
 	IDs           SessionIDStore
+	// ApproveDeniedActions asks the harness to install the hook that lets an
+	// action the operator approved in Leo Chat run once (claude only; see
+	// chat.approve_denied_actions). Read at launch.
+	ApproveDeniedActions bool
 }
 
 // AttachSpec says how a caller attaches to a live session: every harness

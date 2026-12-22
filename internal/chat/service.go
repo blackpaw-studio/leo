@@ -20,6 +20,8 @@ var (
 	ErrInvalid      = errors.New("invalid chat request")
 	ErrUnknownAgent = errors.New("unknown agent")
 	ErrConflict     = errors.New("message already settled")
+	// ErrForbidden: the route the request arrived on may not do this.
+	ErrForbidden = errors.New("not allowed on this route")
 	// ErrClosed: the daemon is shutting chat down.
 	ErrClosed = errors.New("chat is shutting down")
 )
@@ -76,6 +78,12 @@ type Service struct {
 
 	queues  *serialQueues
 	waiters *waiters
+	// denied holds the denied-action cards open and the grants approving
+	// them made (denied.go).
+	denied *deniedActions
+	// offerMu serialises denied-action offers so two denials of one action
+	// cannot both post a card.
+	offerMu sync.Mutex
 	// insertMu is the one point every message is stored through: it takes
 	// the message's id and stores it under one lock, so ids increase in
 	// store order and a message never lands below a read watermark or a
@@ -113,7 +121,7 @@ func NewService(opts Options) *Service {
 		opts.Agents = func() []AgentRef { return nil }
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Service{opts: opts, queues: newSerialQueues(), waiters: newWaiters(), marks: &captureMarks{m: make(map[string]time.Time)}, rearm: make(chan struct{}, 1), ctx: ctx, cancel: cancel}
+	return &Service{opts: opts, queues: newSerialQueues(), waiters: newWaiters(), denied: newDeniedActions(), marks: &captureMarks{m: make(map[string]time.Time)}, rearm: make(chan struct{}, 1), ctx: ctx, cancel: cancel}
 }
 
 // enter admits a call unless Close has begun; an admitted call must leave.
@@ -140,6 +148,15 @@ func (s *Service) Recover() error {
 		return err
 	}
 	for _, id := range ids {
+		s.publishUpdated(id, ChangeState)
+	}
+	// A denied-action grant lived in memory: an approved card whose grant
+	// went with the old daemon says so.
+	lapsed, err := s.opts.Store.CloseUnusedDeniedGrants(ClosedExpired)
+	if err != nil {
+		return err
+	}
+	for _, id := range lapsed {
 		s.publishUpdated(id, ChangeState)
 	}
 	if err := s.recoverAsks(); err != nil {

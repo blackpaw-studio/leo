@@ -167,6 +167,7 @@ Routes for the app (bearer auth; device or operator token):
 | `whisper_model` | string | No | -- | whisper.cpp ggml model for voice notes (`~` expands). Unset: voice notes are delivered untranscribed. |
 | `permission_timeout` | duration | No | `120s` | How long a Claude permission prompt waits for an answer in chat, at most `1h`. |
 | `question_timeout` | duration | No | `1h` | How long an `AskUserQuestion` questions card waits for an answer in chat, at most `1h`. |
+| `approve_denied_actions` | bool | No | `true` | Post a Leo Chat card when auto mode denies an agent's tool call, and let an approved call run once (exact match, one use, 30 minutes). The allow hook is installed at agent launch, so relaunch agents after changing it. See [Denied actions](chat.md#denied-actions). |
 
 ## `brief`
 

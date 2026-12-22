@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestChatPermissionTimeout(t *testing.T) {
@@ -100,5 +102,46 @@ func TestTaskOwnerIsValidatedAsAnAgentNameOnly(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "tasks.daily.owner") {
 			t.Fatalf("owner %q accepted (err %v)", bad, err)
 		}
+	}
+}
+
+func TestChatApproveDeniedActionsDefault(t *testing.T) {
+	cfg := &Config{}
+	if !cfg.ChatApproveDeniedActions() {
+		t.Fatal("unset chat.approve_denied_actions must default to on")
+	}
+	off, on := false, true
+	cfg.Chat.ApproveDeniedActions = &off
+	if cfg.ChatApproveDeniedActions() {
+		t.Fatal("false must turn it off")
+	}
+	cfg.Chat.ApproveDeniedActions = &on
+	if !cfg.ChatApproveDeniedActions() {
+		t.Fatal("true must turn it on")
+	}
+}
+
+func TestChatApproveDeniedActionsYAMLRoundTrip(t *testing.T) {
+	var cfg Config
+	if err := yaml.Unmarshal([]byte("chat:\n  approve_denied_actions: false\n"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ChatApproveDeniedActions() {
+		t.Fatal("approve_denied_actions: false not honoured")
+	}
+	out, err := yaml.Marshal(&cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "approve_denied_actions: false") {
+		t.Fatalf("false lost on marshal (omitempty on a pointer must keep it):\n%s", out)
+	}
+	var unset Config
+	out, err = yaml.Marshal(&unset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "approve_denied_actions") {
+		t.Fatalf("unset value must not be written:\n%s", out)
 	}
 }

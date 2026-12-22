@@ -86,6 +86,9 @@ type storedMeta struct {
 	Tool    string          `json:"tool,omitempty"`
 	Summary string          `json:"summary,omitempty"`
 	Input   json.RawMessage `json:"input,omitempty"`
+	Denied  bool            `json:"denied,omitempty"`
+	Reason  string          `json:"reason,omitempty"`
+	Launch  string          `json:"launch,omitempty"`
 }
 
 // InsertMessage stores m.
@@ -143,7 +146,7 @@ func encodeExtras(m Message) (input, meta, answer string, err error) {
 		return "", "", "", err
 	}
 	if m.Permission != nil {
-		b, err := json.Marshal(storedMeta{Tool: m.Permission.Tool, Summary: m.Permission.Summary, Input: m.Permission.input})
+		b, err := json.Marshal(storedMeta{Tool: m.Permission.Tool, Summary: m.Permission.Summary, Input: m.Permission.input, Denied: m.Permission.Denied, Reason: m.Permission.Reason, Launch: m.Permission.launch})
 		if err != nil {
 			return "", "", "", fmt.Errorf("encoding permission: %w", err)
 		}
@@ -204,7 +207,7 @@ func scanMessage(row interface{ Scan(...any) error }) (Message, error) {
 		if err := json.Unmarshal([]byte(meta), &sm); err != nil {
 			return Message{}, fmt.Errorf("decoding meta of %s: %w", m.ID, err)
 		}
-		m.Permission = &Permission{Tool: sm.Tool, Summary: sm.Summary, input: sm.Input}
+		m.Permission = &Permission{Tool: sm.Tool, Summary: sm.Summary, Denied: sm.Denied, Reason: sm.Reason, launch: sm.Launch, input: sm.Input}
 	}
 	return m, nil
 }
@@ -723,4 +726,48 @@ func (s *Store) RemoveCapture(messageID string) (bool, error) {
 		return false, fmt.Errorf("clearing capture: %w", err)
 	}
 	return n == 1, nil
+}
+
+// CloseAnswered records reason on an answered permission message that has
+// none yet, leaving it answered. It reports false, without error, when id is
+// not such a message — it was already closed.
+func (s *Store) CloseAnswered(id, reason string) (bool, error) {
+	res, err := s.db.Exec(`UPDATE messages SET closed_reason = ? WHERE id = ? AND kind = ? AND state = ? AND closed_reason = ''`,
+		reason, id, KindPermission, StateAnswered)
+	if err != nil {
+		return false, fmt.Errorf("closing chat message: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("closing chat message: %w", err)
+	}
+	return n == 1, nil
+}
+
+// CloseUnusedDeniedGrants records reason on every answered denied-action card
+// still holding an unspent grant (no closed_reason yet) and returns their ids.
+// A grant lives in memory only, so at daemon start each such card's is gone.
+func (s *Store) CloseUnusedDeniedGrants(reason string) ([]string, error) {
+	// A card's meta holds "denied":true as an object key only: any such text
+	// inside a string value is quote-escaped.
+	rows, err := s.db.Query(`UPDATE messages SET closed_reason = ? WHERE kind = ? AND state = ? AND closed_reason = '' AND meta LIKE '%"denied":true%' RETURNING id`,
+		reason, KindPermission, StateAnswered)
+	if err != nil {
+		return nil, fmt.Errorf("closing unused denied-action cards: %w", err)
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("closing unused denied-action cards: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil {
+		return nil, fmt.Errorf("closing unused denied-action cards: %w", err)
+	}
+	return ids, nil
 }

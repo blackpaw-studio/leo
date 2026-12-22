@@ -43,7 +43,7 @@ func TestAnsweringTheQuestionsCardReturnsUpdatedInput(t *testing.T) {
 	f := newFixture(t)
 	done, m := requestQuestions(t, f, context.Background(), sampleAskInput)
 	answer := Answer{Answers: map[string]QuestionAnswer{"q1": {Values: []string{"L"}}, "q2": {Values: []string{"Ham"}, Text: " pickles "}}}
-	if _, err := f.svc.Answer("assistant", m.ID, answer); err != nil {
+	if _, err := f.svc.Answer("assistant", m.ID, answer, OriginOperator); err != nil {
 		t.Fatal(err)
 	}
 	got := <-done
@@ -131,7 +131,7 @@ func TestAnswerTrimsEachQuestionText(t *testing.T) {
 	f := newFixture(t)
 	done, m := requestQuestions(t, f, context.Background(), sampleAskInput)
 	answer := Answer{Answers: map[string]QuestionAnswer{"q1": {Values: []string{"L"}}, "q2": {Text: "  pickles\n"}}}
-	if _, err := f.svc.Answer("assistant", m.ID, answer); err != nil {
+	if _, err := f.svc.Answer("assistant", m.ID, answer, OriginOperator); err != nil {
 		t.Fatal(err)
 	}
 	<-done
@@ -139,7 +139,7 @@ func TestAnswerTrimsEachQuestionText(t *testing.T) {
 		t.Fatalf("stored answers = %+v", stored.Answer.Answers)
 	}
 	blank := Answer{Answers: map[string]QuestionAnswer{"q1": {Values: []string{"L"}}, "q2": {Text: " \n "}}}
-	if _, err := f.svc.Answer("assistant", m.ID, blank); err == nil {
+	if _, err := f.svc.Answer("assistant", m.ID, blank, OriginOperator); err == nil {
 		t.Fatal("blank text must not count as an answer")
 	}
 }
@@ -163,7 +163,7 @@ func TestQuestionsCardAnswerIsNeverDeliveredAsAReply(t *testing.T) {
 	f := newFixture(t)
 	m := openCard(t, f)
 	answer := Answer{Answers: map[string]QuestionAnswer{"q1": {Values: []string{"L"}}, "q2": {Values: []string{"Ham"}}}}
-	if _, err := f.svc.Answer("assistant", m.ID, answer); err != nil {
+	if _, err := f.svc.Answer("assistant", m.ID, answer, OriginOperator); err != nil {
 		t.Fatal(err)
 	}
 	f.svc.Flush()
@@ -181,7 +181,7 @@ func TestAnsweringAnExpiredQuestionsCardConflicts(t *testing.T) {
 	f.timers.fireLast()
 	<-done
 	answer := Answer{Answers: map[string]QuestionAnswer{"q1": {Values: []string{"L"}}, "q2": {Values: []string{"Ham"}}}}
-	if _, err := f.svc.Answer("assistant", m.ID, answer); !errors.Is(err, ErrConflict) {
+	if _, err := f.svc.Answer("assistant", m.ID, answer, OriginOperator); !errors.Is(err, ErrConflict) {
 		t.Fatalf("err = %v, want ErrConflict", err)
 	}
 	f.svc.Flush()

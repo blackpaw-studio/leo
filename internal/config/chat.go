@@ -24,6 +24,12 @@ type ChatConfig struct {
 	// It is longer than the permission wait because questions are often
 	// answered from a phone.
 	QuestionTimeout string `yaml:"question_timeout,omitempty"`
+	// ApproveDeniedActions turns an action Claude's auto-mode classifier
+	// denied into a Leo Chat card whose Approve lets that exact action run
+	// once (default true). Off posts no cards and checks no grants. Agents
+	// pick the change up when they are relaunched, as it adds or removes a
+	// PreToolUse hook.
+	ApproveDeniedActions *bool `yaml:"approve_denied_actions,omitempty"`
 }
 
 const (
@@ -54,6 +60,11 @@ func (c *Config) ChatQuestionTimeout() time.Duration {
 		return d
 	}
 	return defaultChatQuestionTimeout
+}
+
+// ChatApproveDeniedActions is chat.approve_denied_actions: on unless set false.
+func (c *Config) ChatApproveDeniedActions() bool {
+	return c.Chat.ApproveDeniedActions == nil || *c.Chat.ApproveDeniedActions
 }
 
 func parseChatPermissionTimeout(raw string) (time.Duration, error) {

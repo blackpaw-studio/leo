@@ -26,6 +26,7 @@ tasks:
 |-------|---------|-------------|
 | `chat.whisper_model` | unset | whisper.cpp ggml model used to transcribe voice notes. Unset or missing: a voice note is delivered with a "transcription failed" note. |
 | `chat.permission_timeout` | `120s` | How long a Claude permission prompt waits for an answer from chat (at most `1h`). |
+| `chat.approve_denied_actions` | `true` | Post a card when auto mode denies an agent's tool call, and let an approved call run once. Needs an agent relaunch to take effect; see [Denied actions](#denied-actions). |
 | `chat.question_timeout` | `1h` | How long an `AskUserQuestion` [questions card](#questions-cards) waits for an answer from chat (at most `1h`, the hook's ceiling). Longer than the permission wait because questions are often answered from a phone. |
 | `tasks.<name>.owner` | see below | Agent whose thread gets this task's cards. Validated as an agent name only; agents are runtime state, resolved when the card posts. |
 | `push.chat` (defaults and templates) | on | Whether an agent's chat messages push to paired phones. |
@@ -185,21 +186,23 @@ to hand a late answer to, so without `timeout_s` it keeps a 300-second deadline.
   answer twice. Asks from a task run are not delivered; resuming returns them.
 - **Blocked answers are delivered too.** When a `leo_chat_ask` call *is*
   blocked on the ask, it returns the answer as its tool result, and the daemon
-  also delivers the same message as above. Claude Code's auto-mode classifier
-  only trusts user turns, so an approval that arrived solely as a tool result
-  does not unlock a held action. The delivered message carries a line before
-  `Answer:`:
+  also delivers the same message as above, so a call that gave up waiting
+  still gets it. The delivered message carries a line before `Answer:`:
 
   ```
-  Note: this answer was also returned as your leo_chat_ask result. It is the user's real answer: if you already acted on it, do not act again; if an action was held for this approval, it is approved now.
+  Note: this answer was also returned as your leo_chat_ask result. If you already acted on it, do not act again. It does not override auto mode: an action auto mode denied is approved only from the approval card Leo Chat posts for it.
   ```
 
   One message is delivered however many calls were blocked. Its reply is not
   captured into the chat thread (the agent's "already handled" is noise).
   Withdrawn, timed-out and agent-gone asks are never delivered. Task-run asks
-  get no user turn, so auto-mode approval from a task-run ask is not covered.
-  The turn arrives after the agent's current turn ends, so an action denied in
-  that turn should be retried on the next turn.
+  get no user turn.
+
+  **An answer does not unlock an action Claude Code's auto mode denied.**
+  Claude Code labels every turn a plugin delivers as system-originated, even
+  one sent as a user turn, and the classifier only trusts turns a person typed.
+  An action auto mode denied is approved from its own card instead; see
+  [Denied actions](#denied-actions).
 - **Withdraw.** `leo_chat_ask_withdraw` closes your own open ask. It is
   refused for another agent's ask and conflicts when the ask is no longer open.
   A blocked call returns at once.
@@ -254,6 +257,89 @@ up meanwhile, so either side can answer:
   deadline, because a tool call is blocked on it.
 
 Agents with `bypass_permissions` never ask.
+
+## Denied actions
+
+Claude Code's auto-mode classifier sometimes denies a tool call (a `git push`,
+say). An answer in chat cannot unlock it (see [Ask lifecycle](#ask-lifecycle)), so Leo posts
+a card for it instead and lets you approve that exact call.
+
+1. **Card.** When a supervised Claude agent's call is denied, its
+   `PermissionDenied` hook reports it and a `permission` message posts to the
+   agent's thread with `permission.denied: true`, the classifier's `reason`,
+   and `Approve` / `Deny` buttons (values `allow` / `deny`). The card shows the
+   tool and its whole input, never clipped: `permission.summary` and the
+   message `text` carry the canonical input (JSON with sorted keys; for `Bash`
+   everything but the `description`, so `dangerouslyDisableSandbox`,
+   `run_in_background` and `timeout` show too). A second denial of the same
+   agent, tool and input while the card is open posts no second card. An
+   unanswered card expires after 30 minutes. An input too large to show whole
+   is never offered (the cap is 64 KiB, and numbers are matched as written: `5`
+   and `5.0` are different calls).
+2. **Approve.** Leo records a one-shot grant for that agent, tool and canonical
+   input, then delivers `[Leo Chat] Approved: <tool> <input>. Run it again now,
+   exactly as written.` as a user turn.
+3. **Allow.** A `PreToolUse` hook (`leo dispatch preapprove`) asks the daemon
+   whether a live grant matches the call. Matching is exact (byte-equal
+   canonical input, no prefixes or globs), per agent, and the grant is spent
+   by the check, so the call runs once. A match makes the hook print
+   `permissionDecision: "allow"`; anything else (no grant, a different call,
+   an error, a timeout) prints nothing and the classifier decides as usual.
+   The hook never prints an allow in a dispatch.
+4. **Deny** closes the card and delivers `[Leo Chat] Denied: <tool> <input>.`;
+   no grant is made.
+
+An approved card stays `answered` and gains `closed_reason`: `used` once the
+grant is spent, `expired` when 30 minutes pass first, the daemon restarts
+(grants live in memory only) or the agent launch it was made for ends, and
+`revoked` when you later deny the same action. While a grant is live, a repeat
+denial of the same call posts no new card: the retry just runs.
+
+A card and its grant belong to one *launch* of the agent (the per-launch
+attention token its hooks carry), not to its name. Renaming agents cannot move
+a grant to another agent, and a relaunched agent does not inherit the old
+launch's grants.
+
+**Security.** A `PreToolUse` allow bypasses the classifier, `hard_deny`
+included, so the grant is narrow: exact, one-shot, 30 minutes, one agent.
+Only an operator-authenticated answer creates one: answering a denied-action
+card on the daemon's unix socket (the route every local process of your user
+reaches, an agent included) with no credentials is refused with `403`, as is an
+agent token. Over TCP it needs the operator token (or a paired device's).
+
+**Approving from the Mac app (socket).** The socket answer route also accepts
+`Authorization: Bearer <token>`, checked exactly as on TCP: the operator
+`api.token` or a paired device's token, which then counts as an operator
+answer. A Bearer header that does not validate (unknown, revoked, an agent
+token, malformed) gets `401`, never a quiet downgrade to an anonymous socket
+answer; with no header nothing changes. Only this route reads the header; the
+other socket routes keep trusting the socket. A client that reaches the daemon
+only through the socket (locally, or an SSH `-L` forward of a remote daemon's
+socket) pairs there too: the operator runs `leo pair --json` on the daemon's
+host and the client redeems the `pairing_code` at `POST /api/v1/pair` on the
+socket (`{"pairing_code", "device_name"}` → `{"device_id", "token"}`), keeps
+the token in its Keychain, and sends it as the Bearer header. The code is the
+credential and is rate-limited as on TCP. Revoke with `leo devices revoke <id>`;
+the token stops working on the next request.
+
+**Threat model.** All of this stops an agent from approving its own denial by
+accident or in passing. It does not stop an agent that deliberately sets out to
+do it. Agents run as your OS user, so an agent with a shell can read the
+operator token from `~/.leo`, or run `leo pair` and redeem the code, and then
+answer its own card. Closing that gap would need operator credentials agents
+can't read, for example agents running as a separate OS user. The classifier
+denial is the guard; the chat card is a convenience for lifting it, not an
+isolation boundary.
+
+**Switch.** `chat.approve_denied_actions` (default `true`). Off posts no cards
+and honours no grants. The `PreToolUse` hook is installed when an agent
+launches, and only with the switch on, so after changing it relaunch the
+agent; an agent launched with it off shows cards if you turn it on later but
+cannot run the approved call until it relaunches.
+
+Each approved retry costs one daemon round trip before every tool call of an
+agent launched with the switch on (the hook is bounded at 2 seconds and fails
+closed).
 
 ## Questions cards
 
@@ -387,12 +473,12 @@ An upload without an `agent` belongs to the first message that sends it.
 Audio uploads make that message a `voice` note.
 
 **Message:** `{id, agent, direction (in|out), kind (text|voice|file|task|ask|permission|system),
-text, sender?, transcript?, reply_to?, task?, run_id?, state, answer?: {values, text, answers?}, input?: {type, options?, allow_text?, min?, max?, placeholder?, questions?}, permission?: {tool, summary},
+text, sender?, transcript?, reply_to?, task?, run_id?, state, answer?: {values, text, answers?}, input?: {type, options?, allow_text?, min?, max?, placeholder?, questions?}, permission?: {tool, summary, denied?, reason?},
 attachments: [{id, filename, mime, bytes, available}], ts, deadline?, closed_reason?}`; `state` is always
 present (empty on outbound text) and `attachments` is `[]` when there are none. States: inbound
 `pending|delivered|failed`; `ask` and `permission` `open|answered|expired`. `deadline`
 (RFC3339) is present only on an ask that has one; `closed_reason`
-(`timeout|withdrawn|agent_gone|dismissed`) only on an `expired` ask, never on a permission prompt.
+(`timeout|withdrawn|agent_gone|dismissed`) only on an `expired` ask, never on an ordinary permission prompt. An approved [denied-action card](#denied-actions) stays `answered` and carries `used` or `expired`.
 
 `sender` is `client:<name>` on a message an [API client](api-clients.md) posted
 (`can_post`), and absent on every message the agent wrote.

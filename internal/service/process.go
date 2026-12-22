@@ -1701,7 +1701,9 @@ func superviseProcess(ctx context.Context, tmuxPath, claudePath string, spec Pro
 			if homePath != "" {
 				spec.socketPath = daemon.SockPath(homePath)
 			}
-			launchArgs, hooked := attentionLaunchArgs(drv, handleForSpec(spec, id, homePath, tmuxPath), currentArgs, spec, name, sv.reportCmdOrDefault())
+			launchHandle := handleForSpec(spec, id, homePath, tmuxPath)
+			launchHandle.ApproveDeniedActions = sv.approveDeniedActions()
+			launchArgs, hooked := attentionLaunchArgs(drv, launchHandle, currentArgs, spec, name, sv.reportCmdOrDefault())
 			spec.attentionToken = ""
 			if hooked {
 				if token, ok := launchAttentionToken(homePath, name); ok {

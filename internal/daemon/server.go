@@ -452,6 +452,7 @@ func New(sockPath, configPath string, processes ProcessStateProvider, opts ...Op
 	mux.Handle(clientToolsSocketPath+"/", clientTools)
 	s.registerPresenceRoutes(mux)
 	mux.HandleFunc(chatSocketPrefix, s.handleChat)
+	mux.HandleFunc("POST "+pairSocketPath, s.handleChat)
 	mux.HandleFunc("GET "+seenSocketList, s.handleChat)
 	mux.HandleFunc("PUT "+seenSocketList, s.handleChat)
 	mux.HandleFunc("PUT "+seenSocketAgent, s.handleChat)
