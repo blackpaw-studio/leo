@@ -65,6 +65,10 @@ const (
 	// (FeatureSidebarLayout). Consumers drop an event whose rev is not newer
 	// than the one they hold.
 	EventSidebarLayoutChanged EventType = "sidebar_layout_changed"
+	// EventAgentTurnsChanged says an agent's recorded turns changed: one
+	// started or ended, or was undone or redone. Sent only once the change can
+	// be read back (FeatureTurnSnapshots).
+	EventAgentTurnsChanged EventType = "agent_turns_changed"
 )
 
 // Features are the optional capabilities this daemon's API offers,
@@ -441,6 +445,13 @@ type AgentTurnCompletedPayload struct {
 func (p AgentTurnCompletedPayload) WithoutContent() AgentTurnCompletedPayload {
 	p.Preview = ""
 	return p
+}
+
+// AgentTurnsChangedPayload names the agent whose recorded turns changed; the
+// consumer refetches them.
+type AgentTurnsChangedPayload struct {
+	Meta
+	Agent string `json:"agent"`
 }
 
 // AgentSessionEndedPayload announces a Claude session ending. Reason is the
