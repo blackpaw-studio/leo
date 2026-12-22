@@ -210,6 +210,11 @@ func (s *Service) begin(ctx context.Context, st *agentState, ev Event, info Agen
 	if err != nil {
 		return err
 	}
+	release, err := r.quarantine(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	baseline, snap := BaselinePrompt, snapshot{}
 	if fallback {
 		var ok bool
@@ -241,6 +246,9 @@ func (s *Service) begin(ctx context.Context, st *agentState, ev Event, info Agen
 		}
 		updates = append(updates, end)
 		updates = append(updates, h.prune()...)
+	}
+	if err := r.keepObjects(); err != nil {
+		return err
 	}
 	if err := r.updateRefs(ctx, updates...); err != nil {
 		return err
@@ -403,12 +411,20 @@ func (s *Service) finish(ctx context.Context, st *agentState, agent string, info
 		s.clearOpen(st)
 		return nil
 	}
+	release, err := r.quarantine(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	snap, err := r.snapshotTree(ctx)
 	if err != nil {
 		return err
 	}
 	end, err := s.commitEnd(ctx, r, st, agent, last, snap)
 	if err != nil {
+		return err
+	}
+	if err := r.keepObjects(); err != nil {
 		return err
 	}
 	if err := r.updateRefs(ctx, append(h.prune(), end)...); err != nil {

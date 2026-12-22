@@ -46,8 +46,9 @@ func (g *rig) files() string {
 		}
 		rel, _ := filepath.Rel(g.dir, path)
 		switch {
-		case rel == ".git":
+		case rel == ".git" && d.IsDir():
 			return filepath.SkipDir
+		case rel == ".git": // a linked worktree's
 		case d.IsDir():
 			out = append(out, rel+"/")
 		case d.Type()&fs.ModeSymlink != 0:

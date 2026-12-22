@@ -157,7 +157,7 @@ func (d *disk) onlyHolds(dir string, allowed map[string]bool) (bool, error) {
 type entry struct{ mode, id string }
 
 // diskEntries reads the given files as `git add` would, whatever the ignore
-// rules or the user's index say about them.
+// rules or the user's index say about them. Callers hold a quarantine.
 func (r *repo) diskEntries(ctx context.Context, paths []string) (map[string]entry, error) {
 	entries := map[string]entry{}
 	if len(paths) == 0 {

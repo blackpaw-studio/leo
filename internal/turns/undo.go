@@ -129,6 +129,11 @@ func (s *Service) restore(ctx context.Context, agent string, seq int, undo bool)
 
 // restoreTurn runs one undo or redo. Callers hold the work tree's lock.
 func (r *repo) restoreTurn(ctx context.Context, agent string, rec record, undo bool, workspace string) error {
+	release, err := r.quarantine(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	snap, err := r.snapshotTree(ctx)
 	if err != nil {
 		return err
@@ -162,6 +167,9 @@ func (r *repo) restoreTurn(ctx context.Context, agent string, rec record, undo b
 	return r.apply(ctx, root, plan, func() error {
 		commit, err := r.commitMeta(ctx, snap.tree, preundoMeta{V: metaVersion, Seq: rec.seq, Agent: agent, Root: r.root})
 		if err != nil {
+			return err
+		}
+		if err := r.keepObjects(); err != nil {
 			return err
 		}
 		return r.updateRefs(ctx, createRef(agent, rec.seq, refPreundo, commit))

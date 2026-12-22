@@ -396,6 +396,11 @@ func pruneEmptyDirs(root *os.Root, dir string, inUse func(dir string) bool) {
 func (r *repo) partial(root *os.Root, plan restorePlan, cause error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
+	release, err := r.quarantine(ctx)
+	if err != nil {
+		return &PartialError{Paths: plan.paths, Err: cause}
+	}
+	defer release()
 	left := []string{}
 	d := newDisk(root)
 	found := map[string]presenceKind{}

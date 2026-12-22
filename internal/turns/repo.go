@@ -41,6 +41,9 @@ type repo struct {
 	env     []string
 	blanked map[string]bool
 	logf    func(format string, args ...any)
+	// store is the repository's object directory, and objects the one new
+	// objects go to while a quarantine is active; see quarantine.
+	store, objects string
 }
 
 // toplevel finds the work tree holding workspace, symlinks resolved. The tree
@@ -147,7 +150,7 @@ func (r *repo) blankFilters(ctx context.Context) error {
 
 // cmd is a git command at the toplevel with the repo's filters blanked.
 func (r *repo) cmd(env []string, stdin io.Reader, args ...string) Cmd {
-	return Cmd{Dir: r.root, Env: append(append([]string{}, r.env...), env...), Stdin: stdin, Args: args}
+	return Cmd{Dir: r.root, Env: slices.Concat(r.env, r.objectsEnv(), env), Stdin: stdin, Args: args}
 }
 
 func (r *repo) run(ctx context.Context, env []string, stdin io.Reader, args ...string) (stdout, stderr []byte, exit int, err error) {
@@ -194,7 +197,7 @@ type snapshot struct {
 
 // snapshotTree records the work tree, tracked and untracked but not ignored
 // files. It works in a copy of the user's index, whose stat cache keeps large
-// repos fast.
+// repos fast. Callers hold a quarantine.
 func (r *repo) snapshotTree(ctx context.Context) (snapshot, error) {
 	var snap snapshot
 	err := withTempIndex(func(index string) error {

@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/blackpaw-studio/leo/internal/git/gittest"
 )
@@ -23,10 +25,13 @@ func mustOpen(t *testing.T, workspace string) *repo {
 
 func mustSnapshot(t *testing.T, r *repo) string {
 	t.Helper()
-	snap, err := r.snapshotTree(context.Background())
+	release, err := r.quarantine(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer release()
+	snap, err := r.snapshotTree(context.Background())
+	must(t, err, r.keepObjects())
 	return snap.tree
 }
 
@@ -322,5 +327,116 @@ func TestSnapshotRunsNothingFromASubmodule(t *testing.T) {
 		"160000 " + gittest.Run(t, dir, "rev-parse", "HEAD:unpopulated") + " unpopulated"
 	if got != want {
 		t.Errorf("submodules in snapshot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// killRunner cancels `git add` as soon as it has begun writing an object.
+type killRunner struct {
+	ExecRunner
+	objects string
+}
+
+func (k killRunner) Run(ctx context.Context, c Cmd) ([]byte, []byte, int, error) {
+	if c.Args[0] != "add" {
+		return k.ExecRunner.Run(ctx, c)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			_ = filepath.WalkDir(k.objects, func(_ string, d fs.DirEntry, err error) error {
+				if err == nil && strings.HasPrefix(d.Name(), "tmp_obj_") {
+					cancel()
+				}
+				return nil
+			})
+			time.Sleep(time.Millisecond) // nothing announces git's temp file
+		}
+	}()
+	return k.ExecRunner.Run(ctx, c)
+}
+
+// objectFiles lists everything in a repo's object store.
+func objectFiles(t *testing.T, dir string) string {
+	t.Helper()
+	var files []string
+	root := filepath.Join(dir, ".git", "objects")
+	must(t, filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			files = append(files, strings.TrimPrefix(p, root))
+		}
+		return err
+	}))
+	return strings.Join(files, "\n")
+}
+
+// git leaves its half-written object behind when it is killed.
+func TestTimedOutSnapshotLeavesNoObjects(t *testing.T) {
+	t.Parallel()
+	g := newRig(t)
+	// Sparse, and big enough that git is still writing it when it's caught.
+	big, err := os.Create(g.path("big.bin"))
+	must(t, err)
+	must(t, big.Truncate(400<<20), big.Close())
+	before := objectFiles(t, g.dir)
+	g.svc.Runner = killRunner{objects: filepath.Join(g.dir, ".git", "objects")}
+
+	g.submit(agent, "one", "k1")
+	g.svc.pending.Wait()
+
+	if n := len(g.history(agent)); n != 0 {
+		t.Fatalf("recorded %d turns, want the add killed", n)
+	}
+	if after := objectFiles(t, g.dir); after != before {
+		t.Errorf("objects after a killed snapshot:\n%s\nwant:\n%s", after, before)
+	}
+}
+
+// New objects reach the repo's own store however git wrote them, and only once
+// something refers to them.
+func TestTurnObjects(t *testing.T) {
+	t.Parallel()
+	for name, setup := range map[string]func(g *rig){
+		"loose":  func(*rig) {},
+		"packed": func(g *rig) { gittest.Run(g.t, g.dir, "config", "core.bigFileThreshold", "1") },
+		"in a linked worktree": func(g *rig) {
+			linked := filepath.Join(g.dir, "..", "linked")
+			gittest.Run(g.t, g.dir, "worktree", "add", "-q", linked)
+			g.dir = linked
+		},
+		"at an odd path": func(g *rig) {
+			odd := filepath.Join(g.dir, "..", `a:b "c" \d`)
+			must(g.t, os.Rename(g.dir, odd))
+			g.dir = odd
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := newRig(t)
+			setup(g)
+			g.dir = filepath.Clean(g.dir)
+			g.agents[agent] = AgentInfo{Workspace: g.dir, Harness: "claude", Enabled: true}
+			before := g.files()
+			g.turn("one", "a.txt", "one\n")
+			g.write("b.txt", "later\n")
+			g.undo(1)
+			g.write("b.txt", "b\n")
+			g.wantFiles("after undo", before)
+
+			gittest.Run(t, g.dir, "fsck", "--connectivity-only")
+			store := gittest.Run(t, g.dir, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+			stray, err := filepath.Glob(strings.NewReplacer(`\`, `\\`).Replace(store) + "/tmp_*")
+			if err != nil || len(stray) > 0 {
+				t.Errorf("left in the object store: %v %v", stray, err)
+			}
+			g.write("a.txt", "drifted\n")
+			objects := gittest.Run(t, g.dir, "count-objects", "-v")
+			if _, err := g.svc.Redo(context.Background(), agent, 1); err == nil {
+				t.Fatal("redo over a drifted file succeeded")
+			}
+			if after := gittest.Run(t, g.dir, "count-objects", "-v"); after != objects {
+				t.Errorf("a refused redo left objects:\n%s\nwant:\n%s", after, objects)
+			}
+		})
 	}
 }
