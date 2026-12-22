@@ -33,7 +33,8 @@
     "sidebar_layout",
     "section_rules",
     "presence",
-    "sidebar_hide_stopped"
+    "sidebar_hide_stopped",
+    "turn_snapshots"
   ],
   "client_id": "ct_01JC8Z3K4M5N6P7Q8R9S0T1V2W"
 }

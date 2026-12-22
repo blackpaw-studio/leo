@@ -178,11 +178,17 @@ const (
 	// `hide_stopped` boolean (always emitted, false included) that GET returns
 	// and PUT accepts; a PUT that omits it keeps the stored value.
 	FeatureSidebarHideStopped = "sidebar_hide_stopped"
+
+	// FeatureTurnSnapshots: `GET /api/v1/agents/{name}/turns` lists what an
+	// agent's recent turns changed in its git workspace, with diff, undo and
+	// redo beside it, and agent_turns_changed says when to refetch
+	// (docs/configuration/turn-snapshots.md).
+	FeatureTurnSnapshots = "turn_snapshots"
 )
 
 // Features returns the hello's features list, a fresh copy each call.
 func Features() []string {
-	return []string{FeatureBridgeTurns, FeatureAttentionReason, FeatureDispatchTree, FeatureAgentUsage, FeatureAgentControl, FeatureDispatchAttach, FeatureDispatchRemoved, FeatureStateSeq, FeatureAttachDispatchPlacement, FeatureDispatchPlacementLive, FeatureAgentEnvironments, FeatureChatQuestions, FeatureMachineStats, FeatureConfigAPI, FeatureAgentStatusRestoring, FeatureClientTools, FeatureAgentAppearance, FeatureAgentMove, FeatureAgentMoveFreshSession, FeatureAgentProgress, FeatureAgentShell, FeatureAgentSeen, FeatureChatOpenAsks, FeatureAttentionTurnFailed, FeatureAgentBrief, FeatureSidebarLayout, FeatureSectionRules, FeaturePresence, FeatureSidebarHideStopped}
+	return []string{FeatureBridgeTurns, FeatureAttentionReason, FeatureDispatchTree, FeatureAgentUsage, FeatureAgentControl, FeatureDispatchAttach, FeatureDispatchRemoved, FeatureStateSeq, FeatureAttachDispatchPlacement, FeatureDispatchPlacementLive, FeatureAgentEnvironments, FeatureChatQuestions, FeatureMachineStats, FeatureConfigAPI, FeatureAgentStatusRestoring, FeatureClientTools, FeatureAgentAppearance, FeatureAgentMove, FeatureAgentMoveFreshSession, FeatureAgentProgress, FeatureAgentShell, FeatureAgentSeen, FeatureChatOpenAsks, FeatureAttentionTurnFailed, FeatureAgentBrief, FeatureSidebarLayout, FeatureSectionRules, FeaturePresence, FeatureSidebarHideStopped, FeatureTurnSnapshots}
 }
 
 // ActivityMinInterval is the most often agent_activity is published per

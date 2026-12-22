@@ -1120,6 +1120,7 @@ func defaultSupervisedExec(opts RunSupervisedOptions) error {
 	// Threaded into web.New's extra Options by StartWeb — see
 	// daemon.Server.SetObservability's doc comment.
 	obs.wireDaemon(srv, opts.Version)
+	srv.SetTurns(newTurnsService(homePath, func() (*config.Config, error) { return config.Load(configPath) }, srv.DispatchWork, obs.Bus))
 	// SetLogPath before Start/StartWeb so the Service page's log tail knows
 	// where to read from — service is the only package that can compute
 	// this path (LogPathFor) without an import cycle through daemon -> web.

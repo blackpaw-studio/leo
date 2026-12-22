@@ -33,6 +33,7 @@ import (
 	"github.com/blackpaw-studio/leo/internal/presence"
 	"github.com/blackpaw-studio/leo/internal/startup"
 	"github.com/blackpaw-studio/leo/internal/tmux"
+	"github.com/blackpaw-studio/leo/internal/turns"
 	"github.com/blackpaw-studio/leo/internal/web"
 )
 
@@ -184,6 +185,9 @@ type Server struct {
 	// clientTools is the client-tools relay the socket's /api/v1/client-tools
 	// routes and `?client_tools=1` provider streams serve; nil answers 503.
 	clientTools *clienttools.Relay
+	// turns records agents' turn snapshots and serves their routes (see
+	// SetTurns); nil answers 503.
+	turns *turns.Service
 	// sidebarLayout is the layout store the socket's /sidebar/layout routes
 	// and the web server's /api/v1/sidebar/layout serve (see SetSidebarLayout);
 	// nil answers 503.
@@ -411,6 +415,7 @@ func New(sockPath, configPath string, processes ProcessStateProvider, opts ...Op
 	mux.HandleFunc("POST /agents/{name}/environments", s.handleAgentSetEnvironment)
 	// The same handler serves /api/v1, so both answer with the same bytes.
 	mux.HandleFunc("PUT /agents/{name}/appearance", web.AgentAppearanceHandler(s.appearanceService))
+	s.registerTurnRoutes(mux)
 	// Sidebar sections: the handlers serve /api/v1 as well, so both answer
 	// with the same bytes.
 	mux.HandleFunc("GET /sidebar/layout", web.SidebarLayoutGetHandler(s.sidebarLayoutService))
@@ -654,6 +659,9 @@ func (s *Server) StartWeb(cfg *config.Config, agentSvc web.AgentService) error {
 	if s.sidebarLayout != nil {
 		observeOpts = append(observeOpts, web.WithSidebarLayout(s.sidebarLayout))
 	}
+	if svc := s.turnsService(); svc != nil {
+		observeOpts = append(observeOpts, web.WithTurns(svc))
+	}
 	if s.sectionRules != nil {
 		observeOpts = append(observeOpts, web.WithSectionRules(s.sectionRules))
 	}
@@ -826,6 +834,9 @@ func (s *Server) AgentGone(name string) {
 	if s.clientTools != nil {
 		s.clientTools.CancelAgent(name)
 	}
+	if s.turns != nil {
+		s.turns.AgentGone(name)
+	}
 }
 
 // CloseChatAsksOf closes a gone (stopped or deleted) agent's open chat asks.
@@ -844,6 +855,7 @@ func (s *Server) Shutdown() error {
 	if s.webServer != nil {
 		s.webServer.Shutdown() //nolint:errcheck
 	}
+	s.closeTurns() // no more hooks can arrive
 
 	// Stop the router so its pump and janitor goroutines exit.
 	if s.router != nil {
@@ -1048,7 +1060,8 @@ func (s *Server) handleTaskEnqueue(w http.ResponseWriter, r *http.Request) {
 }
 
 // observeAgentTurn relays one supervised agent's turn hook to the router,
-// whose queues are keyed by agent name.
+// whose queues are keyed by agent name, and to the turn snapshots, which hold
+// a submit until its base is recorded.
 func (s *Server) observeAgentTurn(agent string, turn web.AgentTurn) {
 	s.router.ObserveTurn(agent, TurnEvent{
 		Event:       turn.Event,
@@ -1058,6 +1071,7 @@ func (s *Server) observeAgentTurn(agent string, turn web.AgentTurn) {
 		LastMessage: turn.LastMessage,
 		Error:       turn.Error,
 	})
+	s.observeTurnSnapshot(agent, turn)
 }
 
 // TaskRun returns the persistent task and run whose turn is running in
