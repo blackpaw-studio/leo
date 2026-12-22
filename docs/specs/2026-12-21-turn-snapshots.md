@@ -92,13 +92,13 @@ Routes live on `/api/v1`, with socket twins that use the same paths.
 Turn carries `baseline_commit` and `end_commit` (snapshot commit SHAs; `end_commit` absent while running), which stay reachable through the refs for the last 10 turns. The Mac app reads diffs and full contents through its own commit-range path; the diff route is kept for other clients. The undo route never changes the user's index.
 
 ```
-GET  /api/v1/agents/{name}/turns              → {supported, reason?, turns:[Turn]}  newest first, ≤10
+GET  /api/v1/agents/{name}/turns              → {supported, reason?, root?, turns:[Turn]}  root = absolute git toplevel  newest first, ≤10
 GET  /api/v1/agents/{name}/turns/{seq}/diff   → TurnDiff
 POST /api/v1/agents/{name}/turns/{seq}/undo   → {turn: Turn} | 409 {code: drifted|not_undoable, paths?}
 POST /api/v1/agents/{name}/turns/{seq}/redo   → {turn: Turn} | 409 {code: drifted|not_redoable, paths?}
 ```
 
-**Events:** on end, undo and redo, the daemon emits a new `agent_turns_changed {agent}` event. This lets the app refresh without polling.
+**Events:** on end, undo and redo, the daemon emits a new `agent_turns_changed {agent}` event, only after the refs are written. This lets the app refresh without polling.
 
 ## Config
 
