@@ -1,0 +1,428 @@
+package turns
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/blackpaw-studio/leo/internal/git/gittest"
+)
+
+func (g *rig) undo(seq int) Turn {
+	g.t.Helper()
+	turn, err := g.svc.Undo(context.Background(), agent, seq)
+	if err != nil {
+		g.t.Fatalf("undo %d: %v", seq, err)
+	}
+	return turn
+}
+
+func (g *rig) redo(seq int) Turn {
+	g.t.Helper()
+	turn, err := g.svc.Redo(context.Background(), agent, seq)
+	if err != nil {
+		g.t.Fatalf("redo %d: %v", seq, err)
+	}
+	return turn
+}
+
+func (g *rig) path(name string) string { return filepath.Join(g.dir, name) }
+
+// files describes the work tree: "name mode content" for files, "name ->
+// target" for symlinks and "name/" for directories.
+func (g *rig) files() string {
+	g.t.Helper()
+	var out []string
+	err := filepath.WalkDir(g.dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || path == g.dir {
+			return err
+		}
+		rel, _ := filepath.Rel(g.dir, path)
+		switch {
+		case rel == ".git":
+			return filepath.SkipDir
+		case d.IsDir():
+			out = append(out, rel+"/")
+		case d.Type()&fs.ModeSymlink != 0:
+			target, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			out = append(out, rel+" -> "+target)
+		default:
+			fi, err := d.Info()
+			if err != nil {
+				return err
+			}
+			exec := "-"
+			if fi.Mode()&0o100 != 0 {
+				exec = "x"
+			}
+			out = append(out, rel+" "+exec+" "+string(readFile(g.t, path)))
+		}
+		return nil
+	})
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	return strings.Join(out, "\n")
+}
+
+func (g *rig) wantFiles(when, want string) {
+	g.t.Helper()
+	if got := g.files(); got != want {
+		g.t.Errorf("%s the work tree is:\n%s\nwant:\n%s", when, got, want)
+	}
+}
+
+func TestUndoRestoresFilesAndRedoReapplies(t *testing.T) {
+	t.Parallel()
+	g := newRig(t)
+	g.write("run.sh", "#!/bin/sh\n")
+	g.write("swap", "a file\n")
+	g.write("tree/leaf.txt", "leaf\n")
+	g.write("keep/other.txt", "other\n")
+	g.write("ignored.log", "mine\n")
+	must(t, os.Symlink("a.txt", g.path("link")))
+	gittest.Run(t, g.dir, "add", "a.txt")
+	g.write("untouched.txt", "user's\n")
+	before := g.files()
+	index := readFile(t, g.path(".git/index"))
+	head := gittest.Run(t, g.dir, "rev-parse", "HEAD")
+
+	g.submit(agent, "one", "k1")
+	g.write("a.txt", "edited\n")
+	g.write("deep/er/new.txt", "new\n")
+	g.write("keep/new.txt", "new\n")
+	must(t,
+		os.Remove(g.path("b.txt")),
+		os.Chmod(g.path("run.sh"), 0o755),
+		os.Remove(g.path("link")), os.Symlink("b.txt", g.path("link")),
+		// A file becomes a directory, and a directory a file.
+		os.Remove(g.path("swap")),
+		os.RemoveAll(g.path("tree")),
+	)
+	g.write("swap/inside.txt", "inside\n")
+	g.write("tree", "now a file\n")
+	g.end(agent, "Stop")
+	after := g.files()
+
+	if turn := g.undo(1); !turn.Undone || turn.Undoable || !turn.Redoable {
+		t.Errorf("undone turn = %+v", turn)
+	}
+	g.wantFiles("after undo", before)
+
+	if turn := g.redo(1); turn.Undone || !turn.Undoable || turn.Redoable {
+		t.Errorf("redone turn = %+v", turn)
+	}
+	g.wantFiles("after redo", after)
+
+	if !bytes.Equal(index, readFile(t, g.path(".git/index"))) {
+		t.Error("the user's index changed")
+	}
+	if got := gittest.Run(t, g.dir, "rev-parse", "HEAD"); got != head {
+		t.Errorf("HEAD moved from %s to %s", head, got)
+	}
+	// One each for start, end, undo and redo.
+	if n := len(g.published()); n != 4 {
+		t.Errorf("published %d events, want 4", n)
+	}
+}
+
+func TestUndoStacksAndRedoUnwinds(t *testing.T) {
+	t.Parallel()
+	g := newRig(t)
+	states := []string{g.files()}
+	for _, n := range []string{"1", "2", "3"} {
+		g.turn(n, "a.txt", n+"\n")
+		g.write("shared.txt", "")
+		states = append(states, g.files())
+	}
+	// shared.txt was written after turn 1 ended, so it is no turn's.
+	states[0] += "\nshared.txt - "
+
+	for _, seq := range []int{3, 2, 1} {
+		if _, err := g.svc.Undo(context.Background(), agent, seq-1); !errors.Is(err, ErrNotUndoable) && !errors.Is(err, ErrNotFound) {
+			t.Errorf("undo of %d before %d: err = %v", seq-1, seq, err)
+		}
+		g.undo(seq)
+		g.wantFiles("after undo", states[seq-1])
+	}
+	if _, err := g.svc.Redo(context.Background(), agent, 2); !errors.Is(err, ErrNotRedoable) {
+		t.Errorf("redo out of order: err = %v", err)
+	}
+	for _, seq := range []int{1, 2, 3} {
+		g.redo(seq)
+		g.wantFiles("after redo", states[seq])
+	}
+}
+
+func TestUndoRefusesDrift(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		drift func(g *rig)
+		want  []string
+	}{
+		"edited since":  {func(g *rig) { g.write("a.txt", "mine\n") }, []string{"a.txt"}},
+		"deleted since": {func(g *rig) { must(g.t, os.Remove(g.path("new.txt"))) }, []string{"new.txt"}},
+		"recreated since": {func(g *rig) {
+			g.write("b.txt", "mine\n")
+			g.write("a.txt", "mine\n")
+		}, []string{"a.txt", "b.txt"}},
+		"mode changed since": {func(g *rig) { must(g.t, os.Chmod(g.path("a.txt"), 0o755)) }, []string{"a.txt"}},
+		"staged since": {func(g *rig) {
+			g.write("a.txt", "staged\n")
+			gittest.Run(g.t, g.dir, "add", "a.txt")
+			g.write("a.txt", "a2\n")
+		}, []string{"a.txt"}},
+		"ignored since": {func(g *rig) { g.write(".git/info/exclude", "new.txt\n") }, []string{"new.txt"}},
+		"recreated and ignored since": {func(g *rig) {
+			g.write(".git/info/exclude", "b.txt\n")
+			g.write("b.txt", "mine\n")
+		}, []string{"b.txt"}},
+		"edited behind assume-unchanged": {func(g *rig) {
+			gittest.Run(g.t, g.dir, "add", "a.txt")
+			gittest.Run(g.t, g.dir, "update-index", "--assume-unchanged", "a.txt")
+			g.write("a.txt", "mine\n")
+		}, []string{"a.txt"}},
+		"a directory with ignored files in the way": {func(g *rig) { g.write("b.txt/ignored.log", "mine\n") }, []string{"b.txt"}},
+		"a file where a directory goes":             {func(g *rig) { g.write("dir", "mine\n") }, []string{"dir/gone.txt"}},
+		"a symlink where a directory goes": {func(g *rig) {
+			must(g.t, os.Mkdir(g.path("real"), 0o750), os.Symlink("real", g.path("dir")))
+		}, []string{"dir/gone.txt"}},
+		"a repository where a directory goes": {func(g *rig) {
+			gittest.Run(g.t, g.dir, "init", "-q", "dir")
+		}, []string{"dir/gone.txt"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := newRig(t)
+			g.write("dir/gone.txt", "gone\n")
+			g.submit(agent, "one", "k1")
+			g.write("a.txt", "a2\n")
+			g.write("new.txt", "new\n")
+			must(t, os.Remove(g.path("b.txt")), os.RemoveAll(g.path("dir")))
+			g.end(agent, "Stop")
+			tc.drift(g)
+			before := g.files()
+
+			_, err := g.svc.Undo(context.Background(), agent, 1)
+
+			var drift *DriftError
+			if !errors.As(err, &drift) || !slices.Equal(drift.Paths, tc.want) {
+				t.Fatalf("err = %v, want drift on %q", err, tc.want)
+			}
+			g.wantFiles("after a refused undo", before)
+			if g.one(agent).undone() {
+				t.Error("a refused undo marks the turn undone")
+			}
+		})
+	}
+}
+
+func TestRedoRefusesDriftAndExpires(t *testing.T) {
+	t.Parallel()
+	g := newRig(t)
+	g.turn("one", "a.txt", "one\n")
+	g.undo(1)
+	g.write("a.txt", "mine\n")
+	var drift *DriftError
+	if _, err := g.svc.Redo(context.Background(), agent, 1); !errors.As(err, &drift) || !slices.Equal(drift.Paths, []string{"a.txt"}) {
+		t.Errorf("redo over an edit: err = %v", err)
+	}
+	if got := string(readFile(t, g.path("a.txt"))); got != "mine\n" {
+		t.Errorf("a.txt = %q, want the edit kept", got)
+	}
+
+	g.submit(agent, "two", "k2")
+	if _, err := g.svc.Redo(context.Background(), agent, 1); !errors.Is(err, ErrNotRedoable) {
+		t.Errorf("redo after a new turn: err = %v", err)
+	}
+	if _, err := g.svc.Undo(context.Background(), agent, 2); !errors.Is(err, ErrNotUndoable) {
+		t.Errorf("undo of a running turn: err = %v", err)
+	}
+}
+
+// Un-ignoring a file makes it look added by the turn; it was there before.
+func TestUndoKeepsFilesTheTurnUnignored(t *testing.T) {
+	t.Parallel()
+	g := newRig(t)
+	g.write(".gitignore", "ignored.log\n.env\nsub/cache/\n")
+	g.write(".env", "SECRET=1\n")
+	g.write("sub/cache/blob", "blob\n")
+	before := g.files()
+	g.submit(agent, "one", "k1")
+	g.write(".gitignore", "ignored.log\n")
+	g.write("added.txt", "added\n")
+	g.end(agent, "Stop")
+	after := g.files()
+
+	g.undo(1)
+	g.wantFiles("after undo", before)
+	g.redo(1)
+	g.wantFiles("after redo", after)
+	g.undo(1)
+
+	// Now ignored again, an edit to it must survive a redo.
+	g.write(".env", "SECRET=2\n")
+	var drift *DriftError
+	if _, err := g.svc.Redo(context.Background(), agent, 1); !errors.As(err, &drift) || !slices.Equal(drift.Paths, []string{".env"}) {
+		t.Errorf("redo over an edited ignored file: err = %v", err)
+	}
+	if got := string(readFile(t, g.path(".env"))); got != "SECRET=2\n" {
+		t.Errorf(".env = %q, want the edit kept", got)
+	}
+}
+
+// Ignoring a file that is there makes it look deleted by the turn.
+func TestUndoAndRedoKeepFilesTheTurnIgnored(t *testing.T) {
+	t.Parallel()
+	g := newRig(t)
+	g.write("notes.txt", "notes\n")
+	before := g.files()
+	g.submit(agent, "one", "k1")
+	g.write(".gitignore", "ignored.log\nnotes.txt\n")
+	g.end(agent, "Stop")
+	after := g.files()
+
+	g.undo(1)
+	g.wantFiles("after undo", before)
+	g.redo(1)
+	g.wantFiles("after redo", after)
+}
+
+// The kept file sits in a directory that has to become a file again: nothing
+// can satisfy both, so nothing may be touched.
+func TestUndoRefusesToReplaceDirectoryOfKeptFiles(t *testing.T) {
+	t.Parallel()
+	g := newRig(t)
+	g.write(".gitignore", "x/secret\n")
+	g.write("x", "a file\n")
+	g.submit(agent, "one", "k1")
+	must(t, os.Remove(g.path("x")))
+	g.write(".gitignore", "")
+	g.write("x/secret", "secret\n")
+	g.end(agent, "Stop")
+	before := g.files()
+
+	var drift *DriftError
+	if _, err := g.svc.Undo(context.Background(), agent, 1); !errors.As(err, &drift) || !slices.Equal(drift.Paths, []string{"x"}) {
+		t.Errorf("err = %v, want drift on x", err)
+	}
+	g.wantFiles("after a refused undo", before)
+}
+
+func TestUndoCaseOnlyRename(t *testing.T) {
+	t.Parallel()
+	g := newRig(t)
+	before := g.files()
+	g.submit(agent, "one", "k1")
+	gittest.Run(t, g.dir, "mv", "a.txt", "A.txt")
+	g.end(agent, "Stop")
+	after := g.files()
+
+	g.undo(1)
+	g.wantFiles("after undo", before)
+	g.redo(1)
+	g.wantFiles("after redo", after)
+}
+
+// The agent runs in its workspace: pruning emptied directories must not take
+// it away.
+func TestUndoKeepsTheWorkspaceDirectory(t *testing.T) {
+	t.Parallel()
+	g := newRig(t)
+	must(t, os.MkdirAll(g.path("work/space"), 0o750))
+	g.agents[agent] = AgentInfo{Workspace: g.path("work/space"), Harness: "claude", Enabled: true}
+	before := g.files()
+	g.turn("one", "work/space/sub/new.txt", "new\n")
+	g.undo(1)
+	g.wantFiles("after undo", before)
+}
+
+func TestSubmodulePointersAreLeftAlone(t *testing.T) {
+	t.Parallel()
+	g := newRig(t)
+	sub := g.path("sub")
+	must(t, gittest.CopyDir(templateRepo.dir, sub))
+	g.submit(agent, "one", "k1")
+	gittest.Write(t, filepath.Join(sub, "a.txt"), "sub\n")
+	gittest.Run(t, sub, "commit", "-qam", "in sub")
+	g.write("a.txt", "top\n")
+	g.end(agent, "Stop")
+	head := gittest.Run(t, sub, "rev-parse", "HEAD")
+
+	g.undo(1)
+
+	if got := string(readFile(t, g.path("a.txt"))); got != "a\n" {
+		t.Errorf("a.txt = %q, want it undone", got)
+	}
+	if got := gittest.Run(t, sub, "rev-parse", "HEAD") + string(readFile(t, filepath.Join(sub, "a.txt"))); got != head+"sub\n" {
+		t.Errorf("the nested repo changed: %q", got)
+	}
+}
+
+// Snapshots of a file behind a repo-defined filter hold raw content; writing
+// it back could garble the file.
+func TestTurnsTouchingRepoFiltersAreNotUndoable(t *testing.T) {
+	t.Parallel()
+	g := newRig(t)
+	gittest.Run(t, g.dir, "config", "filter.crypt.clean", "cat")
+	g.write(".gitattributes", "a.txt filter=crypt\n")
+	g.turn("one", "a.txt", "one\n")
+
+	if l := g.list(); l.Turns[0].Undoable {
+		t.Error("listed as undoable")
+	}
+	if _, err := g.svc.Undo(context.Background(), agent, 1); !errors.Is(err, ErrNotUndoable) {
+		t.Errorf("err = %v, want not undoable", err)
+	}
+	g.turn("two", "b.txt", "two\n")
+	g.undo(2)
+}
+
+func TestPartialUndoCanBeRedone(t *testing.T) {
+	t.Parallel()
+	g := newRig(t)
+	g.submit(agent, "one", "k1")
+	g.write("a.txt", "one\n")
+	g.write("new.txt", "new\n")
+	g.end(agent, "Stop")
+	after := g.files()
+	g.setIntercept(func(_ context.Context, c Cmd) error {
+		if c.Args[0] == "checkout-index" {
+			return errors.New("injected checkout failure")
+		}
+		return nil
+	})
+	events := len(g.published())
+
+	_, err := g.svc.Undo(context.Background(), agent, 1)
+
+	g.setIntercept(nil)
+	var partial *PartialError
+	if !errors.As(err, &partial) || !slices.Equal(partial.Paths, []string{"a.txt"}) {
+		t.Fatalf("err = %v, want partial with a.txt left", err)
+	}
+	if !g.one(agent).undone() || len(g.published()) != events+1 {
+		t.Error("a partial undo must keep its preundo snapshot and be announced")
+	}
+	g.redo(1)
+	g.wantFiles("after redo", after)
+}
+
+func TestUndoUnknown(t *testing.T) {
+	t.Parallel()
+	g := newRig(t)
+	for _, name := range []string{agent, "nobody"} {
+		if _, err := g.svc.Undo(context.Background(), name, 1); !errors.Is(err, ErrNotFound) {
+			t.Errorf("undo for %s: err = %v", name, err)
+		}
+	}
+}

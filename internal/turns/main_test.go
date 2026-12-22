@@ -53,6 +53,8 @@ func newRepo(t *testing.T) string {
 		if err := os.RemoveAll(filepath.Join(dir, ".git", "hooks")); err != nil {
 			t.Fatal(err)
 		}
+		// Every ref update is a full disk flush otherwise.
+		gittest.Run(t, dir, "config", "core.fsync", "none")
 		gittest.Write(t, filepath.Join(dir, "a.txt"), "a\n")
 		gittest.Write(t, filepath.Join(dir, "b.txt"), "b\n")
 		gittest.Write(t, filepath.Join(dir, ".gitignore"), "ignored.log\n")

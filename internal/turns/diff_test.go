@@ -233,9 +233,7 @@ func TestListIsCappedWhileATurnRuns(t *testing.T) {
 	t.Parallel()
 	g := newRig(t)
 	r := mustOpen(t, g.dir)
-	for seq := 1; seq <= maxTurns; seq++ {
-		writeTurn(t, r, agent, seq)
-	}
+	writeTurns(t, r, agent, upTo(maxTurns)...)
 	g.submit(agent, "eleven", "k")
 	if l := g.list(); len(l.Turns) != maxTurns || l.Turns[0].Seq != maxTurns+1 {
 		t.Errorf("listed %d turns from %d, want 10 from 11", len(l.Turns), l.Turns[0].Seq)

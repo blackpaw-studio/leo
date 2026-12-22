@@ -10,22 +10,35 @@ import (
 	"github.com/blackpaw-studio/leo/internal/git/gittest"
 )
 
-// writeTurn records a finished turn whose base and end are the current tree.
-func writeTurn(t *testing.T, r *repo, agent string, seq int) {
+// writeTurns records finished turns whose base and end are the current tree.
+func writeTurns(t *testing.T, r *repo, agent string, seqs ...int) {
 	t.Helper()
 	ctx := context.Background()
 	tree := mustSnapshot(t, r)
-	base, err := r.commitMeta(ctx, tree, baseMeta{V: metaVersion, Seq: seq, Agent: agent, Root: r.root, PromptPreview: "line \"one\"\nétwo"})
-	if err != nil {
+	var updates []refUpdate
+	for _, seq := range seqs {
+		base, err := r.commitMeta(ctx, tree, baseMeta{V: metaVersion, Seq: seq, Agent: agent, Root: r.root, PromptPreview: "line \"one\"\nétwo"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		end, err := r.commitMeta(ctx, tree, endMeta{V: metaVersion, Seq: seq, Agent: agent, Root: r.root, Outcome: OutcomeCompleted})
+		if err != nil {
+			t.Fatal(err)
+		}
+		updates = append(updates, createRef(agent, seq, refBase, base), createRef(agent, seq, refEnd, end))
+	}
+	if err := r.updateRefs(ctx, updates...); err != nil {
 		t.Fatal(err)
 	}
-	end, err := r.commitMeta(ctx, tree, endMeta{V: metaVersion, Seq: seq, Agent: agent, Root: r.root, Outcome: OutcomeCompleted})
-	if err != nil {
-		t.Fatal(err)
+}
+
+// upTo is 1 to n.
+func upTo(n int) []int {
+	seqs := make([]int, n)
+	for i := range seqs {
+		seqs[i] = i + 1
 	}
-	if err := r.updateRefs(ctx, createRef(agent, seq, refBase, base), createRef(agent, seq, refEnd, end)); err != nil {
-		t.Fatal(err)
-	}
+	return seqs
 }
 
 func mustLoad(t *testing.T, r *repo, agent string) history {
@@ -48,8 +61,8 @@ func seqs(h history) string {
 func TestTurnsRoundTripThroughRefs(t *testing.T) {
 	t.Parallel()
 	r := mustOpen(t, newRepo(t))
-	writeTurn(t, r, "alpha", 1)
-	writeTurn(t, r, "alpha-two", 5)
+	writeTurns(t, r, "alpha", 1)
+	writeTurns(t, r, "alpha-two", 5)
 
 	h := mustLoad(t, r, "alpha")
 
@@ -74,10 +87,8 @@ func TestTurnsRoundTripThroughRefs(t *testing.T) {
 func TestPruneKeepsNewestTen(t *testing.T) {
 	t.Parallel()
 	r := mustOpen(t, newRepo(t))
-	for seq := 1; seq <= 12; seq++ {
-		writeTurn(t, r, "alpha", seq)
-	}
-	writeTurn(t, r, "beta", 1)
+	writeTurns(t, r, "alpha", upTo(12)...)
+	writeTurns(t, r, "beta", 1)
 
 	if err := r.updateRefs(context.Background(), mustLoad(t, r, "alpha").prune()...); err != nil {
 		t.Fatal(err)
@@ -99,7 +110,7 @@ func TestTurnsOfAnotherWorktreeAreHidden(t *testing.T) {
 	dir := newRepo(t)
 	linked := filepath.Join(t.TempDir(), "linked")
 	gittest.Run(t, dir, "worktree", "add", "-q", linked)
-	writeTurn(t, mustOpen(t, dir), "alpha", 4)
+	writeTurns(t, mustOpen(t, dir), "alpha", 4)
 
 	h := mustLoad(t, mustOpen(t, linked), "alpha")
 
@@ -111,7 +122,7 @@ func TestTurnsOfAnotherWorktreeAreHidden(t *testing.T) {
 func TestUnreadableTurnIsSkippedButCounted(t *testing.T) {
 	t.Parallel()
 	r := mustOpen(t, newRepo(t))
-	writeTurn(t, r, "alpha", 1)
+	writeTurns(t, r, "alpha", 1)
 	gittest.Run(t, r.root, "update-ref", "refs/leo/turns/alpha/7/base", "HEAD")
 
 	h := mustLoad(t, r, "alpha")

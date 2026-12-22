@@ -217,24 +217,23 @@ const modeGitlink = "160000"
 // submodule already in the index it would instead run `git status` inside it,
 // and with that the filter commands of the submodule's own config.
 func (r *repo) forgetSubmodules(ctx context.Context, index string) error {
-	out, err := r.gitEnv(ctx, indexEnv(index), nil, "ls-files", "-s", "-z")
+	entries, err := r.indexEntries(ctx, indexEnv(index))
 	if err != nil {
 		return err
 	}
-	var paths strings.Builder
-	for _, entry := range strings.Split(string(out), "\x00") {
-		if !strings.HasPrefix(entry, modeGitlink+" ") {
+	var paths []string
+	for _, e := range entries {
+		if e.mode != modeGitlink {
 			continue
 		}
-		_, path, _ := strings.Cut(entry, "\t")
-		if _, err := os.Lstat(filepath.Join(r.root, path, ".git")); err == nil {
-			paths.WriteString(path + "\x00")
+		if _, err := os.Lstat(filepath.Join(r.root, e.path, ".git")); err == nil {
+			paths = append(paths, e.path)
 		}
 	}
-	if paths.Len() == 0 {
+	if len(paths) == 0 {
 		return nil
 	}
-	_, err = r.gitEnv(ctx, indexEnv(index), strings.NewReader(paths.String()), "update-index", "-z", "--force-remove", "--stdin")
+	_, err = r.gitEnv(ctx, indexEnv(index), nulList(paths), "update-index", "-z", "--force-remove", "--stdin")
 	return err
 }
 

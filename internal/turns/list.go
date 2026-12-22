@@ -78,16 +78,22 @@ func (s *Service) List(ctx context.Context, agent string) (List, error) {
 	return list, nil
 }
 
-// openAgent opens the work tree of a known agent that has turn snapshots.
-func (s *Service) openAgent(ctx context.Context, agent string) (*repo, error) {
+// supported finds a known agent that has turn snapshots.
+func (s *Service) supported(agent string) (AgentInfo, error) {
 	info, ok, err := s.Agents.Lookup(agent)
 	if err != nil {
-		return nil, fmt.Errorf("looking up agent: %w", err)
+		return AgentInfo{}, fmt.Errorf("looking up agent: %w", err)
 	}
 	if !ok {
-		return nil, fmt.Errorf("agent %q: %w", agent, ErrNotFound)
+		return AgentInfo{}, fmt.Errorf("agent %q: %w", agent, ErrNotFound)
 	}
-	if err := info.unsupported(); err != nil {
+	return info, info.unsupported()
+}
+
+// openAgent opens that agent's work tree.
+func (s *Service) openAgent(ctx context.Context, agent string) (*repo, error) {
+	info, err := s.supported(agent)
+	if err != nil {
 		return nil, err
 	}
 	return openRepo(ctx, s.Runner, info.Workspace, s.Logf)
@@ -108,6 +114,11 @@ func (s *Service) describe(ctx context.Context, r *repo, agent string, h history
 	counts, err := s.counts(ctx, r, rec)
 	if err != nil {
 		return Turn{}, err
+	}
+	if turn.Undoable {
+		if turn.Undoable, err = r.writable(ctx, rec); err != nil {
+			return Turn{}, err
+		}
 	}
 	ended := rec.endMeta.EndedAt
 	turn.EndedAt, turn.Outcome, turn.Shared, turn.EndCommit = &ended, rec.endMeta.Outcome, rec.endMeta.Shared, rec.end.commit

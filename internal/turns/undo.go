@@ -1,0 +1,211 @@
+package turns
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+var (
+	// ErrNotUndoable reports a turn that isn't the newest one in place, hasn't
+	// ended, or touches files whose snapshots can't be written back.
+	ErrNotUndoable = errors.New("the turn can't be undone")
+	// ErrNotRedoable reports a turn whose undo isn't the most recent, or that
+	// a later turn has expired.
+	ErrNotRedoable = errors.New("the undo can't be redone")
+)
+
+// DriftError reports paths that changed since the turn; nothing was touched.
+type DriftError struct{ Paths []string }
+
+func (e *DriftError) Error() string {
+	return fmt.Sprintf("%d of the turn's files changed since", len(e.Paths))
+}
+
+// PartialError reports a restore that failed midway, with the paths it didn't
+// get to. The preundo snapshot is kept, so a redo can put everything back.
+type PartialError struct {
+	Paths []string
+	Err   error
+}
+
+func (e *PartialError) Error() string {
+	return fmt.Sprintf("%d files not restored: %v", len(e.Paths), e.Err)
+}
+
+func (e *PartialError) Unwrap() error { return e.Err }
+
+// preundoMeta is the preundo commit's message.
+type preundoMeta struct {
+	V     int    `json:"v"`
+	Seq   int    `json:"seq"`
+	Agent string `json:"agent"`
+	Root  string `json:"root"`
+}
+
+// Undo puts the files turn seq changed back to how they were at its start. It
+// refuses with a *DriftError when any of them changed since the turn. HEAD,
+// commits and the user's index stay as they are.
+func (s *Service) Undo(ctx context.Context, agent string, seq int) (Turn, error) {
+	return s.restore(ctx, agent, seq, true)
+}
+
+// Redo takes back the undo of turn seq.
+func (s *Service) Redo(ctx context.Context, agent string, seq int) (Turn, error) {
+	return s.restore(ctx, agent, seq, false)
+}
+
+func (s *Service) restore(ctx context.Context, agent string, seq int, undo bool) (Turn, error) {
+	// A caller that hangs up must not leave the restore half done.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), operationTimeout)
+	defer cancel()
+	info, err := s.supported(agent)
+	if err != nil {
+		return Turn{}, err
+	}
+	at, err := toplevel(ctx, s.Runner, info.Workspace)
+	if err != nil {
+		return Turn{}, err
+	}
+	unlock, err := s.lockRoot(ctx, at)
+	if err != nil {
+		return Turn{}, fmt.Errorf("waiting for the work tree: %w", err)
+	}
+	defer unlock()
+	r, err := openRepo(ctx, s.Runner, info.Workspace, s.Logf)
+	if err != nil {
+		return Turn{}, err
+	}
+	if r.root != at {
+		return Turn{}, errors.New("the agent's workspace moved")
+	}
+	h, err := r.load(ctx, agent)
+	if err != nil {
+		return Turn{}, err
+	}
+	rec, ok := h.find(seq)
+	if !ok {
+		return Turn{}, fmt.Errorf("turn %d: %w", seq, ErrNotFound)
+	}
+	if undo && undoableSeq(h.turns) != seq {
+		return Turn{}, ErrNotUndoable
+	}
+	if !undo && (redoableSeq(h.turns) != seq || rec.end == nil) {
+		return Turn{}, ErrNotRedoable
+	}
+	if writable, err := r.writable(ctx, rec); err != nil {
+		return Turn{}, err
+	} else if !writable {
+		if undo {
+			return Turn{}, ErrNotUndoable
+		}
+		return Turn{}, ErrNotRedoable
+	}
+	workspace, err := within(r.root, info.Workspace)
+	if err != nil {
+		return Turn{}, err
+	}
+	err = r.restoreTurn(ctx, agent, rec, undo, workspace)
+	var partial *PartialError
+	if err == nil || errors.As(err, &partial) {
+		s.publish(agent)
+	}
+	if err != nil {
+		return Turn{}, err
+	}
+	if h, err = r.load(ctx, agent); err != nil {
+		return Turn{}, err
+	}
+	if rec, ok = h.find(seq); !ok {
+		return Turn{}, fmt.Errorf("turn %d: %w", seq, ErrNotFound)
+	}
+	return s.describe(ctx, r, agent, h, rec)
+}
+
+// restoreTurn runs one undo or redo. Callers hold the work tree's lock.
+func (r *repo) restoreTurn(ctx context.Context, agent string, rec record, undo bool, workspace string) error {
+	current, err := r.snapshotTree(ctx)
+	if err != nil {
+		return err
+	}
+	req := restoreRequest{base: rec.base.tree, end: rec.end.tree, current: current, workspace: workspace}
+	if undo {
+		req.expected, req.target = rec.end.tree, rec.base.tree
+	} else {
+		req.expected, req.target, req.resume = rec.base.tree, rec.preundo.tree, true
+	}
+	root, err := os.OpenRoot(r.root)
+	if err != nil {
+		return fmt.Errorf("opening the work tree: %w", err)
+	}
+	defer root.Close()
+	plan, drifted, err := r.planRestore(ctx, root, req)
+	if err != nil {
+		return err
+	}
+	if len(drifted) > 0 {
+		return &DriftError{Paths: drifted}
+	}
+	if !undo {
+		if err := r.apply(ctx, root, plan, func() error { return nil }); err != nil {
+			return err
+		}
+		return r.updateRefs(ctx, deleteRef(agent, rec.seq, refPreundo))
+	}
+	// The ref that marks the turn undone is written only once nothing stands
+	// against the undo, and before the first file changes.
+	return r.apply(ctx, root, plan, func() error {
+		commit, err := r.commitMeta(ctx, current, preundoMeta{V: metaVersion, Seq: rec.seq, Agent: agent, Root: r.root})
+		if err != nil {
+			return err
+		}
+		return r.updateRefs(ctx, createRef(agent, rec.seq, refPreundo, commit))
+	})
+}
+
+// within is dir relative to root, slash-separated.
+func within(root, dir string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", fmt.Errorf("resolving workspace: %w", err)
+	}
+	rel, err := filepath.Rel(root, resolved)
+	if err != nil {
+		return "", fmt.Errorf("resolving workspace: %w", err)
+	}
+	return filepath.ToSlash(rel), nil
+}
+
+// writable reports whether a turn's snapshots can be written back. Those of a
+// path behind a filter the repository defines can't: that filter is off here,
+// so its snapshot may hold either form of the file.
+func (r *repo) writable(ctx context.Context, rec record) (bool, error) {
+	if len(r.blanked) == 0 {
+		return true, nil
+	}
+	changes, err := r.turnPaths(ctx, rec.base.tree, rec.end.tree)
+	if err != nil || len(changes) == 0 {
+		return err == nil, err
+	}
+	paths := slices.Sorted(maps.Keys(changes))
+	if slices.ContainsFunc(paths, func(p string) bool { return path.Base(p) == ".gitattributes" }) {
+		return false, nil // which paths were filtered is itself what changed
+	}
+	out, err := r.git(ctx, nulList(paths), "check-attr", "-z", "--stdin", "filter")
+	if err != nil {
+		return false, err
+	}
+	fields := strings.Split(string(out), "\x00") // path, "filter", driver
+	for i := 2; i < len(fields); i += 3 {
+		if r.blanked[fields[i]] {
+			return false, nil
+		}
+	}
+	return true, nil
+}

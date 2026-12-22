@@ -26,6 +26,9 @@ const (
 	// cancelGrace is how long a cancelled git gets to remove its lock files
 	// after SIGTERM before it is killed.
 	cancelGrace = 100 * time.Millisecond
+	// outputGrace is how long output may trail an exited git. It only runs out
+	// when something still holds the pipe, or the host is badly overloaded.
+	outputGrace = time.Second
 )
 
 // Cmd is one git invocation: Args are what follows `git`, Env is added to the
@@ -82,22 +85,37 @@ func hardenedEnv(environ []string) []string {
 // ExecRunner runs the real git, hardened, never through a shell.
 type ExecRunner struct{}
 
-func (ExecRunner) command(ctx context.Context, c Cmd) *exec.Cmd {
+// command prepares git in its own process group, so that cancelling ctx also
+// ends any filter process git started. Call release once it was waited for.
+func (ExecRunner) command(ctx context.Context, c Cmd) (cmd *exec.Cmd, release func()) {
 	args := append(append([]string{}, hardenedArgs...), c.Args...)
-	cmd := exec.CommandContext(ctx, "git", args...) // #nosec G204 -- args are built by this package, never from a shell string
+	cmd = exec.CommandContext(ctx, "git", args...) // #nosec G204 -- args are built by this package, never from a shell string
 	cmd.Dir = c.Dir
 	cmd.Env = append(hardenedEnv(os.Environ()), c.Env...)
 	cmd.Stdin = c.Stdin
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-	cmd.WaitDelay = cancelGrace
-	return cmd
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	waited := make(chan struct{})
+	cmd.Cancel = func() error {
+		group := -cmd.Process.Pid
+		go func() {
+			select {
+			case <-waited:
+			case <-time.After(cancelGrace):
+				_ = syscall.Kill(group, syscall.SIGKILL)
+			}
+		}()
+		return syscall.Kill(group, syscall.SIGTERM)
+	}
+	cmd.WaitDelay = outputGrace
+	return cmd, func() { close(waited) }
 }
 
 // Run implements Runner.
 func (e ExecRunner) Run(ctx context.Context, c Cmd) ([]byte, []byte, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	cmd := e.command(ctx, c)
+	cmd, release := e.command(ctx, c)
+	defer release()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
@@ -109,7 +127,8 @@ func (e ExecRunner) Run(ctx context.Context, c Cmd) ([]byte, []byte, int, error)
 func (e ExecRunner) Stream(ctx context.Context, c Cmd, read func(io.Reader) error) error {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	cmd := e.command(ctx, c)
+	cmd, release := e.command(ctx, c)
+	defer release()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()

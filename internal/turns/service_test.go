@@ -517,9 +517,7 @@ func TestEndPrunesOldTurns(t *testing.T) {
 	t.Parallel()
 	g := newRig(t)
 	r := mustOpen(t, g.dir)
-	for seq := 1; seq <= maxTurns; seq++ {
-		writeTurn(t, r, agent, seq)
-	}
+	writeTurns(t, r, agent, upTo(maxTurns)...)
 	g.turn("eleven", "a.txt", "x\n")
 	turns := g.history(agent)
 	if len(turns) != maxTurns || turns[0].seq != 2 {
