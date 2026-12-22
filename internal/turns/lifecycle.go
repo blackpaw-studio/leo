@@ -85,12 +85,16 @@ func (s *Service) startTurn(ev Event) {
 	ctx, cancel := context.WithTimeout(context.Background(), s.Budget)
 	defer cancel()
 	s.markWorking(ev.Agent, s.rootOf(ctx, info.Workspace))
-	if info.unsupported() != nil {
-		return
-	}
 	s.mu.Lock()
 	st := s.agent(ev.Agent)
+	following := st.open != nil || st.ending != nil
 	s.mu.Unlock()
+	if info.unsupported() != nil {
+		if following {
+			s.startUnrecorded(st, ev.Agent, info)
+		}
+		return
+	}
 	unlock, err := st.starting.lock(ctx)
 	if err != nil {
 		return // a retry of a submit still being recorded
@@ -106,7 +110,72 @@ func (s *Service) startTurn(ev Event) {
 	defer cancelFallback()
 	if err := s.begin(fallbackCtx, st, ev, info, true); err != nil {
 		s.Logf("turns: turn of %q not recorded: %v", ev.Agent, err)
+		s.startUnrecorded(st, ev.Agent, info)
 	}
+}
+
+// startUnrecorded notes that agent began a turn there is no base for. The turn
+// before it, if still open, can't be closed from here on. That holds in memory
+// at once; a ref carries it over a daemon restart.
+func (s *Service) startUnrecorded(st *agentState, agent string, info AgentInfo) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st.unrecorded = true
+	st.open, st.stopped = nil, nil
+	ending := st.ending
+	if ending != nil {
+		ending.cancel()
+	}
+	if s.closed {
+		return
+	}
+	s.pending.Go(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
+		defer cancel()
+		if ending != nil {
+			<-ending.done
+		}
+		var unsupported *UnsupportedError
+		if err := s.markLost(ctx, st, agent, info); err != nil && !errors.As(err, &unsupported) {
+			s.Logf("turns: marking the open turn of %q lost: %v", agent, err)
+		}
+	})
+}
+
+// markLost writes the ref for startUnrecorded, unless a start was recorded in
+// the meantime.
+func (s *Service) markLost(ctx context.Context, st *agentState, agent string, info AgentInfo) error {
+	unlock, err := st.starting.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if !s.isUnrecorded(st) {
+		return nil
+	}
+	r, err := openRepo(ctx, s.Runner, info.Workspace, s.Logf)
+	if err != nil {
+		return err
+	}
+	h, err := r.load(ctx, agent)
+	if err != nil {
+		return err
+	}
+	last, ok := h.newest()
+	if !ok || last.end != nil || last.lost {
+		return nil
+	}
+	if err := r.updateRefs(ctx, createRef(agent, last.seq, refLost, last.base.commit)); err != nil {
+		return err
+	}
+	s.publish(agent)
+	return nil
+}
+
+func (s *Service) isUnrecorded(st *agentState) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return st.unrecorded
 }
 
 // begin writes a new turn's base, unless the submit belongs to the turn
@@ -122,6 +191,10 @@ func (s *Service) begin(ctx context.Context, st *agentState, ev Event, info Agen
 	}
 	if s.belongsToOpenTurn(st, ev, r.root) {
 		return nil
+	}
+	unrecorded := s.isUnrecorded(st)
+	if fallback && unrecorded {
+		return errors.New("the turn before it wasn't recorded")
 	}
 	if err := s.settle(ctx, st, fallback); err != nil {
 		return err
@@ -156,9 +229,12 @@ func (s *Service) begin(ctx context.Context, st *agentState, ev Event, info Agen
 		return err
 	}
 	updates := []refUpdate{createRef(ev.Agent, meta.Seq, refBase, commit)}
-	// A last turn that never got its end ends here. The fallback has no tree
-	// for it, and only runs when there is no such turn.
-	if last, ok := h.newest(); ok && last.end == nil {
+	// A last turn that never got its end ends here, unless an unrecorded one
+	// came between. The fallback has no tree for it, and only runs when there
+	// is no such turn.
+	if last, ok := h.newest(); ok && last.end == nil && unrecorded {
+		updates = append(updates, h.drop(last.seq)...)
+	} else if ok && last.end == nil {
 		end, err := s.commitEnd(ctx, r, st, ev.Agent, last, snap)
 		if err != nil {
 			return err
@@ -171,7 +247,7 @@ func (s *Service) begin(ctx context.Context, st *agentState, ev Event, info Agen
 	}
 	s.mu.Lock()
 	st.open = &openTurn{seq: meta.Seq, key: ev.Key, root: r.root, shared: s.othersWorkingLocked(ev.Agent, r.root)}
-	st.stopped = nil
+	st.stopped, st.unrecorded = nil, false
 	s.mu.Unlock()
 	s.publish(ev.Agent)
 	return nil
@@ -196,7 +272,11 @@ func (s *Service) recoverOpen(ctx context.Context, r *repo, st *agentState, agen
 		return nil
 	}
 	st.loaded = true
-	if last, ok := h.newest(); ok && last.end == nil {
+	last, ok := h.newest()
+	if ok && last.lost {
+		st.unrecorded = true
+	}
+	if ok && last.end == nil && !st.unrecorded {
 		st.open = &openTurn{seq: last.seq, key: last.baseMeta.Key, root: r.root, shared: true}
 	} else {
 		st.stopped = nil
@@ -277,7 +357,7 @@ func (s *Service) endTurn(agent string, outcome Outcome) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.agent(agent)
-	if s.closed || st.ending != nil || (st.loaded && st.open == nil) {
+	if s.closed || st.ending != nil || st.unrecorded || (st.loaded && st.open == nil) {
 		return
 	}
 	if st.stopped == nil {
@@ -319,7 +399,7 @@ func (s *Service) finish(ctx context.Context, st *agentState, agent string, info
 		return err
 	}
 	last, ok := h.newest()
-	if !ok || last.end != nil {
+	if !ok || last.end != nil || s.isUnrecorded(st) {
 		s.clearOpen(st)
 		return nil
 	}
@@ -360,7 +440,7 @@ func (s *Service) commitEnd(ctx context.Context, r *repo, st *agentState, agent 
 	commit, err := r.commitMeta(ctx, snap.tree, endMeta{
 		V: metaVersion, Seq: last.seq, Agent: agent, StartedAt: base.StartedAt, EndedAt: ended.at,
 		Outcome: ended.outcome, PromptPreview: base.PromptPreview, Baseline: base.Baseline, Root: r.root,
-		Shared: shared || s.dispatchWorked(ctx, r.root, base.StartedAt, ended.at),
+		Shared:  shared || s.dispatchWorked(ctx, r.root, base.StartedAt, ended.at),
 		Missing: snap.missing,
 	})
 	return createRef(agent, last.seq, refEnd, commit), err

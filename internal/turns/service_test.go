@@ -117,6 +117,14 @@ func (g *rig) restart() {
 	})
 }
 
+func (g *rig) setEnabled(on bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	info := g.agents[agent]
+	info.Enabled = on
+	g.agents[agent] = info
+}
+
 func (g *rig) submit(name, prompt, key string) {
 	g.svc.Observe(Event{Agent: name, Kind: "UserPromptSubmit", Prompt: prompt, Key: key})
 }
@@ -370,33 +378,88 @@ func TestFailedEndIsClosedByTheNextTurnWithItsOutcome(t *testing.T) {
 
 // A start waits for the last turn's end snapshot, but not past its budget: it
 // then stops that snapshot, which would otherwise record the new turn's edits.
+// When the new turn can't be recorded either, the last one can't be closed any
+// more, by whatever comes next.
 func TestStartGivesUpOnAStuckEndSnapshot(t *testing.T) {
 	t.Parallel()
-	g := newRig(t)
-	g.turn("one", "a.txt", "one\n")
-	g.budget = 300 * time.Millisecond
-	g.restart()
-	g.setIntercept(func(ctx context.Context, c Cmd) error {
+	stuck := func(ctx context.Context, c Cmd) error {
 		if c.Args[0] == "add" {
 			<-ctx.Done()
 			return ctx.Err()
 		}
 		return nil
-	})
-	g.submit(agent, "two", "two") // falls back to turn 1's end
-	g.write("a.txt", "two\n")
-	g.svc.Observe(Event{Agent: agent, Kind: "Stop"})
-	g.submit(agent, "three", "three")
-	g.setIntercept(nil)
-	g.svc.pending.Wait()
-
-	turns := g.history(agent)
-	if len(turns) != 2 || turns[1].end != nil {
-		t.Fatalf("turns = %+v, want turn 2 still open", turns)
 	}
+	for name, next := range map[string]func(g *rig){
+		"its end":                    func(g *rig) { g.end(agent, "Stop") },
+		"its end after a restart":    func(g *rig) { g.restart(); g.end(agent, "Stop") },
+		"a lost end":                 func(*rig) {},
+		"a lost end and a restart":   func(g *rig) { g.restart() },
+		"another unrecorded start":   func(g *rig) { defer g.failAdds()(); g.submit(agent, "again", "again") },
+		"snapshots being turned off": func(g *rig) { g.setEnabled(false); g.submit(agent, "x", "x"); g.setEnabled(true) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := newRig(t)
+			g.turn("one", "a.txt", "one\n")
+			g.submit(agent, "two", "two")
+			g.write("a.txt", "two\n")
+			g.setIntercept(stuck)
+			g.svc.Observe(Event{Agent: agent, Kind: "Stop"})
+			g.svc.mu.Lock()
+			g.svc.Budget = 300 * time.Millisecond
+			g.svc.mu.Unlock()
+			g.submit(agent, "three", "three")
+			g.setIntercept(nil)
+			g.svc.pending.Wait()
+			g.budget = time.Minute
+			g.svc.mu.Lock()
+			g.svc.Budget = time.Minute
+			g.svc.mu.Unlock()
+
+			g.write("three.txt", "from turn three\n")
+			next(g)
+			g.svc.pending.Wait()
+			if l := g.list(); len(l.Turns) != 1 || l.Turns[0].Seq != 1 || l.Turns[0].Undoable {
+				t.Errorf("turns after an unrecorded one = %+v, want only turn 1, not undoable", l.Turns)
+			}
+			g.turn("four", "four.txt", "four\n")
+
+			for _, turn := range g.list().Turns {
+				d, err := g.svc.Diff(context.Background(), agent, turn.Seq)
+				must(t, err)
+				for _, f := range d.Files {
+					if f.Path == "three.txt" {
+						t.Errorf("turn %q claims turn three's file", turn.PromptPreview)
+					}
+				}
+			}
+			if l := g.list(); len(l.Turns) != 2 || l.Turns[0].PromptPreview != "four" || !l.Turns[0].Undoable {
+				t.Errorf("turns = %+v, want four and one", l.Turns)
+			}
+		})
+	}
+}
+
+// The turn after an unrecorded one can't start from the last recorded end:
+// the edits since then are another turn's.
+func TestNoFallbackAcrossAnUnrecordedTurn(t *testing.T) {
+	t.Parallel()
+	g := newRig(t)
+	g.turn("one", "a.txt", "one\n")
+	g.setIntercept(func(context.Context, Cmd) error { return errors.New("git is broken") })
+	g.submit(agent, "two", "two")
+	g.setIntercept(nil)
+	g.write("two.txt", "two\n")
 	g.end(agent, "Stop")
-	if turns = g.history(agent); turns[1].end == nil || g.show(turns[1].end, "a.txt") != "two" {
-		t.Errorf("turn 2 = %+v, want the next end hook to close it", turns[1])
+
+	restore := g.failAdds()
+	g.submit(agent, "three", "three")
+	restore()
+	g.write("a.txt", "three\n")
+	g.end(agent, "Stop")
+
+	if n := len(g.history(agent)); n != 1 {
+		t.Errorf("got %d turns, want only the first", n)
 	}
 }
 

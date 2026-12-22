@@ -41,6 +41,7 @@ In the workspace repository's own refs, and nowhere else:
 refs/leo/turns/<agent>/<seq>/base      the work tree when the turn started
 refs/leo/turns/<agent>/<seq>/end       the work tree when it ended
 refs/leo/turns/<agent>/<seq>/preundo   the work tree just before an undo; present while undone
+refs/leo/turns/<agent>/<seq>/lost      marks a turn whose end was never recorded
 ```
 
 Each is a commit on top of `HEAD` at the time, with JSON metadata as its message. Older turns are pruned as new ones end. An agent that is renamed starts over under its new name.
@@ -92,12 +93,13 @@ On the web API and, with the same paths, on the daemon's Unix socket.
 
 - **`outcome`:** `completed`, `interrupted`, `failed`, or `running`. A running turn has no `ended_at` or `end_commit`, and its counts are zero.
 - **`baseline`:** `prompt` when the turn's start was recorded as it began. `previous_end` when that took over 2 seconds or failed, and the last turn's end stands in: edits made between the two turns then count as this turn's.
+- **Dropped turns:** when neither a turn's end nor the next turn's start could be recorded in time, the first turn leaves the list, since its changes can't be told from the next one's.
 - **`shared`:** another agent, or a dispatch not isolated in a worktree, worked in the same work tree during the turn. Its changes are in this turn's diff too. Also `true` when the daemon restarted during the turn and can't know.
 - **`baseline_commit`, `end_commit`:** readable with git from any worktree of the repository while the turn is kept.
 
 Each of a diff's `files` has `path`, `old_path` (renames), `status` (`added`, `modified`, `deleted`, `renamed`, `type_changed`), `old_mode`, `new_mode`, `additions`, `deletions`, `binary`, `patch` and `truncated`. A patch is cut at 1 MiB, and all of them together at 8 MiB; `truncated` marks the files that were.
 
-The event stream sends `agent_turns_changed {agent}` when a turn starts, ends, is undone or is redone, once the change can be read back. The capability is `turn_snapshots`, in the hello's `features`.
+The event stream sends `agent_turns_changed {agent}` when a turn starts, ends, is undone, is redone or is dropped, once the change can be read back. The capability is `turn_snapshots`, in the hello's `features`.
 
 ### Errors
 

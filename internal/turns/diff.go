@@ -70,7 +70,7 @@ func (s *Service) Diff(ctx context.Context, agent string, seq int) (TurnDiff, er
 		return TurnDiff{}, err
 	}
 	rec, ok := h.find(seq)
-	if !ok {
+	if !ok || rec.lost {
 		return TurnDiff{}, fmt.Errorf("turn %d: %w", seq, ErrNotFound)
 	}
 	if rec.end == nil {

@@ -106,6 +106,10 @@ type agentState struct {
 	stopped *stop
 	// ending is the end snapshot being taken, if any.
 	ending *ending
+	// unrecorded is set while a turn went unrecorded since the last recorded
+	// start. Nothing before it can be closed or built upon: that would claim
+	// its edits for another turn.
+	unrecorded bool
 }
 
 type openTurn struct {

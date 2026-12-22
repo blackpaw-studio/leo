@@ -69,6 +69,9 @@ func (s *Service) List(ctx context.Context, agent string) (List, error) {
 	}
 	list := List{Supported: true, Root: r.root, Turns: []Turn{}}
 	for _, rec := range slices.Backward(h.turns[max(0, len(h.turns)-maxTurns):]) {
+		if rec.lost {
+			continue
+		}
 		turn, err := s.describe(ctx, r, agent, h, rec)
 		if err != nil {
 			return List{}, err

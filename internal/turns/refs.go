@@ -19,6 +19,10 @@ const (
 	refEnd    = "end"
 	// refPreundo present means the turn is undone.
 	refPreundo = "preundo"
+	// refLost, beside a base without an end, marks a turn that can't get one
+	// any more: another turn ran after it unrecorded, and the edits of the two
+	// can't be told apart. The next recorded start deletes it.
+	refLost = "lost"
 
 	metaVersion = 1
 	// maxTurns is how many turns an agent keeps.
@@ -91,6 +95,7 @@ type record struct {
 	base, end, preundo *snap
 	baseMeta           baseMeta
 	endMeta            endMeta
+	lost               bool
 }
 
 func (r record) undone() bool { return r.preundo != nil }
@@ -132,9 +137,16 @@ func (h history) prune() []refUpdate {
 	all := slices.Sorted(maps.Keys(h.refs))
 	var updates []refUpdate
 	for _, seq := range all[:max(0, len(all)-maxTurns)] {
-		for _, ref := range h.refs[seq] {
-			updates = append(updates, refUpdate("delete "+ref))
-		}
+		updates = append(updates, h.drop(seq)...)
+	}
+	return updates
+}
+
+// drop deletes every ref of one turn.
+func (h history) drop(seq int) []refUpdate {
+	var updates []refUpdate
+	for _, ref := range h.refs[seq] {
+		updates = append(updates, refUpdate("delete "+ref))
 	}
 	return updates
 }
@@ -231,5 +243,7 @@ func (r *record) add(kind string, s *snap, message string) {
 		}
 	case refPreundo:
 		r.preundo = s
+	case refLost:
+		r.lost = true
 	}
 }
