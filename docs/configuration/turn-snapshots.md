@@ -93,7 +93,7 @@ On the web API and, with the same paths, on the daemon's Unix socket.
 ```
 
 - **`outcome`:** `completed`, `interrupted`, `failed`, or `running`. A running turn has no `ended_at` or `end_commit`, and its counts are zero.
-- **`baseline`:** `prompt` when the turn's start was recorded as it began. `previous_end` when that took over 2 seconds or failed, and the last turn's end stands in: edits made between the two turns then count as this turn's.
+- **`baseline`:** `prompt` when the turn's start was recorded as it began. `previous_end` when that took over 2 seconds or failed, and the last turn's end stands in: edits made between the two turns then count as this turn's. After three starts in a row ran out of time in one repository, the next ones don't wait for it, and Leo tries again every 10 minutes.
 - **Dropped turns:** when neither a turn's end nor the next turn's start could be recorded in time, the first turn leaves the list, since its changes can't be told from the next one's.
 - **`shared`:** another agent, or a dispatch not isolated in a worktree, worked in the same work tree during the turn. Its changes are in this turn's diff too. Also `true` when the daemon restarted during the turn and can't know.
 - **`baseline_commit`, `end_commit`:** readable with git from any worktree of the repository while the turn is kept.

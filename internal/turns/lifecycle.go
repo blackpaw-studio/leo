@@ -84,7 +84,8 @@ func (s *Service) startTurn(ev Event) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), s.Budget)
 	defer cancel()
-	s.markWorking(ev.Agent, s.rootOf(ctx, info.Workspace))
+	root := s.rootOf(ctx, info.Workspace)
+	s.markWorking(ev.Agent, root)
 	s.mu.Lock()
 	st := s.agent(ev.Agent)
 	following := st.open != nil || st.ending != nil
@@ -100,17 +101,53 @@ func (s *Service) startTurn(ev Event) {
 		return // a retry of a submit still being recorded
 	}
 	defer unlock()
-	err = s.begin(ctx, st, ev, info, false)
-	var unsupported *UnsupportedError
-	if err == nil || errors.As(err, &unsupported) {
-		return
+	if root == "" {
+		root = info.Workspace // git didn't say in time
 	}
-	s.Logf("turns: start snapshot for %q failed, using what its last turn left: %v", ev.Agent, err)
+	skip := s.tooSlowToStart(root)
+	if !skip {
+		err = s.begin(ctx, st, ev, info, false)
+		var unsupported *UnsupportedError
+		if err == nil || errors.As(err, &unsupported) {
+			return
+		}
+		s.noteFailedStart(root, err)
+		s.Logf("turns: start snapshot for %q failed, using what its last turn left: %v", ev.Agent, err)
+	}
 	fallbackCtx, cancelFallback := context.WithTimeout(context.Background(), s.FallbackBudget)
 	defer cancelFallback()
 	if err := s.begin(fallbackCtx, st, ev, info, true); err != nil {
-		s.Logf("turns: turn of %q not recorded: %v", ev.Agent, err)
+		if !skip {
+			s.Logf("turns: turn of %q not recorded: %v", ev.Agent, err)
+		}
 		s.startUnrecorded(st, ev.Agent, info)
+	}
+}
+
+// tooSlowToStart reports whether root's start snapshots timed out so often that
+// a turn start shouldn't wait for another one now.
+func (s *Service) tooSlowToStart(root string) bool {
+	now := s.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	slow := s.slowStarts[root]
+	return slow.failures >= maxStartFailures && now.Before(slow.retryAt)
+}
+
+// noteFailedStart counts a start snapshot that ran out of time. Other failures
+// don't hold the prompt up. begin clears the count.
+func (s *Service) noteFailedStart(root string, err error) {
+	if !errors.Is(err, context.DeadlineExceeded) {
+		return
+	}
+	now := s.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	slow := slowStart{failures: s.slowStarts[root].failures + 1, retryAt: now.Add(startCooldown)}
+	s.slowStarts[root] = slow
+	if slow.failures == maxStartFailures {
+		s.Logf("turns: %q is too slow to snapshot when a turn starts; trying only every %v until one makes it in %v",
+			root, startCooldown, s.Budget)
 	}
 }
 
@@ -256,6 +293,10 @@ func (s *Service) begin(ctx context.Context, st *agentState, ev Event, info Agen
 	s.mu.Lock()
 	st.open = &openTurn{seq: meta.Seq, key: ev.Key, root: r.root, shared: s.othersWorkingLocked(ev.Agent, r.root)}
 	st.stopped, st.unrecorded = nil, false
+	if !fallback {
+		delete(s.slowStarts, r.root)
+		delete(s.slowStarts, info.Workspace)
+	}
 	s.mu.Unlock()
 	s.publish(ev.Agent)
 	return nil

@@ -16,6 +16,10 @@ const (
 	// report` gives one attempt.
 	defaultBudget         = 2 * time.Second
 	defaultFallbackBudget = 500 * time.Millisecond
+	// maxStartFailures start snapshots of one work tree in a row running out
+	// of time make the starts after them go without, for startCooldown.
+	maxStartFailures = 3
+	startCooldown    = 10 * time.Minute
 	// operationTimeout bounds an end snapshot, an undo or a redo, inside the
 	// HTTP servers' 30 s write timeout.
 	operationTimeout = 25 * time.Second
@@ -90,6 +94,8 @@ type Service struct {
 	roots map[string]string
 	// working maps each agent known to be mid-turn to its work tree.
 	working map[string]string
+	// slowStarts tracks work trees whose start snapshots run out of time.
+	slowStarts map[string]slowStart
 	// countCache holds finished turns' diff counts by their two commits.
 	countCache map[[2]string]diffCounts
 	limits     diffLimits
@@ -113,6 +119,13 @@ type agentState struct {
 	// start. Nothing before it can be closed or built upon: that would claim
 	// its edits for another turn.
 	unrecorded bool
+}
+
+// slowStart counts one work tree's timed-out start snapshots since the last
+// one that made it, and says when to try again once they are too many.
+type slowStart struct {
+	failures int
+	retryAt  time.Time
 }
 
 type openTurn struct {
@@ -153,6 +166,7 @@ func New(o Options) *Service {
 		roots:   map[string]string{},
 		working: map[string]string{},
 
+		slowStarts: map[string]slowStart{},
 		countCache: map[[2]string]diffCounts{},
 		limits:     defaultDiffLimits,
 	}

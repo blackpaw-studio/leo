@@ -632,3 +632,112 @@ func TestSemaphoreGivesUpOnlyWhenHeld(t *testing.T) {
 		unlock()
 	}
 }
+
+// A work tree that never makes the budget must not cost it on every prompt.
+func TestStartsStopTryingAWorkTreeThatIsTooSlow(t *testing.T) {
+	t.Parallel()
+	g := newRig(t)
+	g.agents["beta"] = g.agents[agent]
+	var logs []string
+	g.svc.Logf = func(format string, args ...any) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		logs = append(logs, fmt.Sprintf(format, args...))
+	}
+	adds := 0
+	slow := func(_ context.Context, c Cmd) error {
+		if c.Args[0] == "add" {
+			g.mu.Lock()
+			adds++
+			g.mu.Unlock()
+			return context.DeadlineExceeded
+		}
+		return nil
+	}
+	// prompt submits under name and reports how many snapshots that tried.
+	prompt := func(name, key string) int {
+		t.Helper()
+		g.mu.Lock()
+		adds = 0
+		g.mu.Unlock()
+		g.submit(name, key, key)
+		g.svc.pending.Wait()
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		return adds
+	}
+	g.turn("zero", "a.txt", "zero\n")
+	g.setIntercept(slow)
+	for i := range maxStartFailures {
+		// Whichever agent it is: the work tree is what's slow.
+		if n := prompt([]string{agent, "beta"}[i%2], fmt.Sprint("slow", i)); n != 1 {
+			t.Fatalf("start %d tried %d snapshots, want 1", i, n)
+		}
+	}
+	logged := len(logs)
+	for i := range 5 {
+		if n := prompt("beta", fmt.Sprint("skipped", i)); n != 0 {
+			t.Errorf("a start in the cooldown tried %d snapshots", n)
+		}
+	}
+	if len(logs) != logged {
+		t.Errorf("starts in the cooldown logged %q", logs[logged:])
+	}
+	if n := strings.Count(strings.Join(logs, "\n"), "too slow"); n != 1 {
+		t.Errorf("the cooldown was logged %d times in %q, want once", n, logs)
+	}
+
+	advance := func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.now = g.now.Add(startCooldown)
+	}
+	advance()
+	if n := prompt("beta", "retry"); n != 1 {
+		t.Errorf("the first start after the cooldown tried %d snapshots, want 1", n)
+	}
+	if n := prompt("beta", "still slow"); n != 0 {
+		t.Errorf("a failed retry was followed by %d snapshots, want another cooldown", n)
+	}
+
+	advance()
+	g.setIntercept(nil)
+	g.turn("fast again", "a.txt", "fast\n")
+	g.setIntercept(slow)
+	if n := prompt(agent, "slow once"); n != 1 {
+		t.Errorf("after a success one start tried %d snapshots, want 1", n)
+	}
+	if n := prompt(agent, "slow twice"); n != 1 {
+		t.Errorf("one failure after a success already started a cooldown")
+	}
+}
+
+// In the cooldown turns still build on what the last one left.
+func TestCooldownStillFallsBack(t *testing.T) {
+	t.Parallel()
+	g := newRig(t)
+	g.turn("zero", "a.txt", "zero\n")
+	for i := range maxStartFailures + 1 {
+		tried := false
+		g.setIntercept(func(_ context.Context, c Cmd) error {
+			if c.Args[0] == "add" {
+				tried = true
+				return context.DeadlineExceeded
+			}
+			return nil
+		})
+		g.submit(agent, "x", fmt.Sprint(i))
+		g.submit(agent, "queued", fmt.Sprint(i)) // takes no snapshot, so proves nothing
+		g.setIntercept(nil)
+		if want := i < maxStartFailures; tried != want {
+			t.Errorf("start %d tried a snapshot: %v, want %v", i, tried, want)
+		}
+		g.write("a.txt", fmt.Sprint(i))
+		g.end(agent, "Stop")
+	}
+	turns := g.history(agent)
+	last := turns[len(turns)-1]
+	if len(turns) != maxStartFailures+2 || last.endMeta.Baseline != BaselinePreviousEnd || last.end == nil {
+		t.Errorf("got %d turns, the last %+v; want every turn recorded", len(turns), last.endMeta)
+	}
+}
