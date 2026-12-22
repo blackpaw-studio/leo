@@ -175,7 +175,7 @@ func (r *repo) planRestore(ctx context.Context, root *os.Root, req restoreReques
 		plan.want[p] = want
 		switch {
 		case found[p].kind == foreign,
-			now != expected.at(p) && !(req.resume && now == want),
+			now != expected.at(p) && (!req.resume || now != want),
 			// Something git doesn't see: an ignored file, an edit behind
 			// assume-unchanged. Harmless if it is what we'd write anyway.
 			onDisk[p] != now && onDisk[p] != want:

@@ -135,7 +135,8 @@ func (r *repo) blankFilters(ctx context.Context) error {
 		}
 	}
 	if len(pairs) > 0 {
-		r.env = append(pairs, "GIT_CONFIG_COUNT="+strconv.Itoa(len(pairs)/2))
+		pairs = append(pairs, "GIT_CONFIG_COUNT="+strconv.Itoa(len(pairs)/2))
+		r.env = pairs
 	}
 	r.blanked = blanked
 	return nil

@@ -144,7 +144,7 @@ func (r *repo) restoreTurn(ctx context.Context, agent string, rec record, undo b
 	if err != nil {
 		return fmt.Errorf("opening the work tree: %w", err)
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	plan, drifted, err := r.planRestore(ctx, root, req)
 	if err != nil {
 		return err
