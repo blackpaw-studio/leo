@@ -1,14 +1,17 @@
 package turns
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Reason says why an agent's workspace has no turn snapshots.
@@ -180,11 +183,20 @@ func withTempIndex(fn func(path string) error) error {
 
 func indexEnv(path string) []string { return []string{"GIT_INDEX_FILE=" + path} }
 
-// snapshotTree writes the work tree, tracked and untracked but not ignored
-// files, as a tree object. It works in a copy of the user's index, whose stat
-// cache keeps large repos fast.
-func (r *repo) snapshotTree(ctx context.Context) (string, error) {
-	var tree string
+// snapshot is the work tree written as a tree object.
+type snapshot struct {
+	tree string
+	// missing are the paths git could not add: the files at or under them
+	// exist, but the tree lacks them or holds an older version. See
+	// repo.missingPaths.
+	missing []string
+}
+
+// snapshotTree records the work tree, tracked and untracked but not ignored
+// files. It works in a copy of the user's index, whose stat cache keeps large
+// repos fast.
+func (r *repo) snapshotTree(ctx context.Context) (snapshot, error) {
+	var snap snapshot
 	err := withTempIndex(func(index string) error {
 		if err := r.copyUserIndex(ctx, index); err != nil {
 			return err
@@ -201,14 +213,65 @@ func (r *repo) snapshotTree(ctx context.Context) (string, error) {
 		if exit > 1 {
 			return exitError("add", exit, stderr)
 		}
-		if exit == 1 {
+		if exit == 1 || bytes.Contains(stderr, []byte(unreadableDir)) {
 			r.logf("turns: snapshot of %q is missing some paths: %v", r.root, exitError("add", exit, stderr))
+			if snap.missing, err = r.missingPaths(ctx, index, string(stderr)); err != nil {
+				return err
+			}
 		}
 		out, err := r.gitEnv(ctx, indexEnv(index), nil, "write-tree")
-		tree = strings.TrimSpace(string(out))
+		snap.tree = strings.TrimSpace(string(out))
 		return err
 	})
-	return tree, err
+	return snap, err
+}
+
+const (
+	// unreadableDir starts the warning for a directory `git add` skipped; it
+	// still exits 0.
+	unreadableDir = "warning: could not open directory '"
+	// everyPath stands for the whole tree among missing paths.
+	everyPath = "."
+	// maxMissingPaths bounds the list kept in a turn's metadata.
+	maxMissingPaths = 100
+)
+
+// missingPaths names what an incomplete `git add` into index, with the given
+// stderr, left out. When that can't be told or stored exactly it is everyPath.
+func (r *repo) missingPaths(ctx context.Context, index, stderr string) ([]string, error) {
+	out, err := r.gitEnv(ctx, indexEnv(index), nil, "ls-files", "-z", "--others", "--modified", "--exclude-standard")
+	if err != nil {
+		return nil, err
+	}
+	paths := nulFields(out)
+	for line := range strings.Lines(stderr) {
+		if rest, ok := strings.CutPrefix(line, unreadableDir); ok {
+			end := strings.LastIndex(rest, "/': ")
+			if end < 0 {
+				return []string{everyPath}, nil
+			}
+			paths = append(paths, rest[:end])
+		}
+	}
+	if len(paths) == 0 || len(paths) > maxMissingPaths {
+		return []string{everyPath}, nil
+	}
+	for i, p := range paths {
+		if !utf8.ValidString(p) { // JSON would change it
+			return []string{everyPath}, nil
+		}
+		paths[i] = strings.TrimSuffix(p, "/")
+	}
+	return paths, nil
+}
+
+// isMissing reports whether p is at or under one of the missing paths, under
+// any casing.
+func isMissing(p string, missing []string) bool {
+	p = strings.ToLower(p) + "/"
+	return slices.ContainsFunc(missing, func(m string) bool {
+		return m == everyPath || strings.HasPrefix(p, strings.ToLower(m)+"/")
+	})
 }
 
 const modeGitlink = "160000"

@@ -23,11 +23,11 @@ func mustOpen(t *testing.T, workspace string) *repo {
 
 func mustSnapshot(t *testing.T, r *repo) string {
 	t.Helper()
-	tree, err := r.snapshotTree(context.Background())
+	snap, err := r.snapshotTree(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return tree
+	return snap.tree
 }
 
 func readFile(t *testing.T, path string) []byte {

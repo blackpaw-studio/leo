@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -130,11 +129,11 @@ func (s *Service) restore(ctx context.Context, agent string, seq int, undo bool)
 
 // restoreTurn runs one undo or redo. Callers hold the work tree's lock.
 func (r *repo) restoreTurn(ctx context.Context, agent string, rec record, undo bool, workspace string) error {
-	current, err := r.snapshotTree(ctx)
+	snap, err := r.snapshotTree(ctx)
 	if err != nil {
 		return err
 	}
-	req := restoreRequest{base: rec.base.tree, end: rec.end.tree, current: current, workspace: workspace}
+	req := restoreRequest{base: rec.base.tree, end: rec.end.tree, current: snap.tree, workspace: workspace}
 	if undo {
 		req.expected, req.target = rec.end.tree, rec.base.tree
 	} else {
@@ -161,7 +160,7 @@ func (r *repo) restoreTurn(ctx context.Context, agent string, rec record, undo b
 	// The ref that marks the turn undone is written only once nothing stands
 	// against the undo, and before the first file changes.
 	return r.apply(ctx, root, plan, func() error {
-		commit, err := r.commitMeta(ctx, current, preundoMeta{V: metaVersion, Seq: rec.seq, Agent: agent, Root: r.root})
+		commit, err := r.commitMeta(ctx, snap.tree, preundoMeta{V: metaVersion, Seq: rec.seq, Agent: agent, Root: r.root})
 		if err != nil {
 			return err
 		}
@@ -182,18 +181,37 @@ func within(root, dir string) (string, error) {
 	return filepath.ToSlash(rel), nil
 }
 
-// writable reports whether a turn's snapshots can be written back. Those of a
-// path behind a filter the repository defines can't: that filter is off here,
-// so its snapshot may hold either form of the file.
+// writable reports whether a turn's snapshots can be written back.
 func (r *repo) writable(ctx context.Context, rec record) (bool, error) {
-	if len(r.blanked) == 0 {
-		return true, nil
-	}
-	changes, err := r.turnPaths(ctx, rec.base.tree, rec.end.tree)
+	changes, err := r.treeDiff(ctx, rec.base.tree, rec.end.tree)
 	if err != nil || len(changes) == 0 {
 		return err == nil, err
 	}
-	paths := slices.Sorted(maps.Keys(changes))
+	var paths []string
+	for p, c := range changes {
+		// The files of a nested repo aren't in its snapshot. Once it is gone
+		// they are lost, or look like files the turn added.
+		if c.from.mode == modeGitlink && c.to.mode != modeGitlink {
+			return false, nil
+		}
+		// The base says nothing about a file it is missing.
+		if isMissing(p, rec.baseMeta.Missing) {
+			return false, nil
+		}
+		if c.from.mode != modeGitlink && c.to.mode != modeGitlink {
+			paths = append(paths, p)
+		}
+	}
+	if len(r.blanked) == 0 || len(paths) == 0 {
+		return true, nil
+	}
+	return r.unfiltered(ctx, paths)
+}
+
+// unfiltered reports whether none of paths is behind a filter the repository
+// defines: that filter is off here, so a snapshot may hold either form of the
+// file.
+func (r *repo) unfiltered(ctx context.Context, paths []string) (bool, error) {
 	if slices.ContainsFunc(paths, func(p string) bool { return path.Base(p) == ".gitattributes" }) {
 		return false, nil // which paths were filtered is itself what changed
 	}

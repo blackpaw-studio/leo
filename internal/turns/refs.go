@@ -63,6 +63,8 @@ type baseMeta struct {
 	// Expired lists the turns that were undone when this one started: their
 	// undo can no longer be redone.
 	Expired []int `json:"expired,omitempty"`
+	// Missing are the paths the snapshot could not hold.
+	Missing []string `json:"missing,omitempty"`
 }
 
 // endMeta is the end commit's message.
@@ -77,6 +79,7 @@ type endMeta struct {
 	Baseline      Baseline  `json:"baseline"`
 	Shared        bool      `json:"shared"`
 	Root          string    `json:"root"`
+	Missing       []string  `json:"missing,omitempty"` // as in baseMeta
 }
 
 // snap is one snapshot commit and its tree.

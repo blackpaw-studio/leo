@@ -132,6 +132,7 @@ Undo never deletes a file your ignore rules cover: it may have been there before
 ## Limits
 
 - Only the newest turn can be undone. Undos stack: after undoing turn 7, turn 6 is next.
-- Commits in submodules and nested repositories show up in diffs but are never undone.
+- Commits in submodules and nested repositories show up in diffs but are never undone. A turn that deletes a nested repository, or its `.git`, can't be undone at all.
+- Nor can a turn that touches paths its start snapshot couldn't read, such as an unreadable directory or a nested repository without commits.
 - Commands from the repository's own config don't run. A turn that touches files behind a `filter.*` driver defined there can't be undone; drivers from your global config, such as Git LFS, work as usual.
 - Git keeps only the executable bit of a file's mode, so a restored file gets default permissions.

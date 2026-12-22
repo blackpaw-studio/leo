@@ -137,21 +137,21 @@ func (s *Service) begin(ctx context.Context, st *agentState, ev Event, info Agen
 	if err != nil {
 		return err
 	}
-	baseline, tree := BaselinePrompt, ""
+	baseline, snap := BaselinePrompt, snapshot{}
 	if fallback {
 		var ok bool
-		if tree, ok = leftBehind(h); !ok {
+		if snap, ok = leftBehind(h); !ok {
 			return errors.New("no finished turn before it to start from")
 		}
 		baseline = BaselinePreviousEnd
-	} else if tree, err = r.snapshotTree(ctx); err != nil {
+	} else if snap, err = r.snapshotTree(ctx); err != nil {
 		return err
 	}
 	meta := baseMeta{
 		V: metaVersion, Seq: h.next(), Agent: ev.Agent, StartedAt: s.stamp(), Key: ev.Key, Root: r.root,
-		PromptPreview: observe.ClampPreview(ev.Prompt), Baseline: baseline, Expired: undoneSeqs(h),
+		PromptPreview: observe.ClampPreview(ev.Prompt), Baseline: baseline, Expired: undoneSeqs(h), Missing: snap.missing,
 	}
-	commit, err := r.commitMeta(ctx, tree, meta)
+	commit, err := r.commitMeta(ctx, snap.tree, meta)
 	if err != nil {
 		return err
 	}
@@ -159,7 +159,7 @@ func (s *Service) begin(ctx context.Context, st *agentState, ev Event, info Agen
 	// A last turn that never got its end ends here. The fallback has no tree
 	// for it, and only runs when there is no such turn.
 	if last, ok := h.newest(); ok && last.end == nil {
-		end, err := s.commitEnd(ctx, r, st, ev.Agent, last, tree)
+		end, err := s.commitEnd(ctx, r, st, ev.Agent, last, snap)
 		if err != nil {
 			return err
 		}
@@ -237,17 +237,17 @@ func (s *Service) settle(ctx context.Context, st *agentState, stop bool) error {
 	}
 }
 
-// leftBehind is the tree the last turn left on disk: its end, or after undos
-// the base of the turn undone last.
-func leftBehind(h history) (tree string, ok bool) {
+// leftBehind is what the last turn left on disk: its end, or after undos the
+// base of the turn undone last.
+func leftBehind(h history) (snap snapshot, ok bool) {
 	if undone, ok := h.find(redoableSeq(h.turns)); ok {
-		return undone.base.tree, true
+		return snapshot{undone.base.tree, undone.baseMeta.Missing}, true
 	}
 	last, ok := h.newest()
 	if !ok || last.end == nil {
-		return "", false
+		return snapshot{}, false
 	}
-	return last.end.tree, true
+	return snapshot{last.end.tree, last.endMeta.Missing}, true
 }
 
 func undoneSeqs(h history) []int {
@@ -323,11 +323,11 @@ func (s *Service) finish(ctx context.Context, st *agentState, agent string, info
 		s.clearOpen(st)
 		return nil
 	}
-	tree, err := r.snapshotTree(ctx)
+	snap, err := r.snapshotTree(ctx)
 	if err != nil {
 		return err
 	}
-	end, err := s.commitEnd(ctx, r, st, agent, last, tree)
+	end, err := s.commitEnd(ctx, r, st, agent, last, snap)
 	if err != nil {
 		return err
 	}
@@ -345,9 +345,9 @@ func (s *Service) clearOpen(st *agentState) {
 	st.open, st.stopped = nil, nil
 }
 
-// commitEnd commits tree as last's end and returns the ref update that
+// commitEnd commits snap as last's end and returns the ref update that
 // records it. Without an end hook the turn was interrupted, and ends now.
-func (s *Service) commitEnd(ctx context.Context, r *repo, st *agentState, agent string, last record, tree string) (refUpdate, error) {
+func (s *Service) commitEnd(ctx context.Context, r *repo, st *agentState, agent string, last record, snap snapshot) (refUpdate, error) {
 	ended := stop{outcome: OutcomeInterrupted, at: s.stamp()}
 	s.mu.Lock()
 	if st.stopped != nil {
@@ -357,10 +357,11 @@ func (s *Service) commitEnd(ctx context.Context, r *repo, st *agentState, agent 
 	shared := st.open == nil || st.open.seq != last.seq || st.open.shared
 	s.mu.Unlock()
 	base := last.baseMeta
-	commit, err := r.commitMeta(ctx, tree, endMeta{
+	commit, err := r.commitMeta(ctx, snap.tree, endMeta{
 		V: metaVersion, Seq: last.seq, Agent: agent, StartedAt: base.StartedAt, EndedAt: ended.at,
 		Outcome: ended.outcome, PromptPreview: base.PromptPreview, Baseline: base.Baseline, Root: r.root,
 		Shared: shared || s.dispatchWorked(ctx, r.root, base.StartedAt, ended.at),
+		Missing: snap.missing,
 	})
 	return createRef(agent, last.seq, refEnd, commit), err
 }

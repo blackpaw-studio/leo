@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/blackpaw-studio/leo/internal/git/gittest"
 )
@@ -443,4 +444,78 @@ func TestUndoUnknown(t *testing.T) {
 			t.Errorf("undo for %s: err = %v", name, err)
 		}
 	}
+}
+
+// Files a base snapshot could not hold were there all the same: once the turn
+// makes them visible they look new, and an undo would delete them.
+func TestTurnsUncoveringFilesTheBaseMissedAreNotUndoable(t *testing.T) {
+	t.Parallel()
+	nested := func(commit bool) func(g *rig) {
+		return func(g *rig) {
+			gittest.Run(g.t, g.dir, "init", "-q", "app")
+			g.write("app/main.go", "mine\n")
+			if commit {
+				gittest.Run(g.t, g.path("app"), "add", ".")
+				gittest.Run(g.t, g.path("app"), "commit", "-qm", "x")
+			}
+		}
+	}
+	dropGit := func(g *rig) { must(g.t, os.RemoveAll(g.path("app/.git"))) }
+	for name, tc := range map[string]struct{ before, during func(g *rig) }{
+		"a nested repo becomes plain files":                 {nested(true), dropGit},
+		"a nested repo without commits becomes plain files": {nested(false), dropGit},
+		"a nested repo is deleted":                          {nested(true), func(g *rig) { must(g.t, os.RemoveAll(g.path("app"))) }},
+		"a nested repo without commits before a missed start": {
+			func(g *rig) {
+				nested(false)(g)
+				g.turn("zero", "b.txt", "zero\n")
+				g.svc.mu.Lock()
+				g.svc.Budget = time.Nanosecond
+				g.svc.mu.Unlock()
+			}, dropGit,
+		},
+		"an unreadable directory opens up": {
+			func(g *rig) {
+				g.write("locked/main.go", "mine\n")
+				must(g.t, os.Chmod(g.path("locked"), 0))
+				g.t.Cleanup(func() { _ = os.Chmod(g.path("locked"), 0o700) })
+			},
+			func(g *rig) { must(g.t, os.Chmod(g.path("locked"), 0o700)) },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if os.Getuid() == 0 && strings.Contains(name, "unreadable") {
+				t.Skip("root reads everything")
+			}
+			g := newRig(t)
+			tc.before(g)
+			g.submit(agent, "one", "k1")
+			tc.during(g)
+			g.write("a.txt", "one\n")
+			g.end(agent, "Stop")
+			after := g.files()
+
+			l := g.list()
+			if l.Turns[0].Undoable {
+				t.Error("listed as undoable")
+			}
+			if _, err := g.svc.Undo(context.Background(), agent, l.Turns[0].Seq); !errors.Is(err, ErrNotUndoable) {
+				t.Errorf("err = %v, want not undoable", err)
+			}
+			g.wantFiles("after a refused undo", after)
+		})
+	}
+}
+
+// A path a snapshot missed only stands against turns that touch it.
+func TestUndoBesidePathsTheBaseMissed(t *testing.T) {
+	t.Parallel()
+	g := newRig(t)
+	gittest.Run(t, g.dir, "init", "-q", "app")
+	g.write("app/main.go", "mine\n")
+	before := g.files()
+	g.turn("one", "apple.txt", "one\n")
+	g.undo(1)
+	g.wantFiles("after undo", before)
 }
