@@ -138,4 +138,5 @@ Undo never deletes a file your ignore rules cover: it may have been there before
 - Commits in submodules and nested repositories show up in diffs but are never undone. A turn that deletes a nested repository, or its `.git`, can't be undone at all.
 - Nor can a turn that touches paths its start snapshot couldn't read, such as an unreadable directory or a nested repository without commits.
 - Commands from the repository's own config don't run. A turn that touches files behind a `filter.*` driver defined there can't be undone; drivers from your global config, such as Git LFS, work as usual.
+- A redo can leave a file in place that it should delete: one that is tracked but matches an ignore rule, deleted by the turn and restored by the undo. The redo still answers `200`, and a later undo of the turn answers `drifted`. Delete the file by hand to finish the redo.
 - Git keeps only the executable bit of a file's mode, so a restored file gets default permissions.
