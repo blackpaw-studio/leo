@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	// commandTimeout bounds one git command.
+	// commandTimeout bounds one git command by default.
 	commandTimeout = 5 * time.Second
 	// cancelGrace is how long a cancelled git gets to remove its lock files
 	// after SIGTERM before it is killed.
@@ -38,6 +38,8 @@ type Cmd struct {
 	Env   []string
 	Stdin io.Reader
 	Args  []string
+	// Unhurried leaves the command only its ctx's deadline.
+	Unhurried bool
 }
 
 // Runner runs git. Implementations harden every call; see ExecRunner.
@@ -83,7 +85,33 @@ func hardenedEnv(environ []string) []string {
 }
 
 // ExecRunner runs the real git, hardened, never through a shell.
-type ExecRunner struct{}
+type ExecRunner struct {
+	// Timeout bounds one command that isn't Unhurried; 0 means 5 seconds.
+	Timeout time.Duration
+}
+
+func (e ExecRunner) bound(ctx context.Context, c Cmd) (context.Context, context.CancelFunc) {
+	switch {
+	case c.Unhurried:
+		return context.WithCancel(ctx)
+	case e.Timeout != 0:
+		return context.WithTimeout(ctx, e.Timeout)
+	}
+	return context.WithTimeout(ctx, commandTimeout)
+}
+
+// unhurried runs every command with only its ctx's deadline.
+type unhurried struct{ Runner }
+
+func (u unhurried) Run(ctx context.Context, c Cmd) (stdout, stderr []byte, exit int, err error) {
+	c.Unhurried = true
+	return u.Runner.Run(ctx, c)
+}
+
+func (u unhurried) Stream(ctx context.Context, c Cmd, read func(io.Reader) error) error {
+	c.Unhurried = true
+	return u.Runner.Stream(ctx, c, read)
+}
 
 // command prepares git in its own process group, so that cancelling ctx also
 // ends any filter process git started. Call release once it was waited for.
@@ -112,7 +140,7 @@ func (ExecRunner) command(ctx context.Context, c Cmd) (cmd *exec.Cmd, release fu
 
 // Run implements Runner.
 func (e ExecRunner) Run(ctx context.Context, c Cmd) ([]byte, []byte, int, error) {
-	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+	ctx, cancel := e.bound(ctx, c)
 	defer cancel()
 	cmd, release := e.command(ctx, c)
 	defer release()
@@ -125,7 +153,7 @@ func (e ExecRunner) Run(ctx context.Context, c Cmd) ([]byte, []byte, int, error)
 
 // Stream implements Runner.
 func (e ExecRunner) Stream(ctx context.Context, c Cmd, read func(io.Reader) error) error {
-	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+	ctx, cancel := e.bound(ctx, c)
 	defer cancel()
 	cmd, release := e.command(ctx, c)
 	defer release()

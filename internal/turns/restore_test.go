@@ -520,3 +520,148 @@ func TestUndoBesidePathsTheBaseMissed(t *testing.T) {
 	g.undo(1)
 	g.wantFiles("after undo", before)
 }
+
+// interruptRestore makes the next restore die while writing, leaving a.txt as
+// a killed git would: gone, or cut short.
+func (g *rig) interruptRestore(left string, exists bool) (resume func()) {
+	g.setIntercept(func(_ context.Context, c Cmd) error {
+		if c.Args[0] != "checkout-index" {
+			return nil
+		}
+		if exists {
+			g.write("a.txt", left)
+		} else if err := os.Remove(g.path("a.txt")); err != nil {
+			return err
+		}
+		return errors.New("killed")
+	})
+	return func() { g.setIntercept(nil) }
+}
+
+func TestRedoRepairsWhatAnInterruptedRestoreWasWriting(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		left        string
+		exists      bool
+		duringRedo  bool
+		editedSince string
+		drift       bool
+	}{
+		"undo cut a file short":       {left: "base\nba", exists: true},
+		"undo had written nothing":    {left: "", exists: true},
+		"undo had removed the file":   {},
+		"redo cut a file short":       {left: "turn\ntu", exists: true, duringRedo: true},
+		"redo had removed the file":   {duringRedo: true},
+		"the file was edited since":   {left: "base\nba", exists: true, editedSince: "base\nmine\n", drift: true},
+		"the file was extended since": {left: "base\nba", exists: true, editedSince: strings.Repeat("base\n", 101), drift: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := newRig(t)
+			g.write("a.txt", strings.Repeat("base\n", 100))
+			before := g.files()
+			g.turn("one", "a.txt", strings.Repeat("turn\n", 100))
+			after := g.files()
+			restore := g.svc.Undo
+			if tc.duringRedo {
+				g.undo(1)
+				restore = g.svc.Redo
+			}
+			resume := g.interruptRestore(tc.left, tc.exists)
+			_, err := restore(context.Background(), agent, 1)
+			resume()
+			var partial *PartialError
+			if !errors.As(err, &partial) || !slices.Equal(partial.Paths, []string{"a.txt"}) {
+				t.Fatalf("err = %v, want partial with a.txt left", err)
+			}
+			g.restart() // it isn't only known in memory
+			if tc.editedSince != "" {
+				g.write("a.txt", tc.editedSince)
+			}
+
+			if tc.drift {
+				var drift *DriftError
+				if _, err := g.svc.Redo(context.Background(), agent, 1); !errors.As(err, &drift) {
+					t.Errorf("redo = %v, want drift", err)
+				}
+				return
+			}
+			g.redo(1)
+			g.wantFiles("after redo", after)
+			g.undo(1)
+			g.wantFiles("after undoing again", before)
+		})
+	}
+}
+
+// After a restore that finished, a file cut short is somebody's edit.
+func TestRedoRefusesATruncatedFileAfterACompleteUndo(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(g *rig){
+		"truncated": func(g *rig) { g.write("a.txt", "") },
+		"deleted":   func(g *rig) { must(g.t, os.Remove(g.path("a.txt"))) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := newRig(t)
+			g.turn("one", "a.txt", "one\n")
+			g.undo(1)
+			change(g)
+			var drift *DriftError
+			if _, err := g.svc.Redo(context.Background(), agent, 1); !errors.As(err, &drift) {
+				t.Errorf("redo = %v, want drift", err)
+			}
+		})
+	}
+}
+
+// The limit on a single git command must not cut off a large restore; the
+// whole operation has one.
+func TestRestoreCommandsGetTheWholeBudget(t *testing.T) {
+	t.Parallel()
+	g := newRig(t)
+	before := g.files()
+	g.turn("one", "a.txt", "one\n")
+	after := g.files()
+	g.svc.Runner = ExecRunner{Timeout: time.Nanosecond}
+	g.undo(1)
+	g.wantFiles("after undo", before)
+	g.redo(1)
+	g.wantFiles("after redo", after)
+}
+
+// When the files run out of time there is some left to see which are missing,
+// still within the HTTP servers' write timeout.
+func TestInterruptedRestoreLeavesTimeToCheck(t *testing.T) {
+	t.Parallel()
+	const httpWriteTimeout = 30 * time.Second
+	g := newRig(t)
+	g.turn("one", "a.txt", "one\n")
+	var writing, checking time.Time
+	start := time.Now()
+	g.setIntercept(func(ctx context.Context, c Cmd) error {
+		deadline, ok := ctx.Deadline()
+		if !ok {
+			t.Errorf("git %s has no deadline", c.Args[0])
+		}
+		if c.Args[0] == "checkout-index" {
+			writing = deadline
+			return context.DeadlineExceeded
+		}
+		if !writing.IsZero() {
+			checking = deadline
+		}
+		return nil
+	})
+	_, err := g.svc.Undo(context.Background(), agent, 1)
+	var partial *PartialError
+	if !errors.As(err, &partial) {
+		t.Fatalf("err = %v, want partial", err)
+	}
+	if left := checking.Sub(writing); left < cancelGrace+outputGrace+time.Second {
+		t.Errorf("the check gets %v after the files' deadline", left)
+	}
+	if latest := checking.Sub(start); latest+outputGrace >= httpWriteTimeout {
+		t.Errorf("the check may end %v after the request", latest)
+	}
+}

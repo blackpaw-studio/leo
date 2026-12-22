@@ -41,6 +41,7 @@ In the workspace repository's own refs, and nowhere else:
 refs/leo/turns/<agent>/<seq>/base      the work tree when the turn started
 refs/leo/turns/<agent>/<seq>/end       the work tree when it ended
 refs/leo/turns/<agent>/<seq>/preundo   the work tree just before an undo; present while undone
+refs/leo/turns/<agent>/<seq>/restoring  present while an undo or redo writes files, and after one was interrupted
 refs/leo/turns/<agent>/<seq>/lost      marks a turn whose end was never recorded
 ```
 

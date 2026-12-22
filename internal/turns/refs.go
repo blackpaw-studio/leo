@@ -19,6 +19,9 @@ const (
 	refEnd    = "end"
 	// refPreundo present means the turn is undone.
 	refPreundo = "preundo"
+	// refRestoring, beside a preundo, is there while an undo or redo writes
+	// files, and stays when that was interrupted.
+	refRestoring = "restoring"
 	// refLost, beside a base without an end, marks a turn that can't get one
 	// any more: another turn ran after it unrecorded, and the edits of the two
 	// can't be told apart. The next recorded start deletes it.
@@ -95,7 +98,7 @@ type record struct {
 	base, end, preundo *snap
 	baseMeta           baseMeta
 	endMeta            endMeta
-	lost               bool
+	lost, restoring    bool
 }
 
 func (r record) undone() bool { return r.preundo != nil }
@@ -243,6 +246,8 @@ func (r *record) add(kind string, s *snap, message string) {
 		}
 	case refPreundo:
 		r.preundo = s
+	case refRestoring:
+		r.restoring = true
 	case refLost:
 		r.lost = true
 	}

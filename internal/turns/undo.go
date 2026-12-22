@@ -68,7 +68,8 @@ func (s *Service) restore(ctx context.Context, agent string, seq int, undo bool)
 	if err != nil {
 		return Turn{}, err
 	}
-	at, err := toplevel(ctx, s.Runner, info.Workspace)
+	runner := unhurried{s.Runner} // the operation's own limit is enough
+	at, err := toplevel(ctx, runner, info.Workspace)
 	if err != nil {
 		return Turn{}, err
 	}
@@ -77,7 +78,7 @@ func (s *Service) restore(ctx context.Context, agent string, seq int, undo bool)
 		return Turn{}, fmt.Errorf("waiting for the work tree: %w", err)
 	}
 	defer unlock()
-	r, err := openRepo(ctx, s.Runner, info.Workspace, s.Logf)
+	r, err := openRepo(ctx, runner, info.Workspace, s.Logf)
 	if err != nil {
 		return Turn{}, err
 	}
@@ -129,12 +130,18 @@ func (s *Service) restore(ctx context.Context, agent string, seq int, undo bool)
 
 // restoreTurn runs one undo or redo. Callers hold the work tree's lock.
 func (r *repo) restoreTurn(ctx context.Context, agent string, rec record, undo bool, workspace string) error {
-	release, err := r.quarantine(ctx)
+	filesCtx := ctx
+	if deadline, ok := ctx.Deadline(); ok {
+		var cancel context.CancelFunc
+		filesCtx, cancel = context.WithDeadline(ctx, deadline.Add(-checkReserve))
+		defer cancel()
+	}
+	release, err := r.quarantine(filesCtx)
 	if err != nil {
 		return err
 	}
 	defer release()
-	snap, err := r.snapshotTree(ctx)
+	snap, err := r.snapshotTree(filesCtx)
 	if err != nil {
 		return err
 	}
@@ -143,37 +150,65 @@ func (r *repo) restoreTurn(ctx context.Context, agent string, rec record, undo b
 		req.expected, req.target = rec.end.tree, rec.base.tree
 	} else {
 		req.expected, req.target, req.resume = rec.base.tree, rec.preundo.tree, true
+		req.interrupted = rec.restoring
 	}
 	root, err := os.OpenRoot(r.root)
 	if err != nil {
 		return fmt.Errorf("opening the work tree: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	plan, drifted, err := r.planRestore(ctx, root, req)
+	plan, drifted, err := r.planRestore(filesCtx, root, req)
 	if err != nil {
 		return err
 	}
 	if len(drifted) > 0 {
 		return &DriftError{Paths: drifted}
 	}
-	if !undo {
-		if err := r.apply(ctx, root, plan, func() error { return nil }); err != nil {
-			return err
-		}
-		return r.updateRefs(ctx, deleteRef(agent, rec.seq, refPreundo))
+	// The refs that mark the turn undone and the restore begun are written
+	// only once nothing stands against it, and before the first file changes.
+	started, finished, err := r.restoreRefs(filesCtx, agent, rec, undo, snap.tree)
+	if err != nil {
+		return err
 	}
-	// The ref that marks the turn undone is written only once nothing stands
-	// against the undo, and before the first file changes.
-	return r.apply(ctx, root, plan, func() error {
-		commit, err := r.commitMeta(ctx, snap.tree, preundoMeta{V: metaVersion, Seq: rec.seq, Agent: agent, Root: r.root})
-		if err != nil {
-			return err
+	err = r.apply(filesCtx, root, plan, func() error {
+		if undo {
+			if err := r.keepObjects(); err != nil {
+				return err
+			}
 		}
-		if err := r.keepObjects(); err != nil {
-			return err
-		}
-		return r.updateRefs(ctx, createRef(agent, rec.seq, refPreundo, commit))
+		return r.updateRefs(filesCtx, started...)
 	})
+	var stopped *interruptedError
+	if errors.As(err, &stopped) {
+		return r.partial(ctx, root, plan, stopped.err)
+	}
+	if err != nil {
+		return err
+	}
+	if err := r.updateRefs(ctx, finished...); err != nil {
+		if !undo {
+			return err // still undone, so it can be redone again
+		}
+		r.logf("turns: turn %d of %q is undone, but still marked as being restored: %v", rec.seq, agent, err)
+	}
+	return nil
+}
+
+// restoreRefs are the ref updates before and after a restore's file changes.
+// Current is what an undo finds in the work tree.
+func (r *repo) restoreRefs(ctx context.Context, agent string, rec record, undo bool, current string) (started, finished []refUpdate, err error) {
+	finished = []refUpdate{deleteRef(agent, rec.seq, refRestoring)}
+	if !undo {
+		if !rec.restoring {
+			started = []refUpdate{createRef(agent, rec.seq, refRestoring, rec.preundo.commit)}
+		}
+		return started, append(finished, deleteRef(agent, rec.seq, refPreundo)), nil
+	}
+	commit, err := r.commitMeta(ctx, current, preundoMeta{V: metaVersion, Seq: rec.seq, Agent: agent, Root: r.root})
+	if err != nil {
+		return nil, nil, err
+	}
+	return []refUpdate{createRef(agent, rec.seq, refPreundo, commit), createRef(agent, rec.seq, refRestoring, commit)}, finished, nil
 }
 
 // within is dir relative to root, slash-separated.

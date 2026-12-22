@@ -1,9 +1,11 @@
 package turns
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -84,6 +86,8 @@ type restoreRequest struct {
 	// resume accepts paths that already are at the target, as an undo that
 	// failed midway leaves them.
 	resume bool
+	// interrupted accepts files that an interrupted restore was writing.
+	interrupted bool
 	// workspace is the agent's working directory, never removed.
 	workspace string
 }
@@ -173,9 +177,16 @@ func (r *repo) planRestore(ctx context.Context, root *os.Root, req restoreReques
 	for _, p := range paths {
 		want, now := target.at(p), current.at(p)
 		plan.want[p] = want
+		changed := now != expected.at(p) && (!req.resume || now != want)
+		if changed && req.interrupted && onDisk[p] == now {
+			half, err := r.halfWritten(ctx, root, p, found[p], map[string]entry{req.expected: expected.at(p), req.target: want})
+			if err != nil {
+				return restorePlan{}, nil, err
+			}
+			changed = !half
+		}
 		switch {
-		case found[p].kind == foreign,
-			now != expected.at(p) && (!req.resume || now != want),
+		case found[p].kind == foreign, changed,
 			// Something git doesn't see: an ignored file, an edit behind
 			// assume-unchanged. Harmless if it is what we'd write anyway.
 			onDisk[p] != now && onDisk[p] != want:
@@ -224,6 +235,54 @@ func (r *repo) planRestore(ctx context.Context, root *os.Root, req restoreReques
 		}
 	}
 	return plan, slices.Sorted(maps.Keys(drift)), nil
+}
+
+// halfWritten reports whether p is as an interrupted restore leaves a file it
+// was writing from one of trees: removed, or cut short.
+func (r *repo) halfWritten(ctx context.Context, root *os.Root, p string, at presence, trees map[string]entry) (bool, error) {
+	if at.kind != aFile {
+		return at.kind == absent, nil
+	}
+	if fi, err := root.Lstat(p); err != nil || !fi.Mode().IsRegular() {
+		return false, err
+	}
+	for tree, e := range trees {
+		if !strings.HasPrefix(e.mode, "100") { // a regular file's
+			continue
+		}
+		if cut, err := r.cutShort(ctx, root, tree, p); cut || err != nil {
+			return cut, err
+		}
+	}
+	return false, nil
+}
+
+// cutShort reports whether the file at p is the start of what a checkout of
+// tree writes there.
+func (r *repo) cutShort(ctx context.Context, root *os.Root, tree, p string) (bool, error) {
+	f, err := root.Open(p)
+	if err != nil {
+		return false, fmt.Errorf("reading %q: %w", p, err)
+	}
+	defer func() { _ = f.Close() }()
+	cut := false
+	err = r.runner.Stream(ctx, r.cmd(nil, nil, "cat-file", "--filters", tree+":"+p), func(whole io.Reader) error {
+		got, want := make([]byte, 32<<10), make([]byte, 32<<10)
+		for {
+			n, err := io.ReadFull(f, got)
+			if m, _ := io.ReadFull(whole, want[:n]); m != n || !bytes.Equal(got[:n], want[:n]) {
+				return nil
+			}
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				cut = true
+				return nil
+			}
+			if err != nil {
+				return fmt.Errorf("reading %q: %w", p, err)
+			}
+		}
+	})
+	return cut, err
 }
 
 // clearFor reports whether a file can be written where at was found, once the
@@ -339,8 +398,14 @@ func (r *repo) checkIgnore(ctx context.Context, dir string, env, paths []string)
 	return ignored, nil
 }
 
+// interruptedError is what stopped a restore once it was changing files.
+type interruptedError struct{ err error }
+
+func (e *interruptedError) Error() string { return e.err.Error() }
+
 // apply runs the plan. started is called once everything is ready and no file
-// has been touched yet; its error stops the restore.
+// has been touched yet; its error stops the restore. An error after that is an
+// *interruptedError.
 func (r *repo) apply(ctx context.Context, root *os.Root, plan restorePlan, started func() error) error {
 	return withTempIndex(func(index string) error {
 		if _, err := r.gitEnv(ctx, indexEnv(index), nil, "read-tree", plan.target); err != nil {
@@ -350,7 +415,7 @@ func (r *repo) apply(ctx context.Context, root *os.Root, plan restorePlan, start
 			return err
 		}
 		if err := r.writeFiles(ctx, root, index, plan); err != nil {
-			return r.partial(root, plan, err)
+			return &interruptedError{err}
 		}
 		return nil
 	})
@@ -393,9 +458,7 @@ func pruneEmptyDirs(root *os.Root, dir string, inUse func(dir string) bool) {
 
 // partial is the error for a restore that failed midway, naming the paths not
 // at their target; all of them when that can't be told.
-func (r *repo) partial(root *os.Root, plan restorePlan, cause error) error {
-	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-	defer cancel()
+func (r *repo) partial(ctx context.Context, root *os.Root, plan restorePlan, cause error) error {
 	release, err := r.quarantine(ctx)
 	if err != nil {
 		return &PartialError{Paths: plan.paths, Err: cause}
