@@ -127,7 +127,7 @@ Undo only runs when every file the turn changed is still exactly as the turn lef
 - is ignored now, or otherwise hidden from git
 - would replace a directory, file or symlink the turn didn't create
 
-A file that only looks added or deleted because the turn edited `.gitignore` stays where it is.
+Undo never deletes a file your ignore rules cover: it may have been there before the turn, which only brought it into view by editing `.gitignore` or with `git add -f`.
 
 ## Limits
 

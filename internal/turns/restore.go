@@ -196,7 +196,8 @@ func (r *repo) planRestore(ctx context.Context, root *os.Root, req restoreReques
 	}
 
 	// A file ignored under the target's rules only looks like the turn's work:
-	// its .gitignore changed. The file stays.
+	// a snapshot can't tell a new file from one the turn brought into view, by
+	// changing a .gitignore or with `git add -f`. The file stays.
 	kept, err := r.ignoredAtTarget(ctx, req.current, changes, target, removable)
 	if err != nil {
 		return restorePlan{}, nil, err
@@ -266,10 +267,11 @@ func (r *repo) stagedSince(ctx context.Context, changes map[string]change, head 
 const ignoreFile = ".gitignore"
 
 // ignoredAtTarget returns which of paths will be ignored once the turn's
-// .gitignore changes are restored. It evaluates the target's ignore files in a
-// scratch directory, so the work tree isn't touched to find out.
+// .gitignore changes are restored, tracked or not. When there are such changes
+// it evaluates the target's ignore files in a scratch directory, so the work
+// tree isn't touched to find out.
 func (r *repo) ignoredAtTarget(ctx context.Context, current string, changes map[string]change, target side, paths []string) (map[string]bool, error) {
-	ignored := map[string]bool{}
+	var ignored map[string]bool
 	var info strings.Builder // update-index --index-info; mode 0 removes
 	for p := range changes {
 		if path.Base(p) != ignoreFile {
@@ -281,8 +283,11 @@ func (r *repo) ignoredAtTarget(ctx context.Context, current string, changes map[
 		}
 		info.WriteString(e.mode + " " + e.id + "\t" + p + "\x00")
 	}
-	if info.Len() == 0 || len(paths) == 0 {
+	if len(paths) == 0 {
 		return ignored, nil
+	}
+	if info.Len() == 0 {
+		return r.checkIgnore(ctx, r.root, nil, paths)
 	}
 	gitDir, err := r.git(ctx, nil, "rev-parse", "--absolute-git-dir")
 	if err != nil {
@@ -309,22 +314,29 @@ func (r *repo) ignoredAtTarget(ctx context.Context, current string, changes map[
 				return err
 			}
 		}
-		check := r.cmd([]string{"GIT_DIR=" + strings.TrimSuffix(string(gitDir), "\n"), "GIT_WORK_TREE=" + scratch},
-			nulList(paths), "check-ignore", "--no-index", "-z", "--stdin")
-		check.Dir = scratch
-		out, stderr, exit, err := r.runner.Run(ctx, check)
-		if err != nil {
-			return err
-		}
-		if exit > 1 { // 1 means none is ignored
-			return exitError("check-ignore", exit, stderr)
-		}
-		for _, p := range nulFields(out) {
-			ignored[p] = true
-		}
-		return nil
+		ignored, err = r.checkIgnore(ctx, scratch,
+			[]string{"GIT_DIR=" + strings.TrimSuffix(string(gitDir), "\n"), "GIT_WORK_TREE=" + scratch}, paths)
+		return err
 	})
 	return ignored, err
+}
+
+// checkIgnore returns which of paths the ignore rules in dir match.
+func (r *repo) checkIgnore(ctx context.Context, dir string, env, paths []string) (map[string]bool, error) {
+	c := r.cmd(env, nulList(paths), "check-ignore", "--no-index", "-z", "--stdin")
+	c.Dir = dir
+	out, stderr, exit, err := r.runner.Run(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	if exit > 1 { // 1 means none is ignored
+		return nil, exitError("check-ignore", exit, stderr)
+	}
+	ignored := map[string]bool{}
+	for _, p := range nulFields(out) {
+		ignored[p] = true
+	}
+	return ignored, nil
 }
 
 // apply runs the plan. started is called once everything is ready and no file

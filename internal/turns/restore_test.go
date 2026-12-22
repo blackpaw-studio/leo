@@ -280,6 +280,24 @@ func TestUndoKeepsFilesTheTurnUnignored(t *testing.T) {
 	}
 }
 
+// `git add -f` brings a file into view that was there all along.
+func TestUndoKeepsIgnoredFilesTheTurnForceAdded(t *testing.T) {
+	t.Parallel()
+	g := newRig(t)
+	g.write("ignored.log", "from before\n")
+	before := g.files()
+	g.submit(agent, "one", "k1")
+	gittest.Run(t, g.dir, "add", "-f", "ignored.log")
+	g.write("new.txt", "new\n")
+	g.end(agent, "Stop")
+	after := g.files()
+
+	g.undo(1)
+	g.wantFiles("after undo", before)
+	g.redo(1)
+	g.wantFiles("after redo", after)
+}
+
 // Ignoring a file that is there makes it look deleted by the turn.
 func TestUndoAndRedoKeepFilesTheTurnIgnored(t *testing.T) {
 	t.Parallel()
