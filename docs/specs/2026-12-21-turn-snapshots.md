@@ -69,7 +69,7 @@ These hang off the existing hook path (`/api/agent/hook`, turn observer):
 
 1. Check that N is undoable; otherwise refuse with `409 not_undoable`.
 2. Take a `preundo` snapshot.
-3. If any of `paths(N)` differ between `end(N)` and `preundo`, delete `preundo` and refuse with `409 drifted` and those paths.
+3. If any of `paths(N)` differ between `end(N)` and `preundo`, or the user's index entry for one of them matches none of HEAD, `base(N)` or `end(N)` (a staged change made after the turn), delete `preundo` and refuse with `409 drifted` and those paths.
 4. Otherwise restore `paths(N)` from `base(N)`:
    - Use `GIT_INDEX_FILE=tmp git read-tree base` plus `checkout-index -f --` for paths present in base. File modes are preserved.
    - Remove paths absent from base, then remove any directories that become empty.
@@ -89,7 +89,7 @@ Routes live on `/api/v1`, with socket twins that use the same paths.
 - **Envelope:** the standard `apiResponse`.
 - **Capability:** `turn_snapshots` is added to `observe.Features()`.
 
-The exact JSON shapes are in the message sent to leoterm, mirrored here once agreed.
+Turn carries `baseline_commit` and `end_commit` (snapshot commit SHAs; `end_commit` absent while running), which stay reachable through the refs for the last 10 turns. The Mac app reads diffs and full contents through its own commit-range path; the diff route is kept for other clients. The undo route never changes the user's index.
 
 ```
 GET  /api/v1/agents/{name}/turns              → {supported, reason?, turns:[Turn]}  newest first, ≤10
