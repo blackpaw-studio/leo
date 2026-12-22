@@ -98,7 +98,7 @@ POST /api/v1/agents/{name}/turns/{seq}/undo   → {turn: Turn} | 409 {code: drif
 POST /api/v1/agents/{name}/turns/{seq}/redo   → {turn: Turn} | 409 {code: drifted|not_redoable, paths?}
 ```
 
-**Events:** on end, undo and redo, the daemon emits a new `agent_turns_changed {agent}` event, only after the refs are written. This lets the app refresh without polling.
+**Events:** on end, undo and redo, the daemon emits a new `agent_turns_changed {agent}` event, only after the refs are written, and also at turn start (redo expires, undoable moves). `turn_snapshots` is advertised everywhere `observe.Features()` is: the version payload and the event stream's `hello.features`. `baseline_commit`/`end_commit` are full object ids in the workspace repo's shared object store, readable from any of its worktrees. This lets the app refresh without polling.
 
 ## Config
 
