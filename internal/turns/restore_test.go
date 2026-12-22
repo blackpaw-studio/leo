@@ -665,3 +665,35 @@ func TestInterruptedRestoreLeavesTimeToCheck(t *testing.T) {
 		t.Errorf("the check may end %v after the request", latest)
 	}
 }
+
+// Without the ref that marks a turn undone nothing could put its files back,
+// so none may be touched before it is written.
+func TestUndoTouchesNothingUntilItsPreundoIsWritten(t *testing.T) {
+	t.Parallel()
+	g := newRig(t)
+	g.submit(agent, "one", "k1")
+	g.write("a.txt", "one\n")
+	g.write("new.txt", "new\n")
+	must(t, os.Remove(g.path("b.txt")))
+	g.end(agent, "Stop")
+	after := g.files()
+	g.setIntercept(func(_ context.Context, c Cmd) error {
+		if c.Args[0] == "update-ref" {
+			return errors.New("ref write failed")
+		}
+		return nil
+	})
+
+	_, err := g.svc.Undo(context.Background(), agent, 1)
+
+	g.setIntercept(nil)
+	var partial *PartialError
+	if err == nil || errors.As(err, &partial) {
+		t.Errorf("err = %v, want a failure that isn't partial", err)
+	}
+	g.wantFiles("after the failed undo", after)
+	if g.one(agent).undone() {
+		t.Error("the turn is marked undone")
+	}
+	g.undo(1)
+}
