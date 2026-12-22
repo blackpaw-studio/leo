@@ -19,6 +19,9 @@ const (
 	// operationTimeout bounds an end snapshot, an undo or a redo, inside the
 	// HTTP servers' 30 s write timeout.
 	operationTimeout = 25 * time.Second
+	// checkReserve is the end of an undo's or redo's time kept for finding out
+	// which files an interrupted one didn't restore.
+	checkReserve = 5 * time.Second
 )
 
 // snapshotHarnesses report the turn hooks of a supervised agent.
@@ -219,10 +222,18 @@ type semaphore chan struct{}
 
 func newSemaphore() semaphore { return make(semaphore, 1) }
 
+// lock takes a free semaphore even when ctx has ended: giving up means that
+// somebody else held it.
 func (m semaphore) lock(ctx context.Context) (unlock func(), err error) {
+	unlock = func() { <-m }
 	select {
 	case m <- struct{}{}:
-		return func() { <-m }, nil
+		return unlock, nil
+	default:
+	}
+	select {
+	case m <- struct{}{}:
+		return unlock, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}

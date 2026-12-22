@@ -615,3 +615,20 @@ func TestConcurrentRetriesStartOneTurn(t *testing.T) {
 		t.Errorf("turns and events = %s, want one of each", got)
 	}
 }
+
+func TestSemaphoreGivesUpOnlyWhenHeld(t *testing.T) {
+	t.Parallel()
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	for range 50 { // select would pick either
+		m := newSemaphore()
+		unlock, err := m.lock(ended)
+		if err != nil {
+			t.Fatalf("a free semaphore: %v", err)
+		}
+		if _, err := m.lock(ended); !errors.Is(err, context.Canceled) {
+			t.Fatalf("a held semaphore: %v", err)
+		}
+		unlock()
+	}
+}
