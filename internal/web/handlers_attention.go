@@ -37,6 +37,8 @@ type agentHookPayload struct {
 	Prompt string `json:"prompt"`
 	// TurnID is the harness's turn id (codex sends one on every turn hook).
 	TurnID string `json:"turn_id"`
+	// PromptID is claude's id for the running turn, on its turn hooks.
+	PromptID string `json:"prompt_id"`
 	// Error is why the turn failed, on a StopFailure hook. Raw so a
 	// harness that sends an object instead of a string is not a 400.
 	Error json.RawMessage `json:"error"`
@@ -65,6 +67,7 @@ type AgentTurn struct {
 	Event       string // hook_event_name
 	Prompt      string // UserPromptSubmit: the submitted text
 	TurnID      string // the harness's turn id, when it has one
+	PromptID    string // claude's; apart from TurnID, since a Stop may name another
 	SessionID   string
 	LastMessage string // Stop: the turn's final assistant message
 	Error       string // StopFailure: why the turn failed
@@ -193,6 +196,7 @@ func (s *Server) handleAPIAgentHook(w http.ResponseWriter, r *http.Request) {
 				Event:       payload.HookEventName,
 				Prompt:      payload.Prompt,
 				TurnID:      payload.TurnID,
+				PromptID:    payload.PromptID,
 				SessionID:   payload.SessionID,
 				LastMessage: payload.LastAssistantMessage,
 				Error:       hookError(payload.Error),

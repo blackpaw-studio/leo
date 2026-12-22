@@ -3,6 +3,7 @@
     "Model": "sonnet",
     "MaxTurns": 0,
     "IdleSuspendAfter": "",
+    "TurnSnapshots": null,
     "Harness": "",
     "HarnessOptions": null,
     "Dispatch": {
@@ -94,6 +95,7 @@
       ],
       "DelegationProfile": "",
       "IdleSuspendAfter": "",
+      "TurnSnapshots": null,
       "Harness": "",
       "HarnessOptions": null,
       "Isolation": "",

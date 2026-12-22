@@ -17,6 +17,18 @@ All notable user-visible changes to Leo are documented here.
 
 ### Added
 
+- **Turn snapshots: see, undo and redo what a turn changed.** For the last 10
+  turns of each `claude`, `codex` and `opencode` agent working in a git
+  repository, the daemon records the files before and after.
+  - `GET /api/v1/agents/{name}/turns` lists them, with
+    `/turns/{seq}/diff`, `/undo` and `/redo` beside it, on the web API and the
+    socket. `agent_turns_changed` events say when to refetch, and the
+    capability is `turn_snapshots`.
+  - Undo and redo change files only, never `HEAD`, commits or the index. They
+    refuse, touching nothing, when a file changed since the turn.
+  - Stored in the repository's own refs under `refs/leo/turns/`.
+  - On by default; `turn_snapshots: false` on `defaults` or a template turns it
+    off. See `docs/configuration/turn-snapshots.md`.
 - **Stall notice.** A dispatch whose open turn goes quiet past the stalled
   thresholds (10 minutes, or 2 hours with a tool open, background work pending
   or `waiting`) sends its caller one notice per stall episode (when notify is

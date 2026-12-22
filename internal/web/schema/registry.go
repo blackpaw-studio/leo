@@ -119,6 +119,9 @@ var registry = map[Section][]Field{
 		{Key: "max_turns", Label: "Max turns", Group: "Limits", Constraints: Constraints{Min: intp(0)}},
 		{Key: "idle_suspend_after", Label: "Idle suspend after", Kind: KindDuration, Group: "Behavior", Advanced: true,
 			Help: "Auto-suspend idle ephemeral agents, e.g. \"2h\"; empty disables"},
+		// Unset is on, as for push defaults: a checked toggle clears the key.
+		{Key: "turn_snapshots", Label: "Turn snapshots", Kind: KindBool, Group: "Behavior", Advanced: true,
+			Help: "Record what each agent turn changes in its git workspace, so a turn can be reviewed, undone and redone"},
 		{Key: "session", Label: "Session", Kind: KindSelect, Options: "default_sessions", Group: "Execution",
 			Help: "default for oneshot tasks that set no session: resume continues the stored session, fresh starts a new one every run; empty = resume"},
 		{Key: "session_rotate_after", Label: "Rotate session after", Group: "Execution", Constraints: Constraints{Min: intp(0)},
@@ -167,6 +170,8 @@ var registry = map[Section][]Field{
 		fEnv("Advanced", true),
 		{Key: "idle_suspend_after", Label: "Idle suspend after", Kind: KindDuration, Group: "Advanced", Advanced: true,
 			Help: "Auto-suspend idle ephemeral agents, e.g. \"2h\"; empty disables"},
+		{Key: "turn_snapshots", Label: "Turn snapshots", Kind: KindTriBool, Group: "Advanced", Advanced: true,
+			Help: "Record what each turn of this template's agents changes in their git workspace, for review, undo and redo"},
 		{Key: "delegation_profile", Label: "Delegation profile", Kind: KindSelect, Options: "delegation_profiles", Group: "Advanced", Advanced: true,
 			Help: "Delegation profile this template's agents (and their dispatches) route roles through; empty = use the active profile"},
 		{Key: "isolation", Label: "Isolation", Kind: KindSelect, Options: "isolations", Group: "Advanced", Advanced: true,

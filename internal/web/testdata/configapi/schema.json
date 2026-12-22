@@ -402,6 +402,18 @@
               "warning": ""
             },
             {
+              "advanced": true,
+              "constraints": {},
+              "default": true,
+              "group": "Behavior",
+              "help": "Record what each agent turn changes in its git workspace, so a turn can be reviewed, undone and redone",
+              "key": "turn_snapshots",
+              "label": "Turn snapshots",
+              "restart": "agents",
+              "type": "bool",
+              "warning": ""
+            },
+            {
               "advanced": false,
               "constraints": {},
               "default": null,
@@ -773,6 +785,19 @@
               "label": "Idle suspend after",
               "restart": "agents",
               "type": "duration",
+              "warning": ""
+            },
+            {
+              "advanced": true,
+              "constraints": {},
+              "default": null,
+              "group": "Advanced",
+              "help": "Record what each turn of this template's agents changes in their git workspace, for review, undo and redo",
+              "key": "turn_snapshots",
+              "label": "Turn snapshots",
+              "nullable": true,
+              "restart": "agents",
+              "type": "bool",
               "warning": ""
             },
             {
