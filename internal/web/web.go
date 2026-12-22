@@ -253,6 +253,8 @@ type Server struct {
 	// sidebarLayout is the store behind /api/v1/sidebar/layout, wired via
 	// WithSidebarLayout. nil answers those routes with 503.
 	sidebarLayout SidebarLayoutService
+	// turns serves the agents' turn snapshots (see WithTurns).
+	turns TurnsService
 	// sectionRules backs POST /sidebar/layout/apply-rules; set by
 	// WithSectionRules. nil answers the route with 503.
 	sectionRules SectionRulesService
@@ -788,6 +790,12 @@ func New(configPath string, processes ProcessStateProvider, scheduler SchedulerP
 	apiMux.HandleFunc("POST /api/v1/agents/{name}/environments", s.requireOperatorToken(s.handleAPIAgentSetEnvironments))
 	apiMux.HandleFunc("DELETE /api/v1/agents/{name}/tasks/{id}", s.requireOperatorToken(s.handleAPIDismissTask))
 	apiMux.HandleFunc("PUT /api/v1/agents/{name}/appearance", s.requireOperatorToken(AgentAppearanceHandler(s.appearanceService)))
+	// Turn snapshots (docs/configuration/turn-snapshots.md): undo and redo
+	// rewrite an agent's files, so they take the token alone.
+	apiMux.HandleFunc("GET /api/v1/agents/{name}/turns", s.requireOperator(TurnsListHandler(s.turnsService)))
+	apiMux.HandleFunc("GET /api/v1/agents/{name}/turns/{seq}/diff", s.requireOperator(TurnDiffHandler(s.turnsService)))
+	apiMux.HandleFunc("POST /api/v1/agents/{name}/turns/{seq}/undo", s.requireOperatorToken(TurnUndoHandler(s.turnsService)))
+	apiMux.HandleFunc("POST /api/v1/agents/{name}/turns/{seq}/redo", s.requireOperatorToken(TurnRedoHandler(s.turnsService)))
 	// Sidebar sections (docs/specs/2026-12-01-sidebar-layout.md): the read
 	// takes the operator as /state does, the write the token alone.
 	apiMux.HandleFunc("GET /api/v1/sidebar/layout", s.requireOperator(SidebarLayoutGetHandler(s.sidebarLayoutService)))

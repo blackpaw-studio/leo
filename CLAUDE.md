@@ -51,6 +51,7 @@ internal/history/         → Task execution history tracking
 internal/update/          → Self-update (binary download from GitHub releases)
 internal/env/             → Shared environment capture for daemon/cron processes
 internal/follow/          → Follow-lead: pulls a lead host's shared config over ssh for a follower (Puller), on a schedule in the daemon (Loop); status report for CLI/API/UI (docs/configuration/follow-lead.md)
+internal/turns/           → Turn snapshots: records each agent turn's workspace changes in refs/leo/turns, with diff, undo and redo (docs/configuration/turn-snapshots.md)
 internal/chat/            → Leo Chat: SQLite message store, delivery framing, reply capture, voice transcription, ask/permission prompts (docs/configuration/chat.md)
 ```
 

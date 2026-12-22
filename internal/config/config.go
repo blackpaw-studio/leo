@@ -290,6 +290,9 @@ type DefaultsConfig struct {
 	// (process + tmux killed, conversation preserved for auto-resume). Empty
 	// disables idle-suspend. Overridable per template and per spawn.
 	IdleSuspendAfter string `yaml:"idle_suspend_after,omitempty"`
+	// TurnSnapshots records what each turn of a supervised agent changes in
+	// its git workspace, for diff, undo and redo. Unset means on.
+	TurnSnapshots *bool `yaml:"turn_snapshots,omitempty"`
 	// Harness selects the coding-agent adapter (e.g. "claude"). Empty means
 	// DefaultHarnessName.
 	Harness        string         `yaml:"harness,omitempty"`
@@ -480,9 +483,12 @@ type TemplateConfig struct {
 	DelegationProfile string `yaml:"delegation_profile,omitempty"`
 	// IdleSuspendAfter overrides defaults.idle_suspend_after for agents spawned
 	// from this template. A Go duration ("24h"); empty inherits the default.
-	IdleSuspendAfter string         `yaml:"idle_suspend_after,omitempty"`
-	Harness          string         `yaml:"harness,omitempty"`
-	HarnessOptions   map[string]any `yaml:"harness_options,omitempty"`
+	IdleSuspendAfter string `yaml:"idle_suspend_after,omitempty"`
+	// TurnSnapshots overrides defaults.turn_snapshots for agents of this
+	// template; unset inherits it.
+	TurnSnapshots  *bool          `yaml:"turn_snapshots,omitempty"`
+	Harness        string         `yaml:"harness,omitempty"`
+	HarnessOptions map[string]any `yaml:"harness_options,omitempty"`
 	// Isolation runs dispatches and consults of this template from a
 	// managed Git worktree at the caller's committed HEAD ("worktree"),
 	// exactly as the leo_dispatch isolation argument does. Empty runs in
@@ -549,6 +555,17 @@ func (c *Config) ResolveIdleSuspend(tmpl TemplateConfig, override string) time.D
 		return 0
 	}
 	return d
+}
+
+// ResolveTurnSnapshots reports whether agents of tmpl get turn snapshots:
+// template, then defaults, then on.
+func (c *Config) ResolveTurnSnapshots(tmpl TemplateConfig) bool {
+	for _, set := range []*bool{tmpl.TurnSnapshots, c.Defaults.TurnSnapshots} {
+		if set != nil {
+			return *set
+		}
+	}
+	return true
 }
 
 // TaskWorkspace returns the effective workspace for a task.

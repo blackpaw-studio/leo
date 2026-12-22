@@ -39,6 +39,7 @@
             "share": {
               "readable_by": []
             },
+            "turn_snapshots": null,
             "workspace": "/tmp/coder"
           }
         },
@@ -75,6 +76,7 @@
             "share": {
               "readable_by": []
             },
+            "turn_snapshots": null,
             "workspace": ""
           }
         }

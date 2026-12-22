@@ -23,7 +23,8 @@
           "needs_input": true
         },
         "session": "",
-        "session_rotate_after": null
+        "session_rotate_after": null,
+        "turn_snapshots": true
       }
     },
     "ok": true
