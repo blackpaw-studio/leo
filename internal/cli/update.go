@@ -279,15 +279,20 @@ func maybeRestartDaemon(gopts gracefulOptions) error {
 	if !daemon.IsRunning(cfg.HomePath) {
 		return nil
 	}
+	// One reader for every prompt in this flow, so input one of them
+	// buffered is not lost to the next.
+	in := bufio.NewReader(os.Stdin)
 	confirm := func() bool {
-		return prompt.YesNo(bufio.NewReader(os.Stdin), "\nDaemon is running. Restart it now?", true)
+		return prompt.YesNo(in, "\nDaemon is running. Restart it now?", true)
 	}
 	if !restartConsent(gopts, prompt.IsInteractive(), confirm) {
 		return nil
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	err = gracefulRestart(ctx, gopts, newGracefulDeps(cfg))
+	deps := newGracefulDeps(cfg)
+	deps.ask = newStdinAsker(in, os.Stdout)
+	err = gracefulRestart(ctx, gopts, deps)
 	if errors.Is(err, errDaemonNotReady) {
 		success.Println("Daemon restarted")
 		warn.Printf("Could not check agents for pending changes: %v\n", err)
@@ -303,7 +308,7 @@ func maybeRestartDaemon(gopts gracefulOptions) error {
 	// from their stored args/env, so "daemon restarted" does not mean the
 	// update reached them. The drift check itself runs inside the daemon, so
 	// asking a pre-restart daemon would answer with the old binary's logic.
-	maybeRestartStaleAgents(context.Background(), cfg.HomePath)
+	maybeRestartStaleAgents(context.Background(), cfg.HomePath, in)
 	return nil
 }
 

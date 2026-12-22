@@ -22,7 +22,7 @@ import (
 // old binary's logic — hence this is only ever called once the daemon has been
 // restarted. A failure to reach the daemon is reported and swallowed: the
 // update itself succeeded, and a broken drift check must not fail it.
-func maybeRestartStaleAgents(ctx context.Context, homePath string) {
+func maybeRestartStaleAgents(ctx context.Context, homePath string, in *bufio.Reader) {
 	stale, err := daemon.AgentStale(ctx, homePath)
 	if err != nil {
 		// Always surfaced, deliberately. The daemon was just restarted onto
@@ -40,8 +40,7 @@ func maybeRestartStaleAgents(ctx context.Context, homePath string) {
 		running = countLiveAgents(recs)
 	}
 
-	reader := bufio.NewReader(os.Stdin)
-	if err := promptStaleAgentRestart(stale, running, os.Stdout, reader, prompt.IsInteractive(), func(name string) error {
+	if err := promptStaleAgentRestart(stale, running, os.Stdout, in, prompt.IsInteractive(), func(name string) error {
 		_, err := daemon.AgentRestart(ctx, homePath, name)
 		return err
 	}); err != nil {
@@ -88,7 +87,8 @@ func promptStaleAgentRestart(stale []agent.StaleAgent, totalRunning int, out io.
 		fmt.Fprintf(out, "\nRestart them when ready with: leo agent restart --all\n")
 		return nil
 	}
-	if !prompt.YesNo(reader, "\nRestart them now?", true) {
+	// An unreadable answer (EOF, closed terminal) is a skip, not a yes.
+	if ok, err := prompt.ReadYesNo(reader, "\nRestart them now?", true); err != nil || !ok {
 		fmt.Fprintf(out, "Skipped. Restart them later with: leo agent restart --all\n")
 		return nil
 	}

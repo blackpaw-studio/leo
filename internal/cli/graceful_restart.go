@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/blackpaw-studio/leo/internal/config"
@@ -446,16 +445,22 @@ type askedLine struct {
 	err  error
 }
 
-// newStdinAsker reads in's lines on one background goroutine, so a
-// question waits on a channel and gives way to ctx instead of a read.
+// newStdinAsker reads one line of in per question, on a goroutine, so the
+// question gives way to ctx instead of a read. Nothing is read between
+// questions, leaving later input to in's next reader; a read a cancelled
+// question left behind answers the next one. Pass a *bufio.Reader to share
+// it with other prompts. The returned func is not safe for concurrent use.
 func newStdinAsker(in io.Reader, out io.Writer) func(context.Context, string) (string, error) {
-	var once sync.Once
-	lines := make(chan askedLine)
+	r := bufio.NewReader(in) // returns in itself when already buffered
+	var pending <-chan askedLine
 	return func(ctx context.Context, question string) (string, error) {
-		once.Do(func() { go readAskedLines(in, lines) })
 		_, _ = fmt.Fprint(out, question)
+		if pending == nil {
+			pending = readAskedLine(r)
+		}
 		select {
-		case line := <-lines:
+		case line := <-pending:
+			pending = nil
 			return line.text, line.err
 		case <-ctx.Done():
 			fmt.Fprintln(out)
@@ -464,15 +469,17 @@ func newStdinAsker(in io.Reader, out io.Writer) func(context.Context, string) (s
 	}
 }
 
-func readAskedLines(in io.Reader, lines chan<- askedLine) {
-	r := bufio.NewReader(in)
-	for {
+// readAskedLine reads one line in the background. The channel is buffered,
+// so the goroutine ends even if nobody asks again.
+func readAskedLine(r *bufio.Reader) <-chan askedLine {
+	line := make(chan askedLine, 1)
+	go func() {
 		text, err := r.ReadString('\n')
 		if err != nil {
-			for {
-				lines <- askedLine{err: fmt.Errorf("reading the answer: %w", err)}
-			}
+			line <- askedLine{err: fmt.Errorf("reading the answer: %w", err)}
+			return
 		}
-		lines <- askedLine{text: text}
-	}
+		line <- askedLine{text: text}
+	}()
+	return line
 }
