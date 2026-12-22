@@ -87,6 +87,9 @@ type Service struct {
 	roots map[string]string
 	// working maps each agent known to be mid-turn to its work tree.
 	working map[string]string
+	// countCache holds finished turns' diff counts by their two commits.
+	countCache map[[2]string]diffCounts
+	limits     diffLimits
 }
 
 // agentState is what the service holds in memory for one agent; the turns
@@ -142,6 +145,9 @@ func New(o Options) *Service {
 		locks:   map[string]semaphore{},
 		roots:   map[string]string{},
 		working: map[string]string{},
+
+		countCache: map[[2]string]diffCounts{},
+		limits:     defaultDiffLimits,
 	}
 }
 
