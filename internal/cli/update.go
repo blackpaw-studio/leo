@@ -293,6 +293,8 @@ func maybeRestartDaemon(gopts gracefulOptions) error {
 	deps := newGracefulDeps(cfg)
 	deps.ask = newStdinAsker(in, os.Stdout)
 	err = gracefulRestart(ctx, gopts, deps)
+	// Release the signals now, so Ctrl-C ends the command at the next prompt.
+	stop()
 	if errors.Is(err, errDaemonNotReady) {
 		success.Println("Daemon restarted")
 		warn.Printf("Could not check agents for pending changes: %v\n", err)

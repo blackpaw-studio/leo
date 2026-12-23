@@ -449,7 +449,9 @@ type askedLine struct {
 // question gives way to ctx instead of a read. Nothing is read between
 // questions, leaving later input to in's next reader; a read a cancelled
 // question left behind answers the next one. Pass a *bufio.Reader to share
-// it with other prompts. The returned func is not safe for concurrent use.
+// it with other prompts, but not after a cancelled question: its read is
+// still pending, so nothing else may read it. The returned func is not safe
+// for concurrent use.
 func newStdinAsker(in io.Reader, out io.Writer) func(context.Context, string) (string, error) {
 	r := bufio.NewReader(in) // returns in itself when already buffered
 	var pending <-chan askedLine
