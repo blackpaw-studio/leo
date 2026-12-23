@@ -161,7 +161,7 @@ func (d *Dispatcher) adoptRestarted(rec Record, probe AdoptProbe, rt adoptionRun
 	d.nudgePaneLocked(s)
 	d.mu.Unlock()
 	if rec.Harness == "claude" {
-		go d.watchLiveUsage(s)
+		d.spawn(func() { d.watchLiveUsage(s) })
 	}
 	fmt.Fprintf(os.Stderr, "dispatch %s: adopted (%s)\n", rec.ID, via)
 	return 0

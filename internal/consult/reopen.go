@@ -70,7 +70,9 @@ func (d *Dispatcher) reopenLocked(cfg *config.Config, rec Record, message string
 
 	req := reopenRequest(rec, plan.cwd, message)
 	if !acquired {
-		go d.launchWhenSlotFree(runCtx, state, req, rec.Harness, rec.Model, cfg, plan.rt, turnID, waiter)
+		d.spawn(func() {
+			d.launchWhenSlotFree(runCtx, state, req, rec.Harness, rec.Model, cfg, plan.rt, turnID, waiter)
+		})
 		return SendResult{TurnID: turnID, Queued: true}, nil
 	}
 	if _, err := d.launchInteractive(runCtx, state, req, rec.Harness, rec.Model, cfg, plan.rt, turnID); err != nil {

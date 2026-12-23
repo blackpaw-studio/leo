@@ -46,7 +46,7 @@ func (d *Dispatcher) queueSendLocked(s *runState, message string, waiter *slotWa
 	q := &queuedSend{turnID: t.TurnID, waiter: waiter, cancel: make(chan struct{})}
 	s.queuedSend = q
 	d.persistLocked(s, "turn")
-	go d.runQueuedSend(s, q, message, waiter)
+	d.spawn(func() { d.runQueuedSend(s, q, message, waiter) })
 	return SendResult{TurnID: t.TurnID, Queued: true}
 }
 

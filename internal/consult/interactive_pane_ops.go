@@ -35,7 +35,7 @@ func (d *Dispatcher) enqueuePaneOpLocked(s *runState, kind paneOpKind, run func(
 	s.paneOps = append(s.paneOps, op)
 	if !s.paneWorker {
 		s.paneWorker = true
-		go d.drainPaneOps(s)
+		d.spawn(func() { d.drainPaneOps(s) })
 	}
 	return op.done
 }
