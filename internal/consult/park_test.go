@@ -18,11 +18,26 @@ func startParkable(t *testing.T, stateDir string, isolated bool, text string) (*
 	return startParkableAt(t, stateDir, isolated, text, &now)
 }
 
+// stopOnCleanup cancels d's daemon context when the test ends and waits for
+// its goroutines, which would otherwise still be writing records into the
+// state dir while TempDir removes it. Call it before d starts anything, and
+// after creating the state dir: cleanups run last in, first out.
+func stopOnCleanup(t *testing.T, d *Dispatcher) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(d.daemonCtx)
+	d.daemonCtx = ctx
+	t.Cleanup(func() {
+		cancel()
+		d.background.Wait()
+	})
+}
+
 // startParkableAt is startParkable on a clock the test advances (under
 // testClockMu).
 func startParkableAt(t *testing.T, stateDir string, isolated bool, text string, now *time.Time) (*Dispatcher, *paneRuntime, *fakeNotificationDelivery, string) {
 	t.Helper()
 	d := NewDispatcher(NewFileRecorder(stateDir))
+	stopOnCleanup(t, d)
 	d.now = sharedClock(now)
 	rt := newPaneRuntime(true)
 	rt.arm, rt.empty = true, true

@@ -240,7 +240,9 @@ func (d *Dispatcher) continueHeadless(cfg *config.Config, rec Record, message st
 	if waiter == nil {
 		launched = make(chan error, 1)
 	}
-	go d.runInvocation(runCtx, state, done, h, rec.Model, tmplEnv, args, harnessEnv, cwd, rec.Timeout, waiter, launched)
+	d.spawn(func() {
+		d.runInvocation(runCtx, state, done, h, rec.Model, tmplEnv, args, harnessEnv, cwd, rec.Timeout, waiter, launched)
+	})
 	if launched != nil {
 		if err := <-launched; err != nil {
 			return SendResult{}, fmt.Errorf("continuing dispatch %s: %w", rec.ID, err)

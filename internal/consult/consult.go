@@ -83,10 +83,12 @@ type Dispatcher struct {
 	GitCommand         func(name string, args ...string) *exec.Cmd
 	WorktreeSuffix     func() string
 	daemonCtx          context.Context
-	mu                 sync.Mutex
-	runs               map[string]*runState
-	onStart            func(Record) string
-	onCollect          func(Record)
+	// background counts the goroutines the dispatcher spawned (see spawn).
+	background sync.WaitGroup
+	mu         sync.Mutex
+	runs       map[string]*runState
+	onStart    func(Record) string
+	onCollect  func(Record)
 	// retentionSweptAt is when SweepRetention last read the records.
 	retentionSweptAt   time.Time
 	interactiveRuntime InteractiveRuntime
@@ -301,6 +303,16 @@ type runState struct {
 	adoptSnapshot  string
 	adoptSnapped   bool
 	adoptIdleSince time.Time
+}
+
+// spawn runs f on a goroutine tracked in d.background, so tests can wait for
+// the dispatcher to go quiet. f's arguments must be settled by the caller.
+func (d *Dispatcher) spawn(f func()) {
+	d.background.Add(1)
+	go func() {
+		defer d.background.Done()
+		f()
+	}()
 }
 
 // NewDispatcher builds a dispatcher recording through rec. A nil recorder
@@ -703,7 +715,10 @@ func (d *Dispatcher) Start(ctx context.Context, cfg *config.Config, req Request)
 	// Take the place in line before returning, so a later send or start cannot
 	// overtake this run while its goroutine is still being scheduled.
 	waiter, _ := d.slotsFor(state).AcquireOrEnqueue()
-	go d.runInvocation(runCtx, state, state.done, h, model, tmplEnv, args, harnessEnv, req.Cwd, timeout, waiter, nil)
+	done := state.done // this run's channel; a continuation replaces the field
+	d.spawn(func() {
+		d.runInvocation(runCtx, state, done, h, model, tmplEnv, args, harnessEnv, req.Cwd, timeout, waiter, nil)
+	})
 	return Started{ID: rec.ID, Harness: h.Name(), Model: model, Cwd: req.Cwd, Warnings: warnings}, nil
 }
 

@@ -235,7 +235,8 @@ func (d *Dispatcher) queueInteractive(ctx context.Context, s *runState, req Requ
 	d.persistLocked(s, "status")
 	d.persistLocked(s, "turn")
 	d.mu.Unlock()
-	go d.launchWhenSlotFree(ctx, s, req, harnessName, model, cfg, rt, t.TurnID, waiter)
+	turnID := t.TurnID
+	d.spawn(func() { d.launchWhenSlotFree(ctx, s, req, harnessName, model, cfg, rt, turnID, waiter) })
 	return Started{ID: s.record.ID, Harness: harnessName, Model: model, Cwd: req.Cwd, Queued: true}
 }
 
@@ -370,9 +371,9 @@ func (d *Dispatcher) launchInteractive(ctx context.Context, s *runState, req Req
 		return Started{}, context.Canceled
 	}
 	if harnessName == "claude" {
-		go d.watchLiveUsage(s)
+		d.spawn(func() { d.watchLiveUsage(s) })
 	}
-	go d.injectOpening(ctx, s, rt, harnessName, turnID, pane, prompt)
+	d.spawn(func() { d.injectOpening(ctx, s, rt, harnessName, turnID, pane, prompt) })
 	// The id is read from the snapshot: s.record is mu's, and a pane op
 	// may be replacing it right now.
 	return Started{ID: placementRecord.ID, Harness: harnessName, Model: model, Cwd: req.Cwd, Placement: placement.Kind, Pane: pane, Window: window}, nil
