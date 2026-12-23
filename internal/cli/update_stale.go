@@ -22,7 +22,7 @@ import (
 // old binary's logic — hence this is only ever called once the daemon has been
 // restarted. A failure to reach the daemon is reported and swallowed: the
 // update itself succeeded, and a broken drift check must not fail it.
-func maybeRestartStaleAgents(ctx context.Context, homePath string) {
+func maybeRestartStaleAgents(ctx context.Context, homePath string, in *bufio.Reader) {
 	stale, err := daemon.AgentStale(ctx, homePath)
 	if err != nil {
 		// Always surfaced, deliberately. The daemon was just restarted onto
@@ -40,8 +40,7 @@ func maybeRestartStaleAgents(ctx context.Context, homePath string) {
 		running = countLiveAgents(recs)
 	}
 
-	reader := bufio.NewReader(os.Stdin)
-	if err := promptStaleAgentRestart(stale, running, os.Stdout, reader, prompt.IsInteractive(), func(name string) error {
+	if err := promptStaleAgentRestart(stale, running, os.Stdout, in, prompt.IsInteractive(), flushStdinTTY, func(name string) error {
 		_, err := daemon.AgentRestart(ctx, homePath, name)
 		return err
 	}); err != nil {
@@ -74,7 +73,7 @@ func countLiveAgents(recs []agent.Record) int {
 // A per-agent failure is reported and the batch continues, matching
 // RestartAll's semantics. The returned error is reserved for a failure of the
 // prompt itself; a failed restart never fails the update.
-func promptStaleAgentRestart(stale []agent.StaleAgent, totalRunning int, out io.Writer, reader *bufio.Reader, interactive bool, restart func(name string) error) error {
+func promptStaleAgentRestart(stale []agent.StaleAgent, totalRunning int, out io.Writer, reader *bufio.Reader, interactive bool, flushTTY func() error, restart func(name string) error) error {
 	if len(stale) == 0 {
 		return nil
 	}
@@ -88,7 +87,9 @@ func promptStaleAgentRestart(stale []agent.StaleAgent, totalRunning int, out io.
 		fmt.Fprintf(out, "\nRestart them when ready with: leo agent restart --all\n")
 		return nil
 	}
-	if !prompt.YesNo(reader, "\nRestart them now?", true) {
+	discardPendingInput(reader, flushTTY)
+	// An unreadable answer (EOF, closed terminal) is a skip, not a yes.
+	if ok, err := prompt.ReadYesNo(reader, "\nRestart them now?", true); err != nil || !ok {
 		fmt.Fprintf(out, "Skipped. Restart them later with: leo agent restart --all\n")
 		return nil
 	}
@@ -145,4 +146,14 @@ func envDriftKeys(s agent.StaleAgent) string {
 		keys = append(keys, "-"+k)
 	}
 	return strings.Join(keys, " ")
+}
+
+// discardPendingInput drops what was typed before a question, so an early
+// Enter cannot answer it: the tty's input queue and reader's buffer.
+func discardPendingInput(reader *bufio.Reader, flushTTY func() error) {
+	if err := flushTTY(); err != nil {
+		warn.Printf("Could not discard earlier input: %v\n", err)
+	}
+	// Discarding what is already buffered cannot fail.
+	_, _ = reader.Discard(reader.Buffered())
 }

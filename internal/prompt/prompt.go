@@ -48,17 +48,31 @@ func PromptInt(reader *bufio.Reader, label string, defaultVal int) int {
 
 // YesNo asks a yes/no question with a default.
 func YesNo(reader *bufio.Reader, label string, defaultYes bool) bool {
+	answer, err := ReadYesNo(reader, label, defaultYes)
+	if err != nil {
+		return defaultYes
+	}
+	return answer
+}
+
+// ReadYesNo is YesNo for callers where no input must not count as consent:
+// a read that fails without yielding any text returns the error instead of
+// the default. An empty line still means the default.
+func ReadYesNo(reader *bufio.Reader, label string, defaultYes bool) (bool, error) {
 	suffix := " [Y/n]: "
 	if !defaultYes {
 		suffix = " [y/N]: "
 	}
 	fmt.Print(label + suffix)
-	line, _ := reader.ReadString('\n')
+	line, err := reader.ReadString('\n')
 	line = strings.TrimSpace(strings.ToLower(line))
 	if line == "" {
-		return defaultYes
+		if err != nil {
+			return false, fmt.Errorf("reading the answer: %w", err)
+		}
+		return defaultYes, nil
 	}
-	return line == "y" || line == "yes"
+	return line == "y" || line == "yes", nil
 }
 
 // ParseChoice parses a numeric choice string, returning a 1-based index clamped to [1, max].

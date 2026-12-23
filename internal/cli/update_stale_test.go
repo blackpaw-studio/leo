@@ -23,7 +23,7 @@ func TestPromptStaleAgentsQuietWhenNoDrift(t *testing.T) {
 	var out bytes.Buffer
 	var restarted []string
 
-	err := promptStaleAgentRestart(nil, 0, &out, bufio.NewReader(strings.NewReader("")), true,
+	err := promptStaleAgentRestart(nil, 0, &out, bufio.NewReader(strings.NewReader("")), true, noFlush,
 		func(name string) error { restarted = append(restarted, name); return nil })
 
 	if err != nil {
@@ -44,7 +44,7 @@ func TestPromptStaleAgentsRestartsOnlyDrifted(t *testing.T) {
 	var restarted []string
 
 	// Empty line accepts the [Y/n] default.
-	err := promptStaleAgentRestart(twoStale(), 9, &out, bufio.NewReader(strings.NewReader("\n")), true,
+	err := promptStaleAgentRestart(twoStale(), 9, &out, bufio.NewReader(strings.NewReader("\n")), true, noFlush,
 		func(name string) error { restarted = append(restarted, name); return nil })
 
 	if err != nil {
@@ -65,7 +65,7 @@ func TestPromptStaleAgentsDeclined(t *testing.T) {
 	var out bytes.Buffer
 	var restarted []string
 
-	err := promptStaleAgentRestart(twoStale(), 9, &out, bufio.NewReader(strings.NewReader("n\n")), true,
+	err := promptStaleAgentRestart(twoStale(), 9, &out, bufio.NewReader(strings.NewReader("n\n")), true, noFlush,
 		func(name string) error { restarted = append(restarted, name); return nil })
 
 	if err != nil {
@@ -86,7 +86,7 @@ func TestPromptStaleAgentsNonInteractive(t *testing.T) {
 	var out bytes.Buffer
 	var restarted []string
 
-	err := promptStaleAgentRestart(twoStale(), 9, &out, nil, false,
+	err := promptStaleAgentRestart(twoStale(), 9, &out, nil, false, noFlush,
 		func(name string) error { restarted = append(restarted, name); return nil })
 
 	if err != nil {
@@ -107,7 +107,7 @@ func TestPromptStaleAgentsReportsPerAgentFailure(t *testing.T) {
 	var out bytes.Buffer
 	var restarted []string
 
-	err := promptStaleAgentRestart(twoStale(), 9, &out, bufio.NewReader(strings.NewReader("y\n")), true,
+	err := promptStaleAgentRestart(twoStale(), 9, &out, bufio.NewReader(strings.NewReader("y\n")), true, noFlush,
 		func(name string) error {
 			if name == "chronicle" {
 				return errors.New("boom")
@@ -131,7 +131,7 @@ func TestPromptStaleAgentsReportsPerAgentFailure(t *testing.T) {
 // is listed — an env key name or an args change — without any env values.
 func TestPromptStaleAgentsRendersDrift(t *testing.T) {
 	var out bytes.Buffer
-	_ = promptStaleAgentRestart(twoStale(), 9, &out, bufio.NewReader(strings.NewReader("n\n")), true,
+	_ = promptStaleAgentRestart(twoStale(), 9, &out, bufio.NewReader(strings.NewReader("n\n")), true, noFlush,
 		func(string) error { return nil })
 
 	got := out.String()
