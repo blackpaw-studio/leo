@@ -73,6 +73,7 @@ func seedReopenable(t *testing.T, stateDir, configDir, id string, mut func(*Reco
 func reopenDispatcher(t *testing.T, stateDir string) (*Dispatcher, *paneRuntime, *fakeNotificationDelivery) {
 	t.Helper()
 	d := NewDispatcher(NewFileRecorder(stateDir))
+	stopOnCleanup(t, d)
 	now := reopenEnded.Add(time.Hour)
 	d.now = sharedClock(&now)
 	rt := newPaneRuntime(true)

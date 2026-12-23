@@ -715,8 +715,9 @@ func (d *Dispatcher) Start(ctx context.Context, cfg *config.Config, req Request)
 	// Take the place in line before returning, so a later send or start cannot
 	// overtake this run while its goroutine is still being scheduled.
 	waiter, _ := d.slotsFor(state).AcquireOrEnqueue()
+	done := state.done // this run's channel; a continuation replaces the field
 	d.spawn(func() {
-		d.runInvocation(runCtx, state, state.done, h, model, tmplEnv, args, harnessEnv, req.Cwd, timeout, waiter, nil)
+		d.runInvocation(runCtx, state, done, h, model, tmplEnv, args, harnessEnv, req.Cwd, timeout, waiter, nil)
 	})
 	return Started{ID: rec.ID, Harness: h.Name(), Model: model, Cwd: req.Cwd, Warnings: warnings}, nil
 }
