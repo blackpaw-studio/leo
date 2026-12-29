@@ -28,7 +28,11 @@ func TestAskedCodexPolicy(t *testing.T) {
 		{[]string{"-a", "never", "--model", "m", "--sandbox", "read-only", "-c", `developer_instructions="sandbox_mode=x"`}, codexPolicy{approval: "never", sandbox: "read-only"}},
 		{[]string{"resume", "t-1", "-a", "never"}, codexPolicy{approval: "never"}},
 		{[]string{"--approve-for-me"}, codexPolicy{approval: "on-request", sandbox: "workspace-write", reviewer: "auto_review"}},
-		{[]string{"--search"}, codexPolicy{}}, // runs without an app-server
+		{[]string{"--approve-for-me", "-c", `sandbox_mode="danger-full-access"`, "-c", `approval_policy="never"`, "-c", `approvals_reviewer="user"`},
+			codexPolicy{approval: "on-request", sandbox: "workspace-write", reviewer: "auto_review"}},
+		// These run without an app-server.
+		{[]string{"--approve-for-me", "--sandbox", "danger-full-access"}, codexPolicy{}},
+		{[]string{"--search"}, codexPolicy{}},
 	} {
 		if got := askedCodexPolicy(tc.args); got != tc.want {
 			t.Errorf("askedCodexPolicy(%q) = %+v, want %+v", tc.args, got, tc.want)

@@ -2,6 +2,7 @@ package codex
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -29,7 +30,7 @@ func TestSplitArgsOption(t *testing.T) {
 		{
 			name:       "approve for me",
 			args:       []string{"--approve-for-me", "--model", "m"},
-			wantServer: []string{"-c", `sandbox_mode="workspace-write"`, "-c", `approval_policy="on-request"`, "-c", `approvals_reviewer="auto_review"`, "-c", `model="m"`},
+			wantServer: []string{"-c", `model="m"`, "-c", `sandbox_mode="workspace-write"`, "-c", `approval_policy="on-request"`, "-c", `approvals_reviewer="auto_review"`},
 		},
 		{
 			name:       "model",
@@ -61,6 +62,55 @@ func TestSplitArgsOption(t *testing.T) {
 				t.Errorf("tui = %q, want %q", tui, tt.wantTUI)
 			}
 		})
+	}
+}
+
+// Codex applies the preset after every -c, wherever the flag stands, and of
+// several values for a key the last one counts.
+func TestSplitArgsOptionApproveForMeBeatsConfig(t *testing.T) {
+	const flag = "--approve-for-me"
+	for _, tt := range []struct{ override, want string }{
+		{`sandbox_mode="danger-full-access"`, `"workspace-write"`},
+		{`approval_policy="never"`, `"on-request"`},
+		{`approvals_reviewer="user"`, `"auto_review"`},
+	} {
+		key, _, _ := strings.Cut(tt.override, "=")
+		for _, args := range [][]string{{flag, "-c", tt.override}, {"-c", tt.override, flag}} {
+			server, _, err := SplitArgs(args)
+			if err != nil {
+				t.Fatalf("SplitArgs(%q) error = %v", args, err)
+			}
+			var got string
+			for _, arg := range server {
+				if k, v, _ := strings.Cut(arg, "="); k == key {
+					got = v
+				}
+			}
+			if got != tt.want {
+				t.Errorf("SplitArgs(%q) leaves %s at %s, want %s", args, key, got, tt.want)
+			}
+		}
+	}
+}
+
+// Codex refuses these itself, and only a direct launch lets it say so.
+func TestSplitArgsOptionRejectsWhatApproveForMeExcludes(t *testing.T) {
+	const flag = "--approve-for-me"
+	for _, other := range [][]string{
+		{"-a", "never"},
+		{"--ask-for-approval", "never"},
+		{"--sandbox", "read-only"},
+		{"-s", "read-only"},
+		{"--dangerously-bypass-approvals-and-sandbox"},
+		{flag},
+	} {
+		for _, args := range [][]string{append([]string{flag}, other...), append(slices.Clone(other), flag)} {
+			for _, argv := range [][]string{args, append([]string{"resume", "abc"}, args...)} {
+				if server, _, err := SplitArgs(argv); err == nil {
+					t.Errorf("SplitArgs(%q) = %q, want an error", argv, server)
+				}
+			}
+		}
 	}
 }
 

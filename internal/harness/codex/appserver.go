@@ -2,6 +2,7 @@ package codex
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -18,15 +19,17 @@ var approveForMe = []string{
 	"-c", `approvals_reviewer="auto_review"`,
 }
 
+const approveForMeFlag = "--approve-for-me"
+
 // SplitArgs divides an interactive argv from Args into what the app-server
 // takes and what stays on the TUI attached to it. Settings go on the server,
 // as -c overrides: on a --remote TUI, MCP overrides are silently ignored and
 // permission flags fail on resume. Only the leading resume/fork stays with the
 // TUI.
 //
-// Any argument not listed here is an error, and the launch should run without
-// an app-server. The error names the flag, never a value: -c overrides can carry
-// secrets.
+// Any argument not listed here is an error, as is --approve-for-me with a flag
+// codex refuses next to it, and the launch should run without an app-server. The
+// error names the flag, never a value: -c overrides can carry secrets.
 func SplitArgs(args []string) (server, tui []string, err error) {
 	start := 0
 	if len(args) > 0 && (args[0] == "resume" || args[0] == "fork") {
@@ -36,10 +39,13 @@ func SplitArgs(args []string) (server, tui []string, err error) {
 		tui = []string{args[0], args[1]}
 		start = 2
 	}
+	var permissionFlags []string
 	for i := start; i < len(args); i++ {
 		flag := args[i]
-		if flag == "--approve-for-me" {
-			server = append(server, approveForMe...)
+		if slices.Contains([]string{approveForMeFlag, "-a", "--sandbox"}, flag) {
+			permissionFlags = append(permissionFlags, flag)
+		}
+		if flag == approveForMeFlag {
 			continue
 		}
 		key, isSetting := serverSettings[flag]
@@ -56,7 +62,15 @@ func SplitArgs(args []string) (server, tui []string, err error) {
 		}
 		server = append(server, "-c", value)
 	}
-	return server, tui, nil
+	if !slices.Contains(permissionFlags, approveForMeFlag) {
+		return server, tui, nil
+	}
+	if len(permissionFlags) > 1 {
+		return nil, nil, fmt.Errorf("codex: %s cannot be used together", strings.Join(permissionFlags, " and "))
+	}
+	// Last, because codex keeps the last value of a key and itself applies the
+	// preset after every -c.
+	return append(server, approveForMe...), tui, nil
 }
 
 // serverSettings maps the flags that become a config key on the server.

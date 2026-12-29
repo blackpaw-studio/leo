@@ -243,6 +243,7 @@ func TestHostRunsDirectWhenAppServerCannotBeUsed(t *testing.T) {
 		{name: "never listens", env: map[string]string{serverEnv: "nolisten"}, startFires: true, wantReason: "within"},
 		{name: "unknown argument", args: []string{"--search"}, wantReason: "--search", noServer: true},
 		{name: "permission flag leo does not use", args: []string{"--full-auto"}, wantReason: "--full-auto", noServer: true},
+		{name: "flags codex refuses together", args: []string{"--approve-for-me", "--sandbox", "read-only"}, wantReason: "--sandbox", noServer: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
