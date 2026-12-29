@@ -1,0 +1,167 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/blackpaw-studio/leo/internal/agent"
+	"github.com/blackpaw-studio/leo/internal/codexapp"
+	"github.com/blackpaw-studio/leo/internal/harness"
+	"github.com/blackpaw-studio/leo/internal/harness/codex"
+)
+
+// codexSocketEnv carries a launch's app-server socket in its tmux session's
+// environment, where the next daemon finds it to adopt the launch.
+const codexSocketEnv = "LEO_CODEX_SOCKET"
+
+// supervisorCodex is how the supervisor drives codex agents behind an
+// app-server. The zero value works.
+type supervisorCodex struct {
+	// after is the sessions' clock; nil means time.After.
+	after func(time.Duration) <-chan time.Time
+	// ids opens an agent's session id store; nil means its record.
+	ids func(homePath, name string) harness.SessionIDStore
+}
+
+func (c supervisorCodex) idsOf(homePath, name string) harness.SessionIDStore {
+	if c.ids != nil {
+		return c.ids(homePath, name)
+	}
+	return agent.NewAgentIDs(homePath, name)
+}
+
+// usesCodexAppServer reports whether an agent's launches run behind an
+// app-server, by the marker its harness options left in its env.
+func usesCodexAppServer(harnessName string, env map[string]string) bool {
+	return harnessName == "codex" && env[codex.AppServerEnv] == "1"
+}
+
+func codexStateDir(homePath string) string { return filepath.Join(homePath, "state", "codex") }
+
+// planCodexLaunch prepares the app-server side of id's next launch. nil means
+// the launch runs codex as it would without one: the setting is off, or there
+// is no usable socket path.
+func (s *Supervisor) planCodexLaunch(id *procIdentity) *codexRun {
+	if id.codex == nil {
+		return nil
+	}
+	launch, err := codexapp.NewLaunch(codexStateDir(s.homePath))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[%s] warning: running codex without an app-server: %v\n", id.Name(), err)
+		id.codex.put(nil, errCodexDirect)
+		return nil
+	}
+	run := s.newCodexRun(id, launch, false)
+	if !id.codex.put(run, nil) {
+		run.close()
+		return nil
+	}
+	return run
+}
+
+// adoptCodexLaunch takes over the app-server of a session an earlier daemon
+// launched. nil means it has none leo can use.
+func (s *Supervisor) adoptCodexLaunch(tmuxPath, session string, id *procIdentity) *codexRun {
+	if id.codex == nil {
+		return nil
+	}
+	var launch codexapp.Launch
+	socket, ok := tmuxSessionEnv(tmuxPath, session, codexSocketEnv)
+	if ok {
+		var err error
+		if launch, err = codexapp.LaunchFromSocket(codexStateDir(s.homePath), socket); err != nil {
+			// The error quotes the variable's value, so it is not logged.
+			fmt.Fprintf(os.Stderr, "[%s] warning: %s is not one of leo's sockets; delivering without the app-server\n", id.Name(), codexSocketEnv)
+			ok = false
+		}
+	}
+	if !ok {
+		id.codex.put(nil, errCodexDirect)
+		return nil
+	}
+	run := s.newCodexRun(id, launch, true)
+	if !id.codex.put(run, nil) {
+		run.close()
+		return nil
+	}
+	return run
+}
+
+func (s *Supervisor) newCodexRun(id *procIdentity, launch codexapp.Launch, adopted bool) *codexRun {
+	ctx, cancel := context.WithCancel(context.Background())
+	run := &codexRun{launch: launch, ctx: ctx, cancel: cancel}
+	run.session = codexapp.NewSession(launch, codexapp.Deps{
+		Adopted:  adopted,
+		After:    s.codex.after,
+		OnThread: func(c codexapp.Current) { s.storeCodexThread(id, c) },
+		// A thread's id can fail to be stored while the agent's record is
+		// being written or renamed; every finished turn tries again.
+		OnTurns: func(codexapp.ThreadTurns) { s.storeCodexThread(id, run.session.Current()) },
+		Logf: func(format string, args ...any) {
+			fmt.Fprintf(os.Stderr, "[%s] %s\n", id.Name(), fmt.Sprintf(format, args...))
+		},
+	})
+	return run
+}
+
+// start follows the launch once its tmux session exists.
+func (r *codexRun) start() { r.goWait(r.session.Run) }
+
+// codexHostCommand wraps a codex command in the pane process that runs its
+// app-server.
+func codexHostCommand(leoBin string, launch codexapp.Launch, workspace, codexBin string, args []string) (string, []string) {
+	return leoBin, append([]string{"codex-host", "--socket", launch.Socket(), "--workspace", workspace, "--", codexBin}, args...)
+}
+
+// storeCodexThread remembers the thread to resume at the next launch. Codex
+// cannot resume a thread that has had no turn, so the last used one stays.
+func (s *Supervisor) storeCodexThread(id *procIdentity, current codexapp.Current) {
+	if !current.Used {
+		return
+	}
+	if ids := s.codex.idsOf(s.homePath, id.Name()); ids.Get() != current.Thread {
+		ids.Set(current.Thread)
+	}
+}
+
+// endCodexLaunch retires id's launch once its tmux session is gone: it
+// disconnects, then waits for the server to end and removes its files.
+// Senders keep waiting for the next launch.
+func (s *Supervisor) endCodexLaunch(id *procIdentity) { retireCodex(id, nil) }
+
+// stopCodex is endCodexLaunch for an agent that is not coming back. It also
+// waits for a launch that is already being retired.
+func (s *Supervisor) stopCodex(id *procIdentity) { retireCodex(id, errCodexStopped) }
+
+func retireCodex(id *procIdentity, next error) {
+	if id == nil || id.codex == nil {
+		return
+	}
+	slot := id.codex
+	slot.reaping.Lock()
+	defer slot.reaping.Unlock()
+	run := slot.take(next)
+	if run == nil {
+		return
+	}
+	run.close()
+	// Reap bounds itself. An error wrapping ErrLocked still cleaned up.
+	if err := codexapp.Reap(context.Background(), run.launch); err != nil {
+		fmt.Fprintf(os.Stderr, "[%s] warning: %v\n", id.Name(), err)
+	}
+}
+
+// leaveCodex disconnects from id's launch without ending it. The supervise
+// loop calls it on its way out: for a daemon shutdown, so that the next daemon
+// adopts the launch, or for a stop, whose stopCodex reaps it.
+func (s *Supervisor) leaveCodex(id *procIdentity) {
+	if id.codex == nil {
+		return
+	}
+	if run := id.codex.leave(); run != nil {
+		run.close()
+	}
+}

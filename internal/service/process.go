@@ -200,6 +200,9 @@ type ProcessSpec struct {
 	// bridgeEnv is this launch's leo-bridge environment (LEO_BRIDGE_BIN,
 	// LEO_BRIDGE_AGENT); nil for a legacy launch, which blanks them.
 	bridgeEnv map[string]string
+	// codexSocket is this launch's app-server socket, exported as
+	// LEO_CODEX_SOCKET for the next daemon to adopt; "" without one.
+	codexSocket string
 }
 
 // ProcessState tracks the runtime state of a supervised process.
@@ -246,6 +249,8 @@ type Supervisor struct {
 	// bridge is the claude mod bridge (nil: every launch is legacy) — see
 	// SetBridge.
 	bridge *supervisorBridge
+	// codex drives codex agents that run behind an app-server.
+	codex supervisorCodex
 	// adoptionKeys maps the bridge key of each surviving session a restart
 	// is about to adopt to the agent adopting it — see ReserveAdoptions.
 	// Guarded by mu.
@@ -469,6 +474,9 @@ func (s *Supervisor) SpawnAgent(spec daemon.AgentSpawnSpec) error {
 	}
 	id := newProcIdentity(spec.Name, spec.ClaudeArgs)
 	id.harness = spec.Harness
+	if usesCodexAppServer(spec.Harness, spec.Env) {
+		id.codex = newCodexSlot()
+	}
 	s.identities[spec.Name] = id
 	spawnedAt := s.states[spec.Name].StartedAt
 	s.mu.Unlock()
@@ -661,6 +669,9 @@ func (s *Supervisor) stopAgentProcess(name string) error {
 	killSession(s.tmuxPath, agent.SessionName(name), name)
 	// Its claude is gone: queued commands must not reach a successor.
 	s.forgetBridge(id)
+	// The app-server outlives a pane by a moment. A caller may respawn, or
+	// clear the stored thread, as soon as this returns.
+	s.stopCodex(id)
 
 	s.mu.Lock()
 	delete(s.states, name)
@@ -965,7 +976,7 @@ func RunSupervised(opts RunSupervisedOptions) error {
 // RunSupervisedOptions.ConfigPath. sessionEnvArgs still blanks them per
 // session as defence in depth.
 func scrubDispatchIdentity() error {
-	for _, k := range append(append([]string(nil), dispatchIdentityEnvKeys...), bridgeEnvKeys...) {
+	for _, k := range append(append([]string{codexSocketEnv}, dispatchIdentityEnvKeys...), bridgeEnvKeys...) {
 		if err := os.Unsetenv(k); err != nil {
 			return fmt.Errorf("scrubbing inherited %s: %w", k, err)
 		}
@@ -1511,6 +1522,7 @@ func handleForSpec(spec ProcessSpec, id *procIdentity, homePath, tmuxPath string
 // PaneCare/QuickExitRecovery.
 func superviseProcess(ctx context.Context, tmuxPath, claudePath string, spec ProcessSpec, homePath string, sv *Supervisor, id *procIdentity) {
 	sv.initState(spec.Name)
+	defer sv.leaveCodex(id)
 
 	// Resolve the driver once per supervise loop. Error is impossible for the
 	// compiled-in claude adapter; on the defensive path drv stays nil and every
@@ -1622,6 +1634,9 @@ func superviseProcess(ctx context.Context, tmuxPath, claudePath string, spec Pro
 			} else {
 				id.setLegacy()
 				sv.ReleaseAdoption(name)
+			}
+			if run := sv.adoptCodexLaunch(tmuxPath, sessionName, id); run != nil {
+				run.start()
 			}
 			launchCtx, endLaunch = context.WithCancel(ctx)
 			if bl.bridged {
@@ -1736,7 +1751,13 @@ func superviseProcess(ctx context.Context, tmuxPath, claudePath string, spec Pro
 				launchCfg = sv.launchConfig(id.Name())
 			}
 			launchArgs, launchSpec, pasteBrief := bridgeLaunchSpec(bl, launchArgs, spec, opening.has(conversation), launchCfg)
-			claudeCmd := buildClaudeShellCmd(binPath, launchArgs, launchSpec, os.Getenv("PATH"))
+			paneBin, paneArgs := binPath, launchArgs
+			codexRun := sv.planCodexLaunch(id)
+			if codexRun != nil {
+				launchSpec.codexSocket = codexRun.launch.Socket()
+				paneBin, paneArgs = codexHostCommand(sv.reportCmdOrDefault()[0], codexRun.launch, spec.WorkDir, binPath, launchArgs)
+			}
+			claudeCmd := buildClaudeShellCmd(paneBin, paneArgs, launchSpec, os.Getenv("PATH"))
 			// Env rides as `-e KEY=VALUE` argv, never inside claudeCmd: tmux
 			// persists a pane's start command, so an interpolated credential
 			// stays readable for the life of the session. See sessionEnvArgs.
@@ -1764,6 +1785,7 @@ func superviseProcess(ctx context.Context, tmuxPath, claudePath string, spec Pro
 
 			out, err := createCmd.Output()
 			if err != nil {
+				sv.endCodexLaunch(id)
 				sv.endBridgedLaunch(bl, opening)
 				sv.endLaunchToken(homePath, name, spec.attentionToken)
 				sv.setState(name, id, "restarting")
@@ -1780,6 +1802,7 @@ func superviseProcess(ctx context.Context, tmuxPath, claudePath string, spec Pro
 			primaryPane := strings.TrimSpace(string(out))
 			if err := setTmuxPrimaryPane(tmuxPath, sessionName, primaryPane); err != nil {
 				killSession(tmuxPath, sessionName, name)
+				sv.endCodexLaunch(id)
 				sv.endBridgedLaunch(bl, opening)
 				sv.endLaunchToken(homePath, name, spec.attentionToken)
 				sv.setState(name, id, "restarting")
@@ -1796,6 +1819,9 @@ func superviseProcess(ctx context.Context, tmuxPath, claudePath string, spec Pro
 			spec.primaryPane = primaryPane
 
 			fmt.Fprintf(os.Stdout, "[%s] tmux session '%s' created, claude running\n", name, sessionName)
+			if codexRun != nil {
+				codexRun.start()
+			}
 			launchCtx, endLaunch = context.WithCancel(ctx)
 			if bl.bridged {
 				go sv.watchBridgeLaunch(launchCtx, id, bl, opening, tmuxPath, &fellBack)
@@ -1887,6 +1913,7 @@ func superviseProcess(ctx context.Context, tmuxPath, claudePath string, spec Pro
 		// reach the next one but by the outbox.
 		settleArgvOpening()
 		settleMail()
+		sv.endCodexLaunch(id)
 		bridgeConnected := sv.endBridgedLaunch(bl, opening)
 
 		// The bridged launch's mod never connected (or refused the opening),
@@ -2381,6 +2408,10 @@ func sessionEnvArgs(tmuxPath string, spec ProcessSpec, warnOut io.Writer) []stri
 	delete(env, "LEO_SOCKET")
 	if spec.socketPath != "" {
 		env["LEO_SOCKET"] = spec.socketPath
+	}
+	delete(env, codexSocketEnv)
+	if spec.codexSocket != "" {
+		env[codexSocketEnv] = spec.codexSocket
 	}
 	if spec.WebPort != "" {
 		if supervisorWebPortPattern.MatchString(spec.WebPort) {
