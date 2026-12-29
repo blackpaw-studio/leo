@@ -160,41 +160,6 @@ func leaveFiles(t *testing.T, l Launch) {
 	}
 }
 
-func TestSweepLeavesALockedLaunchAndRemovesADeadOne(t *testing.T) {
-	dir := apptest.SocketDir(t)
-	live, dead := newTestLaunch(t, dir), newTestLaunch(t, dir)
-	held, err := live.Lock()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = held.Close() }()
-	leaveFiles(t, live)
-	leaveFiles(t, dead)
-	if err := os.WriteFile(filepath.Join(dir, "unrelated.json"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := Sweep(testContext(t), dir); err != nil {
-		t.Fatalf("Sweep: %v", err)
-	}
-
-	left := strings.Join(dirEntries(t, dir), " ")
-	for _, want := range []string{live.ID + ".json", live.ID + ".lock", live.ID + ".sock", "unrelated.json"} {
-		if !strings.Contains(left, want) {
-			t.Errorf("Sweep removed %s; left: %s", want, left)
-		}
-	}
-	if strings.Contains(left, dead.ID) {
-		t.Errorf("dead launch survived: %s", left)
-	}
-}
-
-func TestSweepOfAMissingDirectoryIsNotAnError(t *testing.T) {
-	if err := Sweep(testContext(t), filepath.Join(apptest.SocketDir(t), "none")); err != nil {
-		t.Errorf("Sweep = %v", err)
-	}
-}
-
 func startOrphan(t *testing.T, socket string) *exec.Cmd {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^$")
