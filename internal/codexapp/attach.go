@@ -21,22 +21,6 @@ const (
 	confirmPolls = 40
 )
 
-// link is one connection's worth of a Session.
-type link struct {
-	conn    *Conn
-	tracker *Tracker
-	ctx     context.Context
-	cancel  context.CancelFunc
-	changed chan struct{} // the current thread changed
-}
-
-func (l *link) signalChange() {
-	select {
-	case l.changed <- struct{}{}:
-	default:
-	}
-}
-
 // Run attaches and stays attached until ctx ends, Close is called, or the
 // launch turns out to have no app-server. Call it once.
 func (s *Session) Run(ctx context.Context) {
@@ -116,6 +100,7 @@ func (s *Session) settleDirect() {
 	s.mode = ModeDirect
 	s.mu.Unlock()
 	s.settle()
+	close(s.gone) // Run returns next, so this happens once
 }
 
 func (s *Session) sleep(d time.Duration) {
@@ -132,15 +117,16 @@ func (s *Session) attach() (*link, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithCancel(s.ctx)
-	lk := &link{conn: conn, ctx: ctx, cancel: cancel, changed: make(chan struct{}, 1)}
+	lk := newLink(s.ctx, conn)
 	lk.tracker = NewTracker(conn, s.seed(), func(Current) { s.publish(lk) })
-	lk.tracker.confirm = func(id string) bool { return s.fileAgrees(ctx, id) }
+	lk.tracker.confirm = func(id string) bool { return s.fileAgrees(lk.ctx, id) }
 	s.mu.Lock()
 	s.link, s.mode = lk, ModeAppServer
 	s.mu.Unlock()
 	s.publish(lk) // a change made while disconnected
 	conn.OnNotify(func(method string, raw json.RawMessage) { s.handle(lk, method, raw) })
+	lk.spawn(func() { s.readLoop(lk) })
+	s.rescan(lk) // turns may have ended while nothing was attached
 	return lk, nil
 }
 
@@ -165,6 +151,7 @@ func (s *Session) handle(lk *link, method string, raw json.RawMessage) {
 	if err := lk.tracker.Handle(lk.ctx, method, raw); err != nil {
 		s.deps.Logf("%v", err)
 	}
+	s.watch(lk, method, raw)
 }
 
 // fileAgrees reports whether the status file comes to name id as the current
@@ -215,6 +202,5 @@ func (s *Session) detach(lk *link) {
 	s.mu.Lock()
 	s.link = nil
 	s.mu.Unlock()
-	lk.cancel()
-	_ = lk.conn.Close()
+	lk.close()
 }

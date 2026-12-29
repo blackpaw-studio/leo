@@ -21,7 +21,7 @@ func (s *Session) Locate(ctx context.Context, id string) (bool, error) {
 		return false, err
 	}
 	if mode == ModeDirect {
-		return false, errors.New("codexapp: locate: the agent runs without an app-server")
+		return false, errNoAppServer
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -123,7 +123,7 @@ func searchThread(ctx context.Context, conn Caller, thread, id string) (bool, er
 			return false, err
 		}
 		for _, entry := range page.Data {
-			if entry.Item.Type == itemUserMessage && entry.Item.ClientID == id {
+			if entry.Item.Type == ItemUserMessage && entry.Item.ClientID == id {
 				return true, nil
 			}
 		}

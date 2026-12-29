@@ -49,12 +49,14 @@ func (s *Session) Send(ctx context.Context, id, text string) error {
 	var refused *RPCError
 	switch {
 	case err == nil:
+		s.want(lk, thread)
 		return nil
 	case errors.Is(err, ErrNotSent):
 		return err
 	case errors.As(err, &refused):
 		return fmt.Errorf("%w: %w", ErrNotSent, err)
 	}
+	s.want(lk, thread) // it may still turn up
 	found, lookupErr := s.locate(writeCtx, id)
 	if found {
 		return nil

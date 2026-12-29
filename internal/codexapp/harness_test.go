@@ -55,6 +55,7 @@ type harness struct {
 	wrapper *Lock
 	clock   *testClock
 	threads chan Current
+	turns   chan ThreadTurns
 	deps    Deps
 	session *Session
 }
@@ -81,7 +82,7 @@ func newHarness(t *testing.T, opts ...harnessOption) *harness {
 	t.Cleanup(func() { _ = lock.Close() })
 	h := &harness{
 		t: t, launch: launch, wrapper: lock, clock: newTestClock(statusPoll),
-		threads: make(chan Current, 64),
+		threads: make(chan Current, 64), turns: make(chan ThreadTurns, 64),
 	}
 	h.srv = apptest.Listen(t, launch.Socket())
 	h.srv.Handle("thread/resume", func(c apptest.Call) { c.Reply(map[string]any{}) })
@@ -90,6 +91,7 @@ func newHarness(t *testing.T, opts ...harnessOption) *harness {
 	h.deps = Deps{
 		After:    h.clock.After,
 		OnThread: func(c Current) { h.threads <- c },
+		OnTurns:  func(tt ThreadTurns) { h.turns <- tt },
 		Logf:     t.Logf,
 	}
 	for _, opt := range opts {

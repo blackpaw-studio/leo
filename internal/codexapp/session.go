@@ -15,8 +15,8 @@ var ErrSessionClosed = errors.New("codexapp: session closed")
 // Deps configures a Session. Every member is optional.
 //
 // The callbacks never run concurrently with each other, and none runs once
-// Close has returned. They may call Current, Owns and Send, but must not call
-// Close (it waits for them).
+// Close has returned. They may call Current, Owns, Send and Rescan, but not
+// Close (it waits for them) or AwaitTurn (it waits for reads they hold up).
 type Deps struct {
 	// Adopted says the launch's tmux session predates this Session, so its
 	// wrapper has already locked: a free lock then means it is gone or running
@@ -27,6 +27,10 @@ type Deps struct {
 	// OnThread reports each change of the thread on screen, including the
 	// first. Persist the id only once Used: an unused thread cannot be resumed.
 	OnThread func(Current)
+	// OnTurns reports the recent turns of a thread each time they are read:
+	// after attaching, after a send, when a turn ends and on Rescan. The same
+	// turns arrive again and again.
+	OnTurns func(ThreadTurns)
 	// Logf receives failures the Session carries on from.
 	Logf func(format string, args ...any)
 }
@@ -50,6 +54,7 @@ type Session struct {
 
 	settled    chan struct{}
 	settleOnce sync.Once
+	gone       chan struct{} // closed once there is no app-server
 
 	mu      sync.Mutex
 	stopped bool
@@ -58,6 +63,7 @@ type Session struct {
 	last    Current
 	owned   map[string]bool // threads that have been current
 	sent    sentMessages
+	waiters map[*waiter]bool
 }
 
 // NewSession prepares a Session; Run drives it.
@@ -71,7 +77,7 @@ func NewSession(launch Launch, deps Deps) *Session {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Session{
 		launch: launch, deps: deps, ctx: ctx, cancel: cancel,
-		busy: make(chan struct{}, 1), settled: make(chan struct{}), owned: map[string]bool{},
+		busy: make(chan struct{}, 1), settled: make(chan struct{}), gone: make(chan struct{}), owned: map[string]bool{}, waiters: map[*waiter]bool{},
 	}
 }
 
@@ -172,7 +178,7 @@ func (s *Session) publish(lk *link) {
 		s.owned[current.Thread] = true
 		s.mu.Unlock()
 		s.settle()
-		lk.signalChange()
+		signal(lk.changed)
 		if changed && s.deps.OnThread != nil {
 			s.deps.OnThread(current)
 		}
