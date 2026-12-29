@@ -22,6 +22,7 @@ type link struct {
 	dirty  []string // threads to read, oldest mark first
 	// subscribed holds threads being subscribed (false) or subscribed (true).
 	subscribed map[string]bool
+	settled    chan struct{} // closed and replaced as a subscription ends
 }
 
 func newLink(parent context.Context, conn *Conn) *link {
@@ -29,7 +30,7 @@ func newLink(parent context.Context, conn *Conn) *link {
 	return &link{
 		conn: conn, ctx: ctx, cancel: cancel,
 		changed: make(chan struct{}, 1), wake: make(chan struct{}, 1),
-		subscribed: map[string]bool{},
+		subscribed: map[string]bool{}, settled: make(chan struct{}),
 	}
 }
 
@@ -75,6 +76,8 @@ func (l *link) spawnSubscription(thread string, subscribe func() error, failed f
 		} else {
 			delete(l.subscribed, thread)
 		}
+		close(l.settled)
+		l.settled = make(chan struct{})
 		l.mu.Unlock()
 		// Only now: a read wanted while this ran was left to this mark.
 		if err == nil {
@@ -83,6 +86,15 @@ func (l *link) spawnSubscription(thread string, subscribe func() error, failed f
 			failed(err)
 		}
 	})
+}
+
+// subscription reports on thread's: done, or else still pending, in which case
+// settled is closed when some subscription ends.
+func (l *link) subscription(thread string) (done, pending bool, settled <-chan struct{}) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	done, started := l.subscribed[thread]
+	return done, started && !done, l.settled
 }
 
 func (l *link) isSubscribed(thread string) bool {

@@ -12,6 +12,7 @@ var errNoAppServer = errors.New("codexapp: the agent runs without an app-server"
 type waiter struct {
 	id, thread string
 	done       chan awaitedTurn // buffered; sent at most once
+	seen       bool             // the message is in a turn; guarded by Session.mu
 }
 
 type awaitedTurn struct {
@@ -50,16 +51,38 @@ func (s *Session) AwaitTurn(ctx context.Context, id string) (turn Turn, opened b
 	if lk := s.currentLink(); lk != nil {
 		s.want(lk, w.thread)
 	}
-	select {
-	case got := <-w.done:
-		return got.turn, got.opened, nil
-	case <-ctx.Done():
-		return Turn{}, false, fmt.Errorf("codexapp: await turn of %s: %w", id, ctx.Err())
-	case <-s.gone:
-		return Turn{}, false, errNoAppServer
-	case <-s.ctx.Done():
-		return Turn{}, false, ErrSessionClosed
+	// codex can accept a message before its turns show it, and says nothing
+	// more until the turn ends: read again until it does.
+	delay := turnRereadMin
+	reread := s.deps.After(delay)
+	for {
+		select {
+		case got := <-w.done:
+			return got.turn, got.opened, nil
+		case <-ctx.Done():
+			return Turn{}, false, fmt.Errorf("codexapp: await turn of %s: %w", id, ctx.Err())
+		case <-s.gone:
+			return Turn{}, false, errNoAppServer
+		case <-s.ctx.Done():
+			return Turn{}, false, ErrSessionClosed
+		case <-reread:
+			reread = nil
+			if s.seen(w) {
+				continue
+			}
+			if lk := s.currentLink(); lk != nil {
+				s.want(lk, w.thread)
+			}
+			delay = min(2*delay, turnRereadMax)
+			reread = s.deps.After(delay)
+		}
 	}
+}
+
+func (s *Session) seen(w *waiter) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return w.seen
 }
 
 // resolveWaiters answers those whose message is in one of thread's turns.
@@ -74,6 +97,7 @@ func (s *Session) resolveWaiters(thread string, turns []Turn) {
 			if !turn.Has(w.id) {
 				continue
 			}
+			w.seen = true
 			if opened := turn.OpenedBy(w.id); opened || turn.Finished() {
 				w.done <- awaitedTurn{turn: turn, opened: opened}
 				delete(s.waiters, w)

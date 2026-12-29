@@ -315,25 +315,63 @@ func TestFinalText(t *testing.T) {
 }
 
 func TestAwaitTurnEndsWhenTheWrapperGoesAway(t *testing.T) {
+	for name, reaped := range map[string]bool{"leaving its files": false, "and it is reaped": true} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, withStatus(attachedStatus("a")))
+			read := make(chan struct{}, 8)
+			h.srv.Handle("thread/turns/list", func(c apptest.Call) {
+				turnsList()(c)
+				read <- struct{}{}
+			})
+			s, peer := h.attach()
+			await(t, read, "the attach read")
+			result := awaitTurnAsync(testContext(t), s, msgID)
+			await(t, read, "AwaitTurn's read")
+
+			_ = h.wrapper.Close()
+			if reaped {
+				if err := h.launch.unlink(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			peer.Drop()
+
+			if got := await(t, result, "AwaitTurn"); got.err == nil {
+				t.Errorf("AwaitTurn = %+v", got)
+			}
+			if mode, err := s.Settled(testContext(t)); err != nil || mode != ModeDirect {
+				t.Errorf("Settled = %q, %v; want direct", mode, err)
+			}
+			assertNotSent(t, s.Send(testContext(t), msgID, "hello"))
+		})
+	}
+}
+
+// 1: codex can accept a message before turns/list shows it.
+func TestAwaitTurnReadsAgainUntilTheMessageShows(t *testing.T) {
 	h := newHarness(t, withStatus(attachedStatus("a")))
-	read := make(chan struct{}, 8)
+	var shown atomic.Bool
+	read := make(chan struct{}, 64)
 	h.srv.Handle("thread/turns/list", func(c apptest.Call) {
-		turnsList()(c)
+		if shown.Load() {
+			turnsList(turn("t1", TurnInProgress, prompt(msgID, "go")))(c)
+		} else {
+			turnsList(turn("t1", TurnInProgress))(c)
+		}
 		read <- struct{}{}
 	})
-	s, peer := h.attach()
+	s, _ := h.attach()
 	await(t, read, "the attach read")
 	result := awaitTurnAsync(testContext(t), s, msgID)
 	await(t, read, "AwaitTurn's read")
+	h.clock.next(t, turnRereadMin) <- timeZero
+	await(t, read, "the first re-read")
 
-	_ = h.wrapper.Close()
-	peer.Drop()
+	shown.Store(true)
 
-	if got := await(t, result, "AwaitTurn"); got.err == nil {
+	// No notification arrives: only the clock can bring the next read.
+	got := await(t, result, "AwaitTurn")
+	if got.err != nil || !got.opened || got.turn.ID != "t1" {
 		t.Errorf("AwaitTurn = %+v", got)
 	}
-	if mode, err := s.Settled(testContext(t)); err != nil || mode != ModeDirect {
-		t.Errorf("Settled = %q, %v; want direct", mode, err)
-	}
-	assertNotSent(t, s.Send(testContext(t), msgID, "hello"))
 }
