@@ -56,6 +56,10 @@ type Session struct {
 	settleOnce sync.Once
 	gone       chan struct{} // closed once there is no app-server
 
+	// locked records that the wrapper has been seen to hold the launch. Only
+	// Run touches it.
+	locked bool
+
 	mu      sync.Mutex
 	stopped bool
 	mode    Mode

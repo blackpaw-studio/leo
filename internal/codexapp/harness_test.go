@@ -10,8 +10,8 @@ import (
 	"github.com/blackpaw-studio/leo/internal/codexapp/apptest"
 )
 
-// testClock fires every timer at once, except durations a test holds to fire
-// itself.
+// testClock fires every timer at once, except the deadlines and the durations
+// a test holds to fire itself.
 type testClock struct {
 	mu   sync.Mutex
 	held map[time.Duration]chan chan time.Time
@@ -19,7 +19,7 @@ type testClock struct {
 
 func newTestClock(held ...time.Duration) *testClock {
 	c := &testClock{held: map[time.Duration]chan chan time.Time{}}
-	for _, d := range held {
+	for _, d := range append(held, sendTimeout, resumeWait, lookupTimeout, turnRereadMin) {
 		c.held[d] = make(chan chan time.Time, 256)
 	}
 	return c

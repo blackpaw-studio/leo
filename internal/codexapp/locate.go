@@ -13,8 +13,12 @@ const (
 )
 
 // Locate reports whether the message with id is in one of the server's loaded
-// threads. An error means the search could not be done, which says nothing
-// about the message.
+// threads. An error means the search could not be completed, which says
+// nothing about the message. (false, nil) means every thread it could be in
+// was searched: the one Send gave it to, or, if this Session did not send it,
+// every loaded one.
+//
+// The search takes at most 5 s once the session has settled.
 func (s *Session) Locate(ctx context.Context, id string) (bool, error) {
 	mode, err := s.Settled(ctx)
 	if err != nil {
@@ -30,11 +34,13 @@ func (s *Session) Locate(ctx context.Context, id string) (bool, error) {
 }
 
 func (s *Session) locate(ctx context.Context, id string) (found bool, err error) {
+	ctx, cancel := s.within(ctx, lookupTimeout)
+	defer cancel()
 	for attempt := range lookupAttempts {
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
-				return false, fmt.Errorf("codexapp: locate %s: %w", id, ctx.Err())
+				return false, fmt.Errorf("codexapp: locate %s: %w", id, context.Cause(ctx))
 			case <-s.deps.After(lookupRetry):
 			}
 		}
@@ -58,12 +64,22 @@ func (s *Session) lookup(ctx context.Context, id string) (bool, error) {
 		defer func() { _ = dialed.Close() }()
 		conn = dialed
 	}
-	threads, err := s.candidates(ctx, conn, id)
+	s.mu.Lock()
+	sentTo := s.sent.thread(id)
+	s.mu.Unlock()
+	threads, listRefusal, err := s.candidates(ctx, conn, sentTo)
 	if err != nil {
 		return false, err
 	}
-	searched := false
-	failure := errors.New("codexapp: locate: no thread to search")
+	// unsearched is why a thread the message could be in was not looked at.
+	// Sent from here, it can only be where it was sent; otherwise anywhere.
+	var unsearched error
+	if sentTo == "" {
+		unsearched = listRefusal
+	}
+	if len(threads) == 0 {
+		unsearched = errors.New("codexapp: locate: no thread to search")
+	}
 	for _, thread := range threads {
 		found, err := searchThread(ctx, conn, thread, id)
 		var refused *RPCError
@@ -71,42 +87,36 @@ func (s *Session) lookup(ctx context.Context, id string) (bool, error) {
 		case found:
 			return true, nil
 		case err == nil:
-			searched = true
-		case errors.As(err, &refused): // such as a thread with no turns yet
-			failure = err
-		default:
+		case !errors.As(err, &refused):
 			return false, err
+		case sentTo == "" || thread == sentTo: // such as a thread with no turns yet
+			unsearched = err
 		}
 	}
-	if searched {
-		return false, nil
-	}
-	return false, failure
+	return false, unsearched
 }
 
 // candidates are the threads the message could be in, likeliest first: the one
-// it was sent to, the one on screen, then every loaded one.
-func (s *Session) candidates(ctx context.Context, conn *Conn, id string) ([]string, error) {
-	current := s.Current().Thread
-	s.mu.Lock()
-	sent := s.sent.thread(id)
-	s.mu.Unlock()
+// it was sent to, the one on screen, then every loaded one. listRefusal is set
+// when the server would not list those.
+func (s *Session) candidates(ctx context.Context, conn *Conn, sentTo string) (threads []string, listRefusal, err error) {
 	var loaded struct {
 		Data []string `json:"data"`
 	}
 	var refused *RPCError
-	if err := conn.Call(ctx, "thread/loaded/list", nil, &loaded); err != nil && !errors.As(err, &refused) {
-		return nil, err
+	if err := conn.Call(ctx, "thread/loaded/list", nil, &loaded); errors.As(err, &refused) {
+		listRefusal = err
+	} else if err != nil {
+		return nil, nil, err
 	}
 	seen := map[string]bool{"": true}
-	var out []string
-	for _, thread := range append([]string{sent, current}, loaded.Data...) {
+	for _, thread := range append([]string{sentTo, s.Current().Thread}, loaded.Data...) {
 		if !seen[thread] {
 			seen[thread] = true
-			out = append(out, thread)
+			threads = append(threads, thread)
 		}
 	}
-	return out, nil
+	return threads, listRefusal, nil
 }
 
 // searchThread looks for the user message, newest items first.

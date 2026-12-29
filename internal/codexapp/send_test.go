@@ -38,12 +38,13 @@ func TestSendOutcomes(t *testing.T) {
 		loaded  []string
 		want    error // nil means delivered
 		looksUp bool
+		writes  int // turn/start calls, 1 unless set
 	}{
 		{name: "accepted", start: accept},
 		{
 			name:  "an error reply",
 			start: func(c apptest.Call) { c.Fail(-32600, "thread not loaded") },
-			want:  ErrNotSent,
+			want:  ErrNotSent, writes: 2, // the thread is used: tried once more
 		},
 		{
 			name:  "dropped after the write, message there",
@@ -133,14 +134,14 @@ func TestSendOutcomes(t *testing.T) {
 			if tt.want == ErrDeliveryUnknown && errors.Is(err, ErrNotSent) {
 				t.Fatalf("%v reads as safe to paste", err)
 			}
-			params := string(await(t, sent, "turn/start"))
+			if want := max(1, tt.writes); len(sent) != want {
+				t.Fatalf("turn/start written %d times, want %d", len(sent), want)
+			}
+			params := string(<-sent)
 			for _, want := range []string{`"threadId":"a"`, `"clientUserMessageId":"` + msgID + `"`, `"text":"hello"`} {
 				if !strings.Contains(params, want) {
 					t.Errorf("turn/start %s lacks %s", params, want)
 				}
-			}
-			if len(sent) != 0 {
-				t.Error("the message was sent twice")
 			}
 			if got := lookups.Load() > 0; got != tt.looksUp {
 				t.Errorf("looked up = %v, want %v", got, tt.looksUp)
