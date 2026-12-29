@@ -98,18 +98,24 @@ func (t *Tracker) statusChanged(ctx context.Context, raw json.RawMessage) error 
 	if !unknown {
 		return nil
 	}
-	var res struct {
-		Thread Thread `json:"thread"`
-	}
-	if err := t.caller.Call(ctx, methodThreadRead, map[string]any{"threadId": p.ThreadID}, &res); err != nil {
+	thread, err := t.read(ctx, p.ThreadID)
+	if err != nil {
 		return fmt.Errorf("codexapp: classify thread %s: %w", p.ThreadID, err)
 	}
 	apply := Follower.Classified
-	if t.overruled(res.Thread) {
+	if t.overruled(thread) {
 		apply = Follower.noted
 	}
-	t.update(func(f Follower) Follower { return apply(f, res.Thread) })
+	t.update(func(f Follower) Follower { return apply(f, thread) })
 	return nil
+}
+
+func (t *Tracker) read(ctx context.Context, id string) (Thread, error) {
+	var res struct {
+		Thread Thread `json:"thread"`
+	}
+	err := t.caller.Call(ctx, methodThreadRead, map[string]any{"threadId": id}, &res)
+	return res.Thread, err
 }
 
 // overruled reports that thread would take over but confirm says it is not on

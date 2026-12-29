@@ -110,6 +110,11 @@ func (f Follower) noted(t Thread) Follower {
 	return f.with(t.ID, state, false)
 }
 
+// recorded records a thread found already loaded. It never takes over.
+func (f Follower) recorded(t Thread) Follower {
+	return f.with(t.ID, f.observe(t), false)
+}
+
 // seeded takes c as the current thread if there is none yet.
 func (f Follower) seeded(c Current) Follower {
 	if f.current != "" || c.Thread == "" {

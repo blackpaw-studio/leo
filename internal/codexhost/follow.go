@@ -34,8 +34,9 @@ func (h *host) follow(conn *codexapp.Conn, launch codexapp.Launch, seed codexapp
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		for current := seed; conn != nil; conn = h.redial(ctx) {
-			current = h.track(ctx, conn, launch, current)
+		current, rejoined := seed, false
+		for ; conn != nil; conn, rejoined = h.redial(ctx), true {
+			current = h.track(ctx, conn, launch, current, rejoined)
 		}
 	}()
 	return func() {
@@ -45,13 +46,20 @@ func (h *host) follow(conn *codexapp.Conn, launch codexapp.Launch, seed codexapp
 }
 
 // track follows one connection until it drops or ctx ends, closes it, and
-// returns the thread then on screen.
-func (h *host) track(ctx context.Context, conn *codexapp.Conn, launch codexapp.Launch, seed codexapp.Current) codexapp.Current {
+// returns the thread then on screen. rejoined says an earlier connection was
+// lost, so the server's threads may be mid-turn.
+func (h *host) track(ctx context.Context, conn *codexapp.Conn, launch codexapp.Launch, seed codexapp.Current, rejoined bool) codexapp.Current {
 	tracker := codexapp.NewTracker(conn, seed, func(current codexapp.Current) {
 		if err := launch.WriteStatus(appServerStatus(current)); err != nil {
 			h.logf("%v", err)
 		}
 	})
+	// Before OnNotify, so the backlog is replayed against what is known.
+	if rejoined {
+		if err := tracker.Baseline(ctx); err != nil {
+			h.logf("%v", err)
+		}
+	}
 	conn.OnNotify(func(method string, raw json.RawMessage) {
 		if err := tracker.Handle(ctx, method, raw); err != nil {
 			h.logf("%v", err)
