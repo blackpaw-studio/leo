@@ -46,8 +46,9 @@ type fixture struct {
 	execs   chan execCall
 	done    chan result
 
-	mu    sync.Mutex
-	procs map[string]Process
+	mu       sync.Mutex
+	procs    map[string]Process
+	commands map[string]Command
 }
 
 func newFixture(t *testing.T, args ...string) *fixture {
@@ -70,7 +71,7 @@ func newFixture(t *testing.T, args ...string) *fixture {
 		spec:    Spec{Socket: launch.Socket(), Workspace: workspace, Codex: os.Args[0], Args: args},
 		signals: make(chan os.Signal), timers: make(chan fakeTimer, 16),
 		events: make(chan string, 64), execs: make(chan execCall, 4), done: make(chan result, 1),
-		procs: map[string]Process{},
+		procs: map[string]Process{}, commands: map[string]Command{},
 	}
 	base := DefaultDeps()
 	f.deps = Deps{
@@ -84,7 +85,7 @@ func newFixture(t *testing.T, args ...string) *fixture {
 				role = "server"
 			}
 			f.mu.Lock()
-			f.procs[role] = p
+			f.procs[role], f.commands[role] = p, c
 			f.mu.Unlock()
 			return spy{Process: p, role: role, events: f.events}, nil
 		},
@@ -210,6 +211,12 @@ func (f *fixture) process(role string) Process {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.procs[role]
+}
+
+func (f *fixture) command(role string) Command {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.commands[role]
 }
 
 func (f *fixture) waitTUIReady() {

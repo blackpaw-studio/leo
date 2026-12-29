@@ -2,6 +2,7 @@ package codex
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -30,15 +31,6 @@ func TestSplitArgsOption(t *testing.T) {
 			name:       "model",
 			args:       []string{"--model", "gpt-5.6-sol"},
 			wantServer: []string{"-c", `model="gpt-5.6-sol"`},
-		},
-		{
-			name: "approve for me",
-			args: []string{"--approve-for-me"},
-			wantServer: []string{
-				"-c", `sandbox_mode="workspace-write"`,
-				"-c", `approval_policy="on-request"`,
-				"-c", `approvals_reviewer="auto_review"`,
-			},
 		},
 		{
 			name:       "config override passes through",
@@ -73,6 +65,7 @@ func TestSplitArgsOption(t *testing.T) {
 func TestSplitArgsOptionRejectsUnknown(t *testing.T) {
 	secret := "hunter2"
 	tests := [][]string{
+		{"--approve-for-me"},
 		{"--search"},
 		{"--search=" + secret},
 		{secret},
@@ -99,9 +92,12 @@ func TestSplitArgsOptionRejectsUnknown(t *testing.T) {
 }
 
 // Every argv leo can produce must split, or app-server mode would silently
-// never engage for that configuration.
+// never engage for that configuration. The one exception is --approve-for-me:
+// codex applies it to the first conversation only, and server settings would
+// carry it to every thread after /new.
 func TestSplitArgsOptionCoversEveryArgv(t *testing.T) {
 	c := Codex{}
+	refused := 0
 	for _, spec := range argvMatrix(t) {
 		args, err := c.Args(spec)
 		if err != nil {
@@ -113,6 +109,13 @@ func TestSplitArgsOptionCoversEveryArgv(t *testing.T) {
 			"fork":   append([]string{"fork", "0199-abc"}, args...),
 		} {
 			server, tui, err := SplitArgs(argv)
+			if slices.Contains(argv, "--approve-for-me") {
+				refused++
+				if err == nil || !strings.Contains(err.Error(), "--approve-for-me") {
+					t.Errorf("%s: SplitArgs(%q) error = %v, want one naming the flag", name, argv, err)
+				}
+				continue
+			}
 			if err != nil {
 				t.Fatalf("%s: SplitArgs(%q) error = %v", name, argv, err)
 			}
@@ -123,5 +126,8 @@ func TestSplitArgsOptionCoversEveryArgv(t *testing.T) {
 				t.Errorf("%s: server args are not all -c pairs: %q", name, server)
 			}
 		}
+	}
+	if refused == 0 {
+		t.Error("the matrix produced no --approve-for-me argv")
 	}
 }

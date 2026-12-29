@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -8,15 +9,20 @@ import (
 // MinAppServerVersion is the oldest codex whose app-server leo will use.
 const MinAppServerVersion = "0.180.0"
 
+// errApproveForMe: codex applies the flag to a TUI's first conversation only.
+// As server settings it would govern every later thread too, which can be
+// looser than what codex does without an app-server.
+var errApproveForMe = errors.New("codex: --approve-for-me (permission_mode approve-for-me) applies to the first conversation only, which app-server mode cannot reproduce")
+
 // SplitArgs divides an interactive argv from Args into what the app-server
 // takes and what stays on the TUI attached to it. Settings go on the server,
 // as -c overrides: on a --remote TUI, MCP overrides are silently ignored and
 // permission flags fail on resume. Only the leading resume/fork stays with the
 // TUI.
 //
-// Any other argument is an error, and the launch should run without an
-// app-server. The error names the flag, never a value: -c overrides can carry
-// secrets.
+// --approve-for-me and any argument not listed here are errors, and the launch
+// should run without an app-server. The error names the flag, never a value: -c
+// overrides can carry secrets.
 func SplitArgs(args []string) (server, tui []string, err error) {
 	start := 0
 	if len(args) > 0 && (args[0] == "resume" || args[0] == "fork") {
@@ -29,11 +35,7 @@ func SplitArgs(args []string) (server, tui []string, err error) {
 	for i := start; i < len(args); i++ {
 		flag := args[i]
 		if flag == "--approve-for-me" {
-			server = append(server,
-				"-c", "sandbox_mode="+tomlString("workspace-write"),
-				"-c", "approval_policy="+tomlString("on-request"),
-				"-c", "approvals_reviewer="+tomlString("auto_review"))
-			continue
+			return nil, nil, errApproveForMe
 		}
 		key, isSetting := serverSettings[flag]
 		if !isSetting && flag != "-c" {

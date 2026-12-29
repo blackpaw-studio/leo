@@ -100,6 +100,14 @@ func TestHostRunsSettingsOnTheServerAndAttachesTheTUI(t *testing.T) {
 		t.Errorf("status = %+v, want %+v", got, want)
 	}
 	f.requireNoExec()
+	// The TUI must stay in the pane's process group to own the terminal; the
+	// server must be out of it, or the pane's hangup would reach it.
+	if !f.command("server").Detach {
+		t.Error("server started in the pane's process group")
+	}
+	if f.command("tui").Detach {
+		t.Error("TUI started detached from the pane's process group")
+	}
 }
 
 func TestHostReturnsTheTUIExitCode(t *testing.T) {
@@ -234,6 +242,7 @@ func TestHostRunsDirectWhenAppServerCannotBeUsed(t *testing.T) {
 		{name: "missing subcommand", env: map[string]string{serverEnv: "exit"}, wantReason: "exited"},
 		{name: "never listens", env: map[string]string{serverEnv: "nolisten"}, startFires: true, wantReason: "within"},
 		{name: "unknown argument", args: []string{"--search"}, wantReason: "--search", noServer: true},
+		{name: "approve-for-me", args: []string{"--approve-for-me"}, wantReason: "--approve-for-me", noServer: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
