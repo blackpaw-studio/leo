@@ -48,14 +48,49 @@ func (r CodexRouter) Owns(name, thread string) bool {
 	return run != nil && run.session.Owns(thread)
 }
 
-// Send gives text to name under id, waiting within ctx for its session.
+// Send gives text to name under id, waiting within ctx for its session. An
+// agent that is stopped may be restarting, so that includes waiting for its
+// next one; one that stays down fails with agent.ErrAgentNotRunning.
 func (r CodexRouter) Send(ctx context.Context, name, id, text string) error {
-	slot := r.sv.codexSlotOf(name)
-	if slot == nil {
-		return fmt.Errorf("%w: %w", codexapp.ErrNotSent, errCodexStopped)
+	for {
+		slot, isRunning, spawned := r.sv.codexSlotOrSpawn(name)
+		if isRunning && slot == nil {
+			return fmt.Errorf("%w: %w", codexapp.ErrNotSent, errCodexDirect)
+		}
+		if slot != nil {
+			if _, err := slot.send(ctx, id, text); !errors.Is(err, errCodexStopped) {
+				return err
+			}
+		}
+		select {
+		case <-spawned:
+		case <-ctx.Done():
+			return fmt.Errorf("%w: %w", codexapp.ErrNotSent, errCodexStopped)
+		}
 	}
-	_, err := slot.send(ctx, id, text)
-	return err
+}
+
+// codexSlotOrSpawn is name's app-server slot, nil when it has none or is not
+// running. spawned is closed when an agent is next started.
+func (s *Supervisor) codexSlotOrSpawn(name string) (slot *codexSlot, isRunning bool, spawned <-chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.codex.spawned == nil {
+		s.codex.spawned = make(chan struct{})
+	}
+	id := s.identities[name]
+	if id == nil {
+		return nil, false, s.codex.spawned
+	}
+	return id.codex, true, s.codex.spawned
+}
+
+// announceSpawnLocked wakes the senders waiting for an agent to start.
+func (c *supervisorCodex) announceSpawnLocked() {
+	if c.spawned != nil {
+		close(c.spawned)
+		c.spawned = nil
+	}
 }
 
 // send returns the run that took the message.

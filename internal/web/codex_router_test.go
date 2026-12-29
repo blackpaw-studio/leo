@@ -20,6 +20,7 @@ import (
 	"github.com/blackpaw-studio/leo/internal/codexapp"
 	"github.com/blackpaw-studio/leo/internal/harness"
 	"github.com/blackpaw-studio/leo/internal/harness/codex"
+	"github.com/blackpaw-studio/leo/internal/tmux"
 )
 
 type codexSend struct {
@@ -34,6 +35,7 @@ type fakeCodexRouter struct {
 	attached bool
 	owned    string // a thread the agent's app-server knows
 	result   error
+	results  []error // what each send comes to in turn, before result
 
 	mu       sync.Mutex
 	sends    []codexSend
@@ -54,6 +56,9 @@ func (r *fakeCodexRouter) Send(ctx context.Context, _, id, text string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sends = append(r.sends, codexSend{id: id, text: text, settle: time.Until(deadline)})
+	if n := len(r.sends); n <= len(r.results) {
+		return r.results[n-1]
+	}
 	return r.result
 }
 
@@ -81,6 +86,7 @@ const codexWorker = "codex-worker"
 var (
 	errTestNotSent = fmt.Errorf("%w: refused", codexapp.ErrNotSent)
 	errTestUnknown = fmt.Errorf("%w: dropped", codexapp.ErrDeliveryUnknown)
+	errTestDown    = fmt.Errorf("%w: %w", codexapp.ErrNotSent, agent.ErrAgentNotRunning)
 )
 
 // newCodexServer has one live codex agent, whose driver records pastes.
@@ -88,8 +94,9 @@ func newCodexServer(t *testing.T, router *fakeCodexRouter) (*Server, *mockAgentS
 	t.Helper()
 	drv := registerFakeTurnsHarness()
 	drv.mu.Lock()
-	drv.injects, drv.result, drv.err = nil, nil, nil
+	drv.injects, drv.result, drv.err, drv.inject = nil, nil, nil, nil
 	drv.mu.Unlock()
+	t.Cleanup(func() { drv.mu.Lock(); defer drv.mu.Unlock(); drv.inject = nil })
 	s, _, svc := newTestServerWithAgents(t)
 	if router != nil {
 		s.codex = router
@@ -348,6 +355,124 @@ func TestCodexChatDelivery(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A paste retries a missing session for a minute, so one to an agent that is
+// down would be typed into whatever comes up next.
+func TestCodexMessageToAnAgentThatWentDownIsNotPasted(t *testing.T) {
+	router := &fakeCodexRouter{agent: codexWorker, result: errTestDown}
+	s, _, drv := newCodexServer(t, router)
+	status, resp := postMessage(t, s, `{"text":"hi"}`)
+	if status != http.StatusServiceUnavailable || resp.Code != "" {
+		t.Errorf("answered %d %q %s", status, resp.Code, resp.Error)
+	}
+	if pastes := drv.pasted(); len(pastes) != 0 {
+		t.Errorf("pasted %+v", pastes)
+	}
+}
+
+func TestCodexChatStartsAnAgentThatWentDown(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		second   error
+		captured bool
+	}{{"and sends again", nil, true}, {"and it goes down again", errTestDown, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			router := &fakeCodexRouter{agent: codexWorker, attached: true, results: []error{errTestDown, tc.second}}
+			s, svc, drv := newCodexServer(t, router)
+			starts := 0
+			s.agentSvc = startableAgents{mockAgentService: svc, started: func() { starts++ }}
+			announced := false
+			captured, err := chatDeliverer{s}.Deliver(context.Background(), codexWorker, "[Leo Chat] hi", "chat-1", func() { announced = true })
+			if captured != tc.captured || (err == nil) != tc.captured || errors.Is(err, chat.ErrDeliveryUnknown) {
+				t.Errorf("Deliver = %v, %v", captured, err)
+			}
+			if starts != 1 || !announced {
+				t.Errorf("started %d times, announced %v", starts, announced)
+			}
+			if sends := router.sent(); len(sends) != 2 || sends[0].id != "chat-1" || sends[1].id != "chat-1" {
+				t.Errorf("sends = %+v, want the same message twice", sends)
+			}
+			if pastes := drv.pasted(); len(pastes) != 0 {
+				t.Errorf("pasted %+v", pastes)
+			}
+		})
+	}
+}
+
+// codexHTTPWaits shrinks what an HTTP message may take.
+func codexHTTPWaits(t *testing.T, total, grace time.Duration) {
+	t.Helper()
+	wait, orig := codexHTTPWait, codexPasteGrace
+	codexHTTPWait.total, codexPasteGrace = total, grace
+	t.Cleanup(func() { codexHTTPWait, codexPasteGrace = wait, orig })
+}
+
+func (d *fakeTurnsDriver) onInject(fn func(context.Context) error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inject = fn
+}
+
+// The answer must go out inside the server's 30 s write timeout: a sender that
+// does not get one sends again.
+func TestCodexPasteOverHTTPSharesTheRequestsDeadline(t *testing.T) {
+	const writeTimeout = 30 * time.Second
+	if most := codexHTTPWait.total + codexPasteGrace; most >= writeTimeout {
+		t.Errorf("a message can take %s of the %s write timeout", most, writeTimeout)
+	}
+	for _, tc := range []struct {
+		name   string
+		routed string // the agent the router knows
+		want   time.Duration
+	}{{"app-server", codexWorker, codexHTTPWait.total}, {"plain codex", "someone-else", nonClaudeInjectTimeout}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, drv := newCodexServer(t, &fakeCodexRouter{agent: tc.routed, result: errTestNotSent})
+			var left time.Duration
+			drv.onInject(func(ctx context.Context) error {
+				deadline, _ := ctx.Deadline()
+				left = time.Until(deadline)
+				return nil
+			})
+			postMessage(t, s, `{"text":"hi"}`)
+			const slack = 10 * time.Second // whatever the host took to get here
+			if left > tc.want || left < tc.want-slack {
+				t.Errorf("the paste had %s, want about %s", left, tc.want)
+			}
+		})
+	}
+}
+
+func TestCodexPasteOverHTTPRunningOutOfTime(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	for _, tc := range []struct {
+		name   string
+		grace  time.Duration
+		inject func(context.Context) error
+		status int
+		code   string
+	}{
+		{"before the paste", time.Minute, func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }, http.StatusServiceUnavailable, ""},
+		{"during the paste", time.Millisecond, func(context.Context) error { <-release; return nil }, http.StatusGatewayTimeout, "delivery_unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			codexHTTPWaits(t, 20*time.Millisecond, tc.grace)
+			s, _, drv := newCodexServer(t, &fakeCodexRouter{agent: codexWorker, result: errTestNotSent})
+			drv.onInject(tc.inject)
+			if status, resp := postMessage(t, s, `{"text":"hi"}`); status != tc.status || resp.Code != tc.code {
+				t.Errorf("answered %d %q (%s), want %d %q", status, resp.Code, resp.Error, tc.status, tc.code)
+			}
+		})
+	}
+}
+
+func TestCodexPasteThatFailsHalfwayIsUnknown(t *testing.T) {
+	s, _, drv := newCodexServer(t, &fakeCodexRouter{agent: codexWorker, result: errTestNotSent})
+	drv.onInject(func(context.Context) error { return fmt.Errorf("enter: %w", tmux.ErrMayHavePasted) })
+	if status, resp := postMessage(t, s, `{"text":"hi"}`); status != http.StatusGatewayTimeout || resp.Code != "delivery_unknown" {
+		t.Errorf("answered %d %q (%s)", status, resp.Code, resp.Error)
 	}
 }
 

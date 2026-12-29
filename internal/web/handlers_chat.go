@@ -128,7 +128,11 @@ func (d chatDeliverer) Deliver(ctx context.Context, name, prompt, ref string, st
 	if _, live := s.processStates()[name]; !live {
 		return d.start(ctx, name, harnessName, prompt, ref, starting)
 	}
-	return chatOutcome(s.messageAgentAs(ctx, name, "", prompt, ref, codexStartSettle), harnessName)
+	out := s.messageAgentAs(ctx, name, "", prompt, ref, codexStartWait)
+	if out.agentDown {
+		return d.start(ctx, name, harnessName, prompt, ref, starting)
+	}
+	return chatOutcome(out, harnessName)
 }
 
 // capturesReplies reports whether harnessName's replies are auto-captured at
@@ -156,7 +160,7 @@ func (d chatDeliverer) start(ctx context.Context, name, harnessName, prompt, ref
 		if !ok {
 			return false, fmt.Errorf("resolving %s after start", name)
 		}
-		return chatOutcome(s.deliverNonClaude(ctx, name, harnessName, h, ref, stripControl(prompt, true), codexStartSettle), harnessName)
+		return chatOutcome(s.deliverNonClaude(ctx, name, harnessName, h, ref, stripControl(prompt, true), codexStartWait), harnessName)
 	}
 	// A cold claude takes a while before its prompt accepts input; the
 	// readiness-probing injector waits for it.

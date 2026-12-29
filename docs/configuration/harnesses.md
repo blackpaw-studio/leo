@@ -51,7 +51,9 @@ specifics:
   `[projects."<dir>"]\ntrust_level = "trusted"` entry into
   `~/.codex/config.toml` before first spawn, so the "do you trust this
   directory?" dialog never appears. Recovery ladder: `resume <id>` → fresh
-  (clearing the stored id).
+  (clearing the stored id). With `app_server: true`, messages go over a
+  socket instead of a paste and the session id is followed live; see
+  [App-server mode](#app-server-mode).
 - **`opencode`.** Same discover-after-first-turn pattern: leo runs `opencode
   session list` after the first turn to find the new session id and stores
   it; a later restart/resume launches with `-s <session-id>`. Config,
@@ -228,6 +230,7 @@ headless: each firing spawns a fresh `codex exec --json
 | Key | Type | Meaning |
 |---|---|---|
 | `permission_mode` | string | One of `read-only` (codex's own default when unset), `workspace-write`, `danger-full-access`, `approve-for-me`. The first three are passed as `--sandbox`; `approve-for-me` is passed as `--approve-for-me` instead. Shares its name with claude's `permission_mode` but not its values. The defaults cascade never merges harness_options across harnesses (see [Merge rules](#merge-rules)), and the two value sets are disjoint, so a stale claude value left behind by a hand-edited `harness:` flip is rejected at validation rather than silently applied. |
+| `app_server` | bool | Deliver messages to supervised agents over codex's app-server socket instead of pasting into the TUI. Default `false`. Experimental; needs codex 0.180.0 or newer. See [App-server mode](#app-server-mode). |
 
 Other things to know:
 
@@ -303,6 +306,75 @@ Other things to know:
   exit 0.
 - **Messaging** goes through leo's `leo_send_message` MCP tool — codex has no
   channel-plugin concept (`SupportsChannels() == false`).
+
+### App-server mode
+
+By default leo delivers a message to a codex agent by pasting it into the TUI.
+With `app_server: true` the agent's tmux pane runs its own `codex app-server`
+with the TUI attached to it, and leo delivers over that server's socket:
+
+```yaml
+templates:
+  codex:
+    harness: codex
+    harness_options:
+      permission_mode: workspace-write
+      app_server: true
+```
+
+Codex marks the app-server as experimental, so its protocol can change between
+releases. Leo needs codex 0.180.0 or newer, and 0.180.0 is the only version it
+has been checked against.
+
+What changes for the agent:
+
+- A message does not touch a draft in the composer.
+- A message sent while codex is working joins the running turn.
+- [Leo Chat](chat.md#delivery) captures replies, so the agent does not have to
+  call `leo_chat_post`.
+- The stored session id follows `/new` and `/clear`.
+
+`leo attach` still shows the normal TUI. The server belongs to the pane: it ends
+when the TUI exits and keeps running through a leo daemon restart. If it
+crashes, the agent is relaunched and resumes its conversation, but a draft in
+the composer is lost.
+
+The option applies when the agent next restarts or starts
+(`leo agent restart <name>`). Conversations carry over when you turn it on and
+when you turn it off. It covers supervised agents, including the ones behind
+persistent tasks. One-shot tasks and `leo_dispatch` runs ignore it.
+
+**Fallback.** Leo runs codex without the app-server, exactly as with the option
+off, when:
+
+- codex is older than 0.180.0 or its version cannot be read,
+- the app-server does not start or cannot be reached, or
+- `permission_mode` is `approve-for-me`. Codex applies that preset to a TUI's
+  first conversation only, which the server cannot reproduce, so `app_server`
+  has no effect with it.
+
+The reason is in the daemon log (`leo service logs`, or
+`~/.leo/state/service.log`), on a line with the agent's name and
+`runs codex directly:`. Leo tries the app-server again at the agent's next
+launch.
+
+A single message can also fall back. If the app-server certainly did not take
+it, leo pastes it and logs
+`did not take a message over its app-server, pasting it`. If it may have arrived, leo does not paste it, because that could deliver
+it twice; see [Leo Chat → Delivery](chat.md#delivery) for what you see then.
+
+**Limitation: `/resume`.** When you switch to an older conversation with
+`/resume` in the TUI, codex does not announce it until that conversation's next
+turn. A message leo sends before then goes to the previous conversation and does
+not show in the TUI. Send something yourself after `/resume` and later messages
+go to the right place.
+
+**Permission check.** In this mode the sandbox and approval policy are set on the
+server. Leo compares them with what codex reports, once when the agent comes up
+and again after its first turn. On a mismatch it logs an error and posts a note
+in the agent's Leo Chat thread, starting "Codex is not using the permissions Leo
+asked for". Leo does not stop the agent. If you did not intend the difference,
+stop it and check the codex version and `~/.codex/config.toml`.
 
 ## Opencode option reference
 
@@ -782,8 +854,8 @@ edit `harness:` and `harness_options:` directly — there is no separate
   `remote_control` (bool), `agent` (string, agent-list source),
   `allowed_tools` / `disallowed_tools` (string lists), and
   `append_system_prompt` (text); codex exposes `permission_mode` (enum:
-  `read-only`/`workspace-write`/`danger-full-access`/`approve-for-me`);
-  opencode exposes a
+  `read-only`/`workspace-write`/`danger-full-access`/`approve-for-me`) and
+  `app_server` (bool); opencode exposes a
   single `permission` field (YAML map).
 - **Opencode's `permission` field** is the one `OptionYAMLMap` field in the
   registry today — it renders as a YAML textarea (`rows="4"`, monospace) so

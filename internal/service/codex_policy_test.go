@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/blackpaw-studio/leo/internal/codexapp"
 	"github.com/blackpaw-studio/leo/internal/codexapp/apptest"
@@ -59,6 +60,7 @@ func TestCodexPolicyOfAFreshLaunchIsChecked(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.want == nil {
+				w.takesATurn("t-1")
 				f.policyChecked()
 				none(t, warnings, "warned")
 				return
@@ -96,6 +98,34 @@ func TestCodexPolicyOfANewThreadIsCheckedAtItsFirstTurn(t *testing.T) {
 	}
 }
 
+// A resumed thread can be read before the TUI has loaded it, and then shows the
+// server's own settings instead of what the TUI will run it with.
+func TestCodexPolicyOfAResumedThreadIsCheckedAgainAfterATurn(t *testing.T) {
+	f := newCodexFixture(t, true, "")
+	warnings := make(chan string, 4)
+	f.sv.CodexRouter().OnWarning(func(_, text string) { warnings <- text })
+	f.spawn()
+	launch := f.launched(1)
+	w := f.wrap(launch, codexapp.Status{})
+	read := make(chan struct{}, 64)
+	w.srv.Handle("thread/resume", func(c apptest.Call) {
+		c.Reply(json.RawMessage(threadAsAsked))
+		read <- struct{}{}
+	})
+	if err := launch.WriteStatus(usedThread("t-1")); err != nil {
+		t.Fatal(err)
+	}
+	receive(t, read, "the session's subscription")
+	receive(t, read, "the first check")
+	w.reports(configAsAsked, `{"approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}}`)
+	w.takesATurn("t-1")
+	if got := receive(t, warnings, "the warning"); !strings.Contains(got, "sandbox is danger-full-access") {
+		t.Errorf("warning = %q", got)
+	}
+	f.policyChecked()
+	none(t, warnings, "warned twice")
+}
+
 // By the time a later daemon adopts the launch, whoever is at the TUI may have
 // changed its permissions on purpose.
 func TestCodexPolicyOfAnAdoptedLaunchIsNotChecked(t *testing.T) {
@@ -111,6 +141,15 @@ func TestCodexPolicyOfAnAdoptedLaunchIsNotChecked(t *testing.T) {
 func (w *fakeWrapper) reports(config, thread string) {
 	w.srv.Handle("config/read", func(c apptest.Call) { c.Reply(json.RawMessage(config)) })
 	w.srv.Handle("thread/resume", func(c apptest.Call) { c.Reply(json.RawMessage(thread)) })
+}
+
+// takesATurn has thread finish a turn that started after its launch did.
+func (w *fakeWrapper) takesATurn(thread string) {
+	w.srv.Handle("thread/turns/list", func(c apptest.Call) {
+		started := time.Now().Add(time.Minute).Unix()
+		c.Reply(map[string]any{"data": []codexapp.Turn{{ID: "turn-new", Status: codexapp.TurnCompleted, StartedAt: started}}})
+	})
+	w.srv.Accept().Notify("turn/completed", map[string]any{"threadId": thread})
 }
 
 // policyChecked waits for the current launch's check to end.

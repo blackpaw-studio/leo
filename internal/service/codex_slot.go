@@ -5,12 +5,13 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/blackpaw-studio/leo/internal/agent"
 	"github.com/blackpaw-studio/leo/internal/codexapp"
 )
 
 var (
 	errCodexDirect  = errors.New("the agent runs codex without an app-server")
-	errCodexStopped = errors.New("the agent is not running")
+	errCodexStopped = agent.ErrAgentNotRunning
 )
 
 // codexRun is leo's side of one launch behind an app-server.
@@ -19,6 +20,8 @@ type codexRun struct {
 	session *codexapp.Session
 	// used is closed once a thread that has had a turn is on screen.
 	used chan struct{}
+	// tookTurn is closed once a turn that started after the launch is seen.
+	tookTurn chan struct{}
 	// check compares codex's permissions with what was asked for, closing
 	// checked when done; nil when there is nothing to check.
 	check   func(context.Context)
