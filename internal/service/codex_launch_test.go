@@ -63,10 +63,19 @@ func newCodexFixture(t *testing.T, appServer bool, sessionEnv string) *codexFixt
 	f.sv = NewSupervisor(ctx)
 	f.sv.homePath, f.sv.tmuxPath = home, f.tmux
 	f.sv.reportCmd = []string{testLeoBin, "dispatch", "report"}
-	f.sv.codex.after = func(time.Duration) <-chan time.Time { return time.After(time.Millisecond) }
+	f.sv.codex.after = quickPolls
 	t.Cleanup(func() { cancel(); f.sv.Wait() })
 	f.save(agentstore.Record{Name: codexTestAgent, Harness: "codex", Workspace: home, Env: f.env})
 	return f
+}
+
+// quickPolls shrinks the session's polls and retries. Its deadlines, all of
+// 5 s or more, stay real: no test should reach one.
+func quickPolls(d time.Duration) <-chan time.Time {
+	if d < 5*time.Second {
+		d = time.Millisecond
+	}
+	return time.After(d)
 }
 
 func (f *codexFixture) save(rec agentstore.Record) {
@@ -160,6 +169,7 @@ func (f *codexFixture) wrap(launch codexapp.Launch, status codexapp.Status) *fak
 	srv.Handle("thread/resume", empty)
 	srv.Handle("thread/turns/list", empty)
 	srv.Handle("thread/loaded/list", empty)
+	srv.Handle("thread/items/list", empty)
 	srv.Handle("config/read", func(c apptest.Call) { c.Reply(map[string]any{"config": map[string]any{}}) })
 	if err := launch.WriteStatus(status); err != nil {
 		f.t.Fatal(err)

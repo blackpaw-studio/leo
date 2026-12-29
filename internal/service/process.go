@@ -251,6 +251,8 @@ type Supervisor struct {
 	bridge *supervisorBridge
 	// codex drives codex agents that run behind an app-server.
 	codex supervisorCodex
+	// starts counts the driver Starts still running.
+	starts sync.WaitGroup
 	// adoptionKeys maps the bridge key of each surviving session a restart
 	// is about to adopt to the agent adopting it — see ReserveAdoptions.
 	// Guarded by mu.
@@ -1600,6 +1602,8 @@ func superviseProcess(ctx context.Context, tmuxPath, claudePath string, spec Pro
 			// settleMail waits out a legacy launch's paste of the messages
 			// earlier launches left undelivered; see pasteMail.
 			settleMail = func() {}
+			// codexRun is this launch's app-server side; nil without one.
+			codexRun *codexRun
 		)
 
 		startTime := time.Now()
@@ -1635,9 +1639,7 @@ func superviseProcess(ctx context.Context, tmuxPath, claudePath string, spec Pro
 				id.setLegacy()
 				sv.ReleaseAdoption(name)
 			}
-			if run := sv.adoptCodexLaunch(tmuxPath, sessionName, id); run != nil {
-				run.start()
-			}
+			codexRun = sv.adoptCodexLaunch(tmuxPath, sessionName, id)
 			launchCtx, endLaunch = context.WithCancel(ctx)
 			if bl.bridged {
 				go sv.watchBridgeLaunch(launchCtx, id, bl, opening, tmuxPath, &fellBack)
@@ -1752,7 +1754,7 @@ func superviseProcess(ctx context.Context, tmuxPath, claudePath string, spec Pro
 			}
 			launchArgs, launchSpec, pasteBrief := bridgeLaunchSpec(bl, launchArgs, spec, opening.has(conversation), launchCfg)
 			paneBin, paneArgs := binPath, launchArgs
-			codexRun := sv.planCodexLaunch(id)
+			codexRun = sv.planCodexLaunch(id)
 			if codexRun != nil {
 				launchSpec.codexSocket = codexRun.launch.Socket()
 				paneBin, paneArgs = codexHostCommand(sv.reportCmdOrDefault()[0], codexRun.launch, spec.WorkDir, binPath, launchArgs)
@@ -1819,9 +1821,6 @@ func superviseProcess(ctx context.Context, tmuxPath, claudePath string, spec Pro
 			spec.primaryPane = primaryPane
 
 			fmt.Fprintf(os.Stdout, "[%s] tmux session '%s' created, claude running\n", name, sessionName)
-			if codexRun != nil {
-				codexRun.start()
-			}
 			launchCtx, endLaunch = context.WithCancel(ctx)
 			if bl.bridged {
 				go sv.watchBridgeLaunch(launchCtx, id, bl, opening, tmuxPath, &fellBack)
@@ -1880,11 +1879,19 @@ func superviseProcess(ctx context.Context, tmuxPath, claudePath string, spec Pro
 			startHandle := handleForSpec(spec, id, homePath, tmuxPath)
 			startHandle.OpeningPrompt = openingPrompt
 			openingPrompt = ""
-			go func(h harness.SessionHandle) {
-				if err := drv.Start(ctx, h); err != nil && ctx.Err() == nil {
-					fmt.Fprintf(os.Stderr, "[%s] driver start: %v\n", h.Name, err)
+			start := drv.Start
+			if id.codex != nil {
+				start = func(ctx context.Context, h harness.SessionHandle) error { return sv.startCodex(ctx, id, drv, h) }
+			}
+			sv.starts.Go(func() {
+				if err := start(ctx, startHandle); err != nil && ctx.Err() == nil {
+					fmt.Fprintf(os.Stderr, "[%s] driver start: %v\n", startHandle.Name, err)
 				}
-			}(startHandle)
+			})
+		}
+		// After the opening is on its way: a settled session means it was.
+		if codexRun != nil {
+			codexRun.start()
 		}
 
 		ended := waitForSessionEnd(ctx, tmuxPath, id, spec, startTime, paneKey)

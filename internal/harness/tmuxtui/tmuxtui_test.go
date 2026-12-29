@@ -470,3 +470,31 @@ func TestAbortTurn_KeysAndBusyGate(t *testing.T) {
 		})
 	}
 }
+
+// A session whose id the caller tracks must never be guessed at: discovery
+// matches by workspace, and could pick another session there.
+func TestSessionIDTrackedDisablesDiscovery(t *testing.T) {
+	defer SetInjectPromptForTest(func(context.Context, string, string, string, tmux.Profile) error { return nil })()
+	defer SetLocateTmuxForTest(func() (string, error) { return "/usr/bin/tmux", nil })()
+	guessed := make(chan struct{}, 4)
+	d := New(Config{DiscoverIDFn: func(context.Context, harness.SessionHandle, time.Time) (string, error) {
+		guessed <- struct{}{}
+		return "guess", nil
+	}})
+	tracked := harness.SessionHandle{TmuxSession: "leo-tracked", OpeningPrompt: "hi", SessionIDTracked: true, IDs: &fakeIDStore{}}
+	if err := d.Start(context.Background(), tracked); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Inject(context.Background(), tracked, "again"); err != nil {
+		t.Fatal(err)
+	}
+	// Discovery is keyed by tmux session: none may be running for this one.
+	if _, running := discovering.Load("leo-tracked"); running {
+		t.Error("discovery was armed for a tracked session")
+	}
+	select {
+	case <-guessed:
+		t.Error("discovery ran for a tracked session")
+	default:
+	}
+}
