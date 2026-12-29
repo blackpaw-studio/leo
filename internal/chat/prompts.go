@@ -318,6 +318,12 @@ func (s *Service) resolveCaptures(agent string, ev HookEvent) {
 	entries := ReadTranscript(ev.TranscriptPath)
 	outcomes, mark := ResolveCaptures(entries, captures, ev.LastAssistantMessage, s.opts.Now(), s.marks.get(agent))
 	s.marks.advance(agent, mark)
+	s.settleCaptures(agent, outcomes)
+}
+
+// settleCaptures applies capture decisions. Removing the capture is what
+// claims it, so only one of two concurrent settlements posts.
+func (s *Service) settleCaptures(agent string, outcomes []CaptureOutcome) {
 	for _, out := range outcomes {
 		id := out.Capture.MessageID
 		if out.Action == CaptureKeep {
@@ -330,7 +336,7 @@ func (s *Service) resolveCaptures(agent string, ev HookEvent) {
 			continue
 		}
 		if !removed {
-			s.opts.Logf("chat: capture %s for %s: already settled by another Stop", id, agent)
+			s.opts.Logf("chat: capture %s for %s: already settled", id, agent)
 			continue
 		}
 		s.opts.Logf("chat: capture %s for %s: %s (%s)", id, agent, out.Decision(), out.Reason)

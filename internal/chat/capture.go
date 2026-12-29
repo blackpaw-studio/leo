@@ -29,7 +29,8 @@ const (
 	entryAssistant                  // assistant text
 )
 
-// TranscriptEntry is one capture-relevant line of a Claude transcript.
+// TranscriptEntry is one capture-relevant line of a Claude transcript, or one
+// such item of a turn read from a harness (see TurnItem).
 type TranscriptEntry struct {
 	kind entryKind
 	text string
@@ -37,6 +38,8 @@ type TranscriptEntry struct {
 	chatPost bool
 	// at is Claude's entry timestamp; zero when absent.
 	at time.Time
+	// ref: a prompt's delivery ref, when the harness records one.
+	ref string
 }
 
 // harnessInjectionMarkers are the envelopes of prompts Claude Code submits
@@ -265,30 +268,69 @@ func normalize(s string) string { return strings.Join(strings.Fields(s), " ") }
 // must answer distinct occurrences, so a capture only claims an unclaimed
 // occurrence stamped after both its delivery and that mark.
 func ResolveCaptures(entries []TranscriptEntry, captures []Capture, lastAssistant string, now, after time.Time) ([]CaptureOutcome, time.Time) {
-	claimed := make(map[int]bool)
-	starts := make([]int, len(captures))
-	turn := -1
+	m := matchPrompts(captures, func(c Capture, claimed map[int]bool) int {
+		return findPrompt(entries, c, normalize(c.Prompt), claimed, after)
+	})
 	mark := after
-	for i, c := range captures {
-		start := findPrompt(entries, c, normalize(c.Prompt), claimed, after)
-		starts[i] = start
-		if start < 0 {
-			continue
-		}
-		claimed[start] = true
-		if turn < 0 || start < turn {
-			turn = start
-		}
-		if entries[start].at.After(mark) {
+	for _, start := range m.starts {
+		if start >= 0 && entries[start].at.After(mark) {
 			mark = entries[start].at
 		}
 	}
+	return decideCaptures(entries, captures, m, lastAssistant, now, CaptureWindow), mark
+}
+
+// promptMatch is where each capture's prompt is among the entries.
+type promptMatch struct {
+	// starts is each capture's prompt index, or -1.
+	starts []int
+	// claimed are the prompt indexes some capture matched.
+	claimed map[int]bool
+	// turn is the earliest of them, or -1.
+	turn int
+}
+
+// matchPrompts finds each capture's prompt with find, which must skip the
+// claimed ones.
+func matchPrompts(captures []Capture, find func(Capture, map[int]bool) int) promptMatch {
+	m := promptMatch{starts: make([]int, len(captures)), claimed: make(map[int]bool), turn: -1}
+	for i, c := range captures {
+		start := find(c, m.claimed)
+		m.starts[i] = start
+		if start < 0 {
+			continue
+		}
+		m.claimed[start] = true
+		if m.turn < 0 || start < m.turn {
+			m.turn = start
+		}
+	}
+	return m
+}
+
+// decideCaptures decides each capture against its matched prompt. One whose
+// prompt is nowhere waits until it is window old.
+func decideCaptures(entries []TranscriptEntry, captures []Capture, m promptMatch, lastAssistant string, now time.Time, window time.Duration) []CaptureOutcome {
 	out := make([]CaptureOutcome, len(captures))
 	for i, c := range captures {
-		toolPosted := starts[i] >= 0 && postedInSpan(entries, turn, starts[i], claimed)
-		out[i] = resolveCapture(entries, c, starts[i], claimed, lastAssistant, now, toolPosted)
+		start := m.starts[i]
+		if start < 0 {
+			out[i] = unmatchedOutcome(c, now.Sub(c.DeliveredAt) >= window)
+			continue
+		}
+		toolPosted := postedInSpan(entries, m.turn, start, m.claimed)
+		out[i] = resolveCapture(entries, c, start, m.claimed, lastAssistant, toolPosted)
 	}
-	return out, mark
+	return out
+}
+
+// unmatchedOutcome keeps a capture whose prompt has not shown up, or drops it
+// once it has waited too long.
+func unmatchedOutcome(c Capture, expired bool) CaptureOutcome {
+	if expired {
+		return CaptureOutcome{Capture: c, Action: CaptureDrop, Reason: reasonExpired}
+	}
+	return CaptureOutcome{Capture: c, Action: CaptureKeep, Reason: reasonNotYet}
 }
 
 // isBoundary reports whether entries[i] is a prompt that is not a chat
@@ -344,13 +386,8 @@ func findPrompt(entries []TranscriptEntry, c Capture, prompt string, claimed map
 	return latestUnstamped
 }
 
-func resolveCapture(entries []TranscriptEntry, c Capture, start int, claimed map[int]bool, lastAssistant string, now time.Time, toolPosted bool) CaptureOutcome {
-	if start < 0 {
-		if now.Sub(c.DeliveredAt) < CaptureWindow {
-			return CaptureOutcome{Capture: c, Action: CaptureKeep, Reason: reasonNotYet}
-		}
-		return CaptureOutcome{Capture: c, Action: CaptureDrop, Reason: reasonExpired}
-	}
+// resolveCapture decides a capture whose prompt is entries[start].
+func resolveCapture(entries []TranscriptEntry, c Capture, start int, claimed map[int]bool, lastAssistant string, toolPosted bool) CaptureOutcome {
 	var reply string
 	for i, e := range entries[start+1:] {
 		switch e.kind {

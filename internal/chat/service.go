@@ -244,9 +244,12 @@ func (s *Service) recoverPending(m Message) {
 	}
 }
 
+const deliveryRefPrefix = "chat-"
+
 // deliveryRef is the id message id is delivered under: a bridge command id
-// the mod dedups by, so a repeat of the same delivery is re-acked.
-func deliveryRef(id string) string { return "chat-" + id }
+// the mod dedups by, so a repeat of the same delivery is re-acked, and the
+// client message id a codex prompt is found by in its thread.
+func deliveryRef(id string) string { return deliveryRefPrefix + id }
 
 // Run prunes expired attachments now and then daily until ctx ends.
 func (s *Service) Run(ctx context.Context) {
