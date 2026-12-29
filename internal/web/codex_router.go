@@ -120,24 +120,27 @@ func codexMessageID(given, from string) string {
 
 // codexLocator returns how to ask agent name's conversation about a delivery,
 // or nil when it can never be asked. Its record decides, since nothing is
-// running yet when chat recovers.
+// running yet when chat recovers. When that cannot be read the answer is not
+// nil: asking then fails, which chat reports as unconfirmed.
 func (s *Server) codexLocator(name string) chat.Locator {
 	if s.codex == nil {
 		return nil
 	}
+	locator := codexLocator{router: s.codex, agent: name}
 	cfg, err := s.loadConfig()
 	if err != nil {
-		return nil
+		log.Printf("web: reading the config for %s: %v", strconv.Quote(name), err)
+		return locator
 	}
 	records, err := agentstore.Load(agentstore.FilePath(cfg.HomePath))
 	if err != nil {
 		log.Printf("web: reading the agent store for %s: %v", strconv.Quote(name), err)
-		return nil
+		return locator
 	}
 	if rec := records[name]; rec.Harness != "codex" || rec.Env[codex.AppServerEnv] != "1" {
 		return nil
 	}
-	return codexLocator{router: s.codex, agent: name}
+	return locator
 }
 
 type codexLocator struct {

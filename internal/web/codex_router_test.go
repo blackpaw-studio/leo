@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -380,5 +381,18 @@ func TestCodexChatLocatorIsJudgedFromTheRecord(t *testing.T) {
 	}
 	if found, err := l.Locate(context.Background(), "chat-1"); !found || err != nil {
 		t.Errorf("Locate = %v, %v", found, err)
+	}
+}
+
+// nil tells chat the agent can never be asked, and may lead it to say "send it
+// again". Not knowing is no ground for that.
+func TestCodexChatLocatorExistsWhenTheRecordCannotBeRead(t *testing.T) {
+	s, _, _ := newCodexServer(t, &fakeCodexRouter{agent: "on"})
+	path := agentstore.FilePath(filepath.Dir(s.configPath))
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s.codexLocator("on") == nil {
+		t.Error("no locator while the agent store cannot be read")
 	}
 }
