@@ -156,7 +156,8 @@ func (Codex) OptionsSchema() []harness.OptionField {
 		{Key: "app_server", Label: "App server", Type: harness.OptionBool,
 			Help: "deliver messages to supervised agents over codex's app-server " +
 				"socket instead of pasting into the TUI (experimental, needs codex " +
-				MinAppServerVersion + " or newer, applies at the next restart)"},
+				MinAppServerVersion + " or newer, applies at the next restart). " +
+				"approve-for-me then stays in force after /new and /clear"},
 	}
 }
 

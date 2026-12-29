@@ -30,7 +30,11 @@ while a second client is attached; TUI reconnecting after a server crash.
    MCP config stay separate per agent.
 2. **Settings go on the server.** Sandbox, approval policy, model, MCP servers
    and writable roots are passed to the app-server. As TUI flags, MCP overrides
-   are silently ignored and permission flags fail on resume.
+   are silently ignored and permission flags fail on resume. `approve-for-me`
+   becomes `sandbox_mode="workspace-write"`, `approval_policy="on-request"` and
+   `approvals_reviewer="auto_review"`. As server settings these stay in force
+   after `/new` and `/clear`, where codex on its own takes any defaults set in
+   `config.toml`. Accepted by the owner on 2026-12-29.
 3. **Sending uses `turn/start`.** It starts a turn when idle and steers when
    busy, so there is no busy check to race with.
 4. **Thread tracking.** Leo follows the TUI's current thread through

@@ -100,6 +100,12 @@ captures replies by the same rules, reading finished turns from the app-server
 instead of a hook. Other codex agents, and opencode agents, reply with
 `leo_chat_post`.
 
+In app-server mode leo also posts a note in the agent's thread when codex is not
+using the permissions leo asked for. It names the expected and actual sandbox,
+approval policy or approvals reviewer. With `permission_mode: approve-for-me`
+these stay in force after `/new` and `/clear`, unlike without `app_server`. See
+[App-server mode](harnesses.md#app-server-mode).
+
 ## Agent tools
 
 Supervised agents and task runs get seven MCP tools; `leo_dispatch`

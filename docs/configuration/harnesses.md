@@ -230,7 +230,7 @@ headless: each firing spawns a fresh `codex exec --json
 | Key | Type | Meaning |
 |---|---|---|
 | `permission_mode` | string | One of `read-only` (codex's own default when unset), `workspace-write`, `danger-full-access`, `approve-for-me`. The first three are passed as `--sandbox`; `approve-for-me` is passed as `--approve-for-me` instead. Shares its name with claude's `permission_mode` but not its values. The defaults cascade never merges harness_options across harnesses (see [Merge rules](#merge-rules)), and the two value sets are disjoint, so a stale claude value left behind by a hand-edited `harness:` flip is rejected at validation rather than silently applied. |
-| `app_server` | bool | Deliver messages to supervised agents over codex's app-server socket instead of pasting into the TUI. Default `false`. Experimental; needs codex 0.180.0 or newer. See [App-server mode](#app-server-mode). |
+| `app_server` | bool | Deliver messages to supervised agents over codex's app-server socket instead of pasting into the TUI. Default `false`. Experimental; needs codex 0.180.0 or newer. With it on, `approve-for-me` stays in force after `/new` and `/clear`. See [App-server mode](#app-server-mode). |
 
 Other things to know:
 
@@ -347,11 +347,8 @@ persistent tasks. One-shot tasks and `leo_dispatch` runs ignore it.
 **Fallback.** Leo runs codex without the app-server, exactly as with the option
 off, when:
 
-- codex is older than 0.180.0 or its version cannot be read,
-- the app-server does not start or cannot be reached, or
-- `permission_mode` is `approve-for-me`. Codex applies that preset to a TUI's
-  first conversation only, which the server cannot reproduce, so `app_server`
-  has no effect with it.
+- codex is older than 0.180.0 or its version cannot be read, or
+- the app-server does not start or cannot be reached.
 
 The reason is in the daemon log (`leo service logs`, or
 `~/.leo/state/service.log`), on a line with the agent's name and
@@ -360,8 +357,15 @@ launch.
 
 A single message can also fall back. If the app-server certainly did not take
 it, leo pastes it and logs
-`did not take a message over its app-server, pasting it`. If it may have arrived, leo does not paste it, because that could deliver
-it twice; see [Leo Chat → Delivery](chat.md#delivery) for what you see then.
+`did not take a message over its app-server, pasting it`. If it may have
+arrived, leo does not paste it, because that could deliver it twice; see
+[Leo Chat → Delivery](chat.md#delivery) for what you see then.
+
+**`approve-for-me` lasts longer.** With `app_server` on, `approve-for-me` stays
+in force after `/new` and `/clear`: the new conversation also has the
+`workspace-write` sandbox and codex's automatic approval reviewer. Without
+`app_server`, a conversation started with `/new` or `/clear` instead takes any
+sandbox, approval policy or reviewer that `~/.codex/config.toml` sets.
 
 **Limitation: `/resume`.** When you switch to an older conversation with
 `/resume` in the TUI, codex does not announce it until that conversation's next
@@ -374,9 +378,11 @@ another directory does not work, with or without `app_server`. With it, codex
 fails with "Cannot verify saved permissions when forking into another
 directory"; without it, the copy waits at a directory prompt.
 
-**Permission check.** In this mode the sandbox and approval policy are set on the
-server. Leo compares them with what codex reports, once when the agent comes up
-and again after its first turn. On a mismatch it logs an error and posts a note
+**Permission check.** In this mode the sandbox, the approval policy and, for
+`approve-for-me`, the approvals reviewer are set on the server. Leo compares them
+with what codex reports, once when the agent comes up and again after its first
+turn. With any other `permission_mode` leo sets no reviewer and does not check
+it. On a mismatch it logs an error and posts a note
 in the agent's Leo Chat thread, starting "Codex is not using the permissions Leo
 asked for". Leo does not stop the agent. If you did not intend the difference,
 stop it and check the codex version and `~/.codex/config.toml`. Permissions you

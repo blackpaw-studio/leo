@@ -56,7 +56,7 @@ all rejected at config load and before every web-UI save. Full behavior
 | Key | Type | Meaning |
 |---|---|---|
 | `permission_mode` | string | `read-only` (codex default), `workspace-write`, `danger-full-access`, or `approve-for-me` (workspace-write, with escalations routed to codex's automatic approval reviewer rather than a human). |
-| `app_server` | bool | Deliver messages to supervised agents over codex's app-server socket instead of pasting into the TUI. Default `false`. Experimental; needs codex 0.180.0 or newer, applies at the agent's next restart, and has no effect with `approve-for-me`. See [App-server mode](harnesses.md#app-server-mode). |
+| `app_server` | bool | Deliver messages to supervised agents over codex's app-server socket instead of pasting into the TUI. Default `false`. Experimental; needs codex 0.180.0 or newer and applies at the agent's next restart. With it on, `approve-for-me` stays in force after `/new` and `/clear`, unlike without it. See [App-server mode](harnesses.md#app-server-mode). |
 
 **`opencode`** (1 key):
 

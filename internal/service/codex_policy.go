@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,7 +27,9 @@ const (
 
 // codexPolicy is a codex permission setup in config.toml's words. In what leo
 // asked for, "" is a setting it left to codex.
-type codexPolicy struct{ approval, sandbox string }
+type codexPolicy struct{ approval, sandbox, reviewer string }
+
+var errPolicyUnsaid = errors.New("codex did not say what its thread uses")
 
 // askedCodexPolicy is what a launch argv asks the app-server for.
 func askedCodexPolicy(args []string) codexPolicy {
@@ -42,6 +45,8 @@ func askedCodexPolicy(args []string) codexPolicy {
 			asked.approval = strings.Trim(value, `"`)
 		case "sandbox_mode":
 			asked.sandbox = strings.Trim(value, `"`)
+		case "approvals_reviewer":
+			asked.reviewer = strings.Trim(value, `"`)
 		}
 	}
 	return asked
@@ -52,6 +57,7 @@ func (asked codexPolicy) differs(got codexPolicy) string {
 	var out []string
 	for _, setting := range []struct{ name, asked, got string }{
 		{"approval policy", asked.approval, got.approval},
+		{"approvals reviewer", asked.reviewer, got.reviewer},
 		{"sandbox", asked.sandbox, got.sandbox},
 	} {
 		if setting.asked != "" && setting.asked != setting.got {
@@ -99,6 +105,9 @@ func (s *Supervisor) policyCheck(id *procIdentity, run *codexRun, workspace stri
 // it did.
 func (s *Supervisor) reportPolicy(ctx context.Context, id *procIdentity, run *codexRun, asked codexPolicy, read func(context.Context, *codexRun) (codexPolicy, error)) bool {
 	got, err := read(ctx, run)
+	if err == nil && asked.reviewer != "" && got.reviewer == "" {
+		err = errPolicyUnsaid
+	}
 	if err != nil {
 		if ctx.Err() == nil {
 			fmt.Fprintf(os.Stderr, "[%s] warning: could not check the permissions codex is using: %v\n", id.Name(), err)
@@ -122,16 +131,23 @@ func readConfigPolicy(ctx context.Context, socket, workspace string) (codexPolic
 	var res struct {
 		Config struct {
 			Approval json.RawMessage `json:"approval_policy"`
+			Reviewer string          `json:"approvals_reviewer"`
 			Sandbox  string          `json:"sandbox_mode"`
 		} `json:"config"`
 	}
 	if err := conn.Call(ctx, "config/read", map[string]any{"cwd": workspace, "excludeOrigins": true}, &res); err != nil {
 		return codexPolicy{}, err
 	}
-	return codexPolicy{approval: approvalName(res.Config.Approval), sandbox: sandboxName(res.Config.Sandbox)}, nil
+	return codexPolicy{
+		approval: approvalName(res.Config.Approval),
+		sandbox:  sandboxName(res.Config.Sandbox),
+		reviewer: cmp.Or(res.Config.Reviewer, "unset"),
+	}, nil
 }
 
-// readThreadPolicy reads the settings of the thread on screen.
+// readThreadPolicy reads the settings of the thread on screen. An empty
+// reviewer is one codex did not name, which matters only to a launch that asked
+// for one.
 func (s *Supervisor) readThreadPolicy(ctx context.Context, run *codexRun) (codexPolicy, error) {
 	conn, err := codexapp.Dial(ctx, run.launch.Socket())
 	if err != nil {
@@ -140,6 +156,7 @@ func (s *Supervisor) readThreadPolicy(ctx context.Context, run *codexRun) (codex
 	defer func() { _ = conn.Close() }()
 	var res struct {
 		Approval json.RawMessage `json:"approvalPolicy"`
+		Reviewer string          `json:"approvalsReviewer"`
 		Sandbox  struct {
 			Type string `json:"type"`
 		} `json:"sandbox"`
@@ -165,9 +182,9 @@ func (s *Supervisor) readThreadPolicy(ctx context.Context, run *codexRun) (codex
 	case err != nil:
 		return codexPolicy{}, err
 	case len(res.Approval) == 0 || res.Sandbox.Type == "":
-		return codexPolicy{}, errors.New("codex did not say what its thread uses")
+		return codexPolicy{}, errPolicyUnsaid
 	}
-	return codexPolicy{approval: approvalName(res.Approval), sandbox: sandboxName(res.Sandbox.Type)}, nil
+	return codexPolicy{approval: approvalName(res.Approval), sandbox: sandboxName(res.Sandbox.Type), reviewer: res.Reviewer}, nil
 }
 
 // approvalName names an approval policy, which codex reports as a word or, for

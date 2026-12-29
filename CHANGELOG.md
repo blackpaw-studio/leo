@@ -24,7 +24,9 @@ All notable user-visible changes to Leo are documented here.
   replies. Codex marks the app-server as experimental; when it cannot be used,
   the agent runs as before and the daemon log says why. A message that may have
   arrived is reported as unconfirmed (`504 delivery_unknown` over HTTP) instead of
-  being pasted again. See
+  being pasted again. With `permission_mode: approve-for-me`, the preset stays in
+  force after `/new` and `/clear`; without `app_server`, a new conversation takes
+  any defaults set in `~/.codex/config.toml`. See
   [App-server mode](docs/configuration/harnesses.md#app-server-mode).
 
 - **Approve an auto-mode-denied action from Leo Chat.** When Claude Code's
