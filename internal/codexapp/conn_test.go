@@ -291,6 +291,39 @@ func TestAReplyThatArrivedBeatsCancellation(t *testing.T) {
 	await(t, handled, "the connection to stay usable")
 }
 
+func TestACallersDeadlineEndsAStuckWrite(t *testing.T) {
+	srv := apptest.New(t)
+	stalled, release := make(chan struct{}), make(chan struct{})
+	// A handler runs on the server's read loop, so blocking it stops reading.
+	srv.Handle("stall", func(apptest.Call) {
+		close(stalled)
+		<-release
+	})
+	t.Cleanup(func() { close(release) }) // before the server's own cleanup
+	limits := defaultLimits()
+	limits.rpcTimeout = time.Minute // so only the caller's deadline can end it
+	conn, err := dialWith(testContext(t), srv.Socket, limits)
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	go func() { _ = conn.Call(context.Background(), "stall", nil, nil) }()
+	await(t, stalled, "the server to stop reading")
+	// Far more than the socket buffers hold.
+	big := echo{Value: strings.Repeat("x", 8<<20)}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+
+	go func() { done <- conn.Call(ctx, "big", big, nil) }()
+
+	err = await(t, done, "the stuck write to end")
+	// ErrClosed: it was the write that gave up, not the wait for a reply.
+	if !errors.Is(err, ErrClosed) || errors.Is(err, ErrNotSent) {
+		t.Errorf("err = %v, want ErrClosed and not ErrNotSent", err)
+	}
+}
+
 func TestDialFailsWhenNothingListens(t *testing.T) {
 	_, err := Dial(testContext(t), apptest.SocketDir(t)+"/none.sock")
 	if err == nil {
