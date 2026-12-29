@@ -21,6 +21,7 @@ func TestCodexUsageLister(t *testing.T) {
 	records := []agent.Record{
 		{Name: "cx-id", Status: "running", Workspace: "/ws/a", StartedAt: staleStart},
 		{Name: "cx-noid", Status: "running", Workspace: "/ws/b", StartedAt: procStart},
+		{Name: "cx-attached", Status: "running", Workspace: "/ws/b", StartedAt: procStart},
 		{Name: "cx-stopped", Status: "stopped", Workspace: "/ws/c"},
 		{Name: "claude-one", Status: "running", Workspace: "/ws/d"},
 		{Name: "cx-unresolved", Status: "running", Workspace: "/ws/e"},
@@ -29,10 +30,11 @@ func TestCodexUsageLister(t *testing.T) {
 		harness string
 		h       harness.SessionHandle
 	}{
-		"cx-id":      {"codex", harness.SessionHandle{Workspace: "/ws/a", Env: map[string]string{"CODEX_HOME": "/codex/a"}, IDs: fixedIDs("sid-1")}},
-		"cx-noid":    {"codex", harness.SessionHandle{Workspace: "/ws/b", Env: map[string]string{"CODEX_HOME": "/codex/b"}, IDs: fixedIDs("")}},
-		"cx-stopped": {"codex", harness.SessionHandle{Workspace: "/ws/c"}},
-		"claude-one": {"claude", harness.SessionHandle{Workspace: "/ws/d"}},
+		"cx-id":       {"codex", harness.SessionHandle{Workspace: "/ws/a", Env: map[string]string{"CODEX_HOME": "/codex/a"}, IDs: fixedIDs("sid-1")}},
+		"cx-noid":     {"codex", harness.SessionHandle{Workspace: "/ws/b", Env: map[string]string{"CODEX_HOME": "/codex/b"}, IDs: fixedIDs("")}},
+		"cx-attached": {"codex", harness.SessionHandle{Workspace: "/ws/b", Env: map[string]string{"CODEX_HOME": "/codex/b"}, IDs: fixedIDs("")}},
+		"cx-stopped":  {"codex", harness.SessionHandle{Workspace: "/ws/c"}},
+		"claude-one":  {"claude", harness.SessionHandle{Workspace: "/ws/d"}},
 	}
 	l := codexUsageLister{
 		list: func() []agent.Record { return records },
@@ -44,6 +46,7 @@ func TestCodexUsageLister(t *testing.T) {
 			r, ok := handles[name]
 			return r.harness, r.h, ok
 		},
+		attached: func(name string) bool { return name == "cx-attached" },
 	}
 
 	got := l.CodexAgents()
@@ -51,6 +54,7 @@ func TestCodexUsageLister(t *testing.T) {
 	want := []observe.CodexAgent{
 		{Name: "cx-id", Home: "/codex/a", SessionID: "sid-1", Workspace: "/ws/a", StartedAt: procStart},
 		{Name: "cx-noid", Home: "/codex/b", SessionID: "", Workspace: "/ws/b", StartedAt: procStart},
+		{Name: "cx-attached", Home: "/codex/b", SessionID: "", Workspace: "/ws/b", StartedAt: procStart, IDTracked: true},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("agents = %+v, want %+v", got, want)

@@ -33,6 +33,7 @@ func checkGolden(t *testing.T, name string, res apiResult, home string) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatalf("%s: body is not JSON: %v\n%s", name, err, raw)
 	}
+	decoded = withoutFakeHarness(decoded)
 	pretty, err := json.MarshalIndent(map[string]any{"status": res.Status, "body": decoded}, "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -55,6 +56,30 @@ func checkGolden(t *testing.T, name string, res apiResult, home string) {
 	if string(want) != string(pretty) {
 		t.Errorf("%s changed; run with -update and review the diff\n--- want\n%s\n--- got\n%s", path, want, pretty)
 	}
+}
+
+// withoutFakeHarness drops the test-only harness, which the registry keeps, and
+// the schema lists, once any test in this binary has registered it.
+func withoutFakeHarness(v any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, value := range v {
+			if key != fakeTurnsHarnessName {
+				out[key] = withoutFakeHarness(value)
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, 0, len(v))
+		for _, value := range v {
+			if option, ok := value.(map[string]any); !ok || option["value"] != fakeTurnsHarnessName {
+				out = append(out, withoutFakeHarness(value))
+			}
+		}
+		return out
+	}
+	return v
 }
 
 func TestConfigAPIGolden(t *testing.T) {

@@ -29,6 +29,9 @@ type CodexAgent struct {
 	// SessionID is the codex session id leo stored for the agent; empty until
 	// leo has delivered its first message.
 	SessionID string
+	// IDTracked says SessionID follows the agent's thread: while it is empty
+	// there is nothing to read, and a rollout must not be guessed at.
+	IDTracked bool
 	Workspace string
 	// StartedAt is when the agent's current process started.
 	StartedAt time.Time
@@ -247,10 +250,17 @@ const (
 // agent leo has not stored an id for) the single rollout for its workspace
 // since it started. A found path is kept until reading it fails; a pin made
 // by workspace is re-checked on each rewalk, and never takes a rollout
-// another agent holds.
+// another agent holds. An agent whose id is tracked never gets one by
+// workspace.
 func (p *CodexPoller) locate(st *codexAgentState, a CodexAgent, now time.Time) (string, rolloutLookup) {
+	if a.IDTracked && st.idKey == "" {
+		st.path, st.sid, st.hasLast = "", "", false // a guess from before it was
+	}
 	if a.SessionID != "" {
 		return p.locateByID(st, a, now)
+	}
+	if a.IDTracked {
+		return "", rolloutMissing
 	}
 	if !p.rewalkDue(st, "ws:"+a.Workspace, now) {
 		if st.path != "" {

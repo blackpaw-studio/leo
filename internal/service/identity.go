@@ -23,6 +23,9 @@ type procIdentity struct {
 	// harness is the launch's harness adapter name ("" means claude); fixed
 	// at spawn.
 	harness string
+	// codex is the agent's app-server side; nil unless its launches run
+	// behind one. Fixed at spawn.
+	codex *codexSlot
 }
 
 func newProcIdentity(name string, args []string) *procIdentity {

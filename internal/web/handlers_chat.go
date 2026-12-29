@@ -71,6 +71,7 @@ func (s *Server) setupChat(opts ChatOptions) {
 		Agents:  s.chatAgents,
 		Config:  s.loadConfig,
 		Queued:  func(agent, ref string) (bool, error) { return s.bridgeRouter.Holds(agent, ref) },
+		Locate:  s.codexLocator,
 		TaskRun: opts.TaskRun,
 	})
 }
@@ -84,6 +85,7 @@ func (s *Server) StartChat(ctx context.Context) {
 	if err := s.chat.Recover(); err != nil {
 		fmt.Fprintf(os.Stderr, "chat: recovering asks and prompts: %v\n", err)
 	}
+	s.followCodex()
 	go s.chat.Run(ctx)
 }
 
@@ -124,52 +126,44 @@ func (d chatDeliverer) Deliver(ctx context.Context, name, prompt, ref string, st
 		harnessName = hn
 	}
 	if _, live := s.processStates()[name]; !live {
-		if err := d.start(ctx, name, harnessName, prompt, starting); err != nil {
-			return false, err
-		}
-		return capturesReplies(harnessName), nil
+		return d.start(ctx, name, harnessName, prompt, ref, starting)
 	}
-	out := s.messageAgentAs(ctx, name, "", prompt, ref)
-	if out.err != "" {
-		return false, errors.New(out.err)
-	}
-	return capturesReplies(harnessName), nil
+	return chatOutcome(s.messageAgentAs(ctx, name, "", prompt, ref, codexStartSettle), harnessName)
 }
 
 // capturesReplies reports whether harnessName's replies are auto-captured at
-// its Stop hook; the others post with leo_chat_post.
+// its Stop hook. The others post with leo_chat_post, except codex behind an
+// app-server, whose turns are read from there (see chatOutcome).
 func capturesReplies(harnessName string) bool { return harnessName == "claude" }
 
-func (d chatDeliverer) start(ctx context.Context, name, harnessName, prompt string, starting func()) error {
+func (d chatDeliverer) start(ctx context.Context, name, harnessName, prompt, ref string, starting func()) (captured bool, err error) {
 	s := d.s
 	if s.agentSvc == nil {
-		return fmt.Errorf("agent %s is not running", name)
+		return false, fmt.Errorf("agent %s is not running", name)
 	}
 	if err := s.movedErr(name); err != nil {
-		return err
+		return false, err
 	}
 	starting()
 	// Started by someone else since the live check: deliver all the same,
 	// through the readiness-aware path below, as it may still be booting.
 	if err := s.agentSvc.Start(name); err != nil && !errors.Is(err, agent.ErrAgentAlreadyRunning) {
-		return fmt.Errorf("starting %s: %w", name, err)
+		return false, fmt.Errorf("starting %s: %w", name, err)
 	}
-	if harnessName != "claude" {
-		_, h, ok := s.resolveMessageTarget(name)
+	if harnessName != "claude" || s.codexRoutes(name) {
+		// Resolved again: a stopped agent resolved to nothing before.
+		harnessName, h, ok := s.resolveMessageTarget(name)
 		if !ok {
-			return fmt.Errorf("resolving %s after start", name)
+			return false, fmt.Errorf("resolving %s after start", name)
 		}
-		if out := s.dispatchNonClaudeMessage(harnessName, h, stripControl(prompt, true)); out.err != "" {
-			return errors.New(out.err)
-		}
-		return nil
+		return chatOutcome(s.deliverNonClaude(ctx, name, harnessName, h, ref, stripControl(prompt, true), codexStartSettle), harnessName)
 	}
 	// A cold claude takes a while before its prompt accepts input; the
 	// readiness-probing injector waits for it.
 	if err := s.injectPrompt(ctx, agent.SessionName(name), stripControl(prompt, true)); err != nil {
-		return fmt.Errorf("delivering to %s after start: %w", name, err)
+		return false, fmt.Errorf("delivering to %s after start: %w", name, err)
 	}
-	return nil
+	return true, nil
 }
 
 // registerChatRoutes registers the app routes on mux under prefix, each
