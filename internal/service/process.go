@@ -1261,6 +1261,9 @@ func defaultSupervisedExec(opts RunSupervisedOptions) error {
 	// cleanup, terminal records' panes, run files) runs in the background
 	// from here on, never before ready.
 	srv.StartRestartReconcile()
+	// Also off the startup path, and after the restore has adopted the
+	// launches that survived.
+	go supervisor.sweepCodexLaunches(ctx)
 	// Failed and dropped restores publish nothing themselves; tell event
 	// followers how every agent they saw as "restoring" turned out. After
 	// MarkReady, so a snapshot taken once these events arrive already reports

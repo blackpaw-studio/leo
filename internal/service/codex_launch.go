@@ -44,6 +44,14 @@ func usesCodexAppServer(harnessName string, env map[string]string) bool {
 
 func codexStateDir(homePath string) string { return filepath.Join(homePath, "state", "codex") }
 
+// sweepCodexLaunches removes what launches that died while no daemon ran left
+// behind. Launches with a live wrapper are not touched.
+func (s *Supervisor) sweepCodexLaunches(ctx context.Context) {
+	if err := codexapp.Sweep(ctx, codexStateDir(s.homePath)); err != nil && ctx.Err() == nil {
+		fmt.Fprintf(os.Stderr, "removing dead codex launches: %v\n", err)
+	}
+}
+
 // planCodexLaunch prepares the app-server side of id's next launch. nil means
 // the launch runs codex as it would without one: the setting is off, or there
 // is no usable socket path.
