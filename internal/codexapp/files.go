@@ -127,6 +127,27 @@ func (l Launch) Lock() (*Lock, error) {
 	return nil, fmt.Errorf("codexapp: lock %s: file kept being replaced", l.LockPath())
 }
 
+// lockHeld reports whether the launch's wrapper (or a reaper) holds the lock,
+// without creating the lock file.
+func (l Launch) lockHeld() (bool, error) {
+	f, err := os.Open(l.LockPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("codexapp: lock: %w", err)
+	}
+	defer func() { _ = f.Close() }()                                  // releases the shared lock
+	err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB) // #nosec G115 -- a descriptor fits in an int
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("codexapp: flock %s: %w", l.LockPath(), err)
+	}
+	return false, nil
+}
+
 func stillLinked(f *os.File, path string) bool {
 	held, err := f.Stat()
 	if err != nil {

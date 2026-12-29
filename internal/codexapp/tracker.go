@@ -32,6 +32,14 @@ type Tracker struct {
 	caller   Caller
 	onChange func(Current)
 
+	// confirm, when set, is asked before a thread known only from thread/read
+	// takes over: codex may have been reporting on it since before this
+	// connection, so its turning active does not say it is on screen.
+	confirm func(threadID string) bool
+	// inactive are threads seen not active, whose turning active is therefore
+	// a change this tracker witnessed. Only Handle touches it.
+	inactive map[string]bool
+
 	mu       sync.Mutex
 	follower Follower
 }
@@ -39,7 +47,7 @@ type Tracker struct {
 // NewTracker follows threads from seed. onChange, which may be nil, runs from
 // Handle each time the current thread or its Used flag changes.
 func NewTracker(caller Caller, seed Current, onChange func(Current)) *Tracker {
-	return &Tracker{caller: caller, onChange: onChange, follower: NewFollower(seed)}
+	return &Tracker{caller: caller, onChange: onChange, follower: NewFollower(seed), inactive: map[string]bool{}}
 }
 
 // Current is the thread on screen. It is safe to call from any goroutine.
@@ -84,17 +92,52 @@ func (t *Tracker) statusChanged(ctx context.Context, raw json.RawMessage) error 
 		unknown = isUnknown
 		return next
 	})
+	if p.Status.Type != statusActive {
+		t.inactive[p.ThreadID] = true
+	}
 	if !unknown {
 		return nil
 	}
+	thread, err := t.read(ctx, p.ThreadID)
+	if err != nil {
+		return fmt.Errorf("codexapp: classify thread %s: %w", p.ThreadID, err)
+	}
+	apply := Follower.Classified
+	if t.overruled(thread) {
+		apply = Follower.noted
+	}
+	t.update(func(f Follower) Follower { return apply(f, thread) })
+	return nil
+}
+
+func (t *Tracker) read(ctx context.Context, id string) (Thread, error) {
 	var res struct {
 		Thread Thread `json:"thread"`
 	}
-	if err := t.caller.Call(ctx, methodThreadRead, map[string]any{"threadId": p.ThreadID}, &res); err != nil {
-		return fmt.Errorf("codexapp: classify thread %s: %w", p.ThreadID, err)
+	err := t.caller.Call(ctx, methodThreadRead, map[string]any{"threadId": id}, &res)
+	return res.Thread, err
+}
+
+// overruled reports that thread would take over but confirm says it is not on
+// screen.
+func (t *Tracker) overruled(thread Thread) bool {
+	if t.confirm == nil || t.inactive[thread.ID] {
+		return false
 	}
-	t.update(func(f Follower) Follower { return f.Classified(res.Thread) })
-	return nil
+	t.mu.Lock()
+	switches := t.follower.Classified(thread).Current().Thread != t.follower.Current().Thread
+	t.mu.Unlock()
+	return switches && !t.confirm(thread.ID)
+}
+
+func (t *Tracker) knows(id string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.follower.knows(id)
+}
+
+func (t *Tracker) seed(c Current) {
+	t.update(func(f Follower) Follower { return f.seeded(c) })
 }
 
 // update applies change and reports a new Current, outside the lock.

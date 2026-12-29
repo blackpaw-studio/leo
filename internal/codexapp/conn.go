@@ -139,7 +139,7 @@ func (c *Conn) OnNotify(handler func(method string, raw json.RawMessage)) {
 	c.mu.Lock()
 	c.handler = handler
 	c.mu.Unlock()
-	c.signal()
+	c.wakeNotifier()
 }
 
 // Close ends the connection. No handler runs after it returns.
@@ -304,10 +304,10 @@ func (c *Conn) enqueue(n notification) {
 		c.fail(errNotificationOverflow)
 		return
 	}
-	c.signal()
+	c.wakeNotifier()
 }
 
-func (c *Conn) signal() {
+func (c *Conn) wakeNotifier() {
 	select {
 	case c.wake <- struct{}{}:
 	default:

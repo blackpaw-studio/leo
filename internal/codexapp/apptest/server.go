@@ -107,6 +107,8 @@ type Server struct {
 	peers    chan *Peer
 	mu       sync.Mutex
 	handlers map[string]func(Call)
+	closed   bool
+	serving  sync.WaitGroup
 }
 
 // SocketDir returns a short private directory for unix sockets: t.TempDir
@@ -139,10 +141,11 @@ func Listen(t testing.TB, socket string) *Server {
 	s := &Server{Socket: socket, t: t, peers: make(chan *Peer, 16), handlers: map[string]func(Call){}}
 	s.Handle("initialize", func(c Call) { c.Reply(map[string]string{"userAgent": UserAgent}) })
 	ctx, cancel := context.WithCancel(context.Background())
-	var wg sync.WaitGroup
 	hs := &http.Server{ReadHeaderTimeout: ioTimeout, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		wg.Add(1)
-		defer wg.Done()
+		if !s.enter() {
+			return
+		}
+		defer s.serving.Done()
 		s.serve(ctx, w, r)
 	})}
 	go func() {
@@ -153,9 +156,23 @@ func Listen(t testing.TB, socket string) *Server {
 	t.Cleanup(func() {
 		cancel()
 		_ = hs.Close()
-		wg.Wait()
+		s.mu.Lock()
+		s.closed = true
+		s.mu.Unlock()
+		s.serving.Wait()
 	})
 	return s
+}
+
+// enter counts a connection in, unless the server is already shutting down: a
+// request can still arrive then, and must not race the wait for the others.
+func (s *Server) enter() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.closed {
+		s.serving.Add(1)
+	}
+	return !s.closed
 }
 
 // Handle answers every later call to method with fn.

@@ -145,8 +145,9 @@ func resolveTemplateLaunch(cfg *config.Config, tmpl config.TemplateConfig, agent
 // OPENCODE_CONFIG_CONTENT for opencode — meant to be merged as the BASE
 // layer under the template's own env and any per-spawn env
 // (mergeEnv(mergeEnv(harnessEnv, tmpl.Env), spec.Env)), so caller-provided
-// env always wins on collision. Nil for claude/codex, whose bridges ride argv
-// or env-var *names* the supervisor already exports.
+// env always wins on collision. Nil for claude, and for codex unless
+// app_server is on (LEO_CODEX_APP_SERVER): their bridges ride argv or env-var
+// *names* the supervisor already exports.
 func BuildTemplateArgs(cfg *config.Config, tmpl config.TemplateConfig, agentName, workspace, prompt, webToken string, mcp leomcp.Server, launchEnv map[string]string) ([]string, map[string]string) {
 	h, spec, err := resolveTemplateLaunch(cfg, tmpl, agentName, workspace, prompt, webToken, mcp, launchEnv)
 	if err != nil {
