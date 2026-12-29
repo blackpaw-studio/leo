@@ -93,6 +93,7 @@ func (tc policyCase) run(t *testing.T, change ...func(*spawnSpec)) {
 		f.spawn(change...)
 		w := f.wrap(f.launched(1), codexapp.Status{})
 		w.reports(tc.config, tc.thread)
+		configRead := w.signalsConfigRead(tc.config)
 		if err := f.slot().current().launch.WriteStatus(tc.status); err != nil {
 			t.Fatal(err)
 		}
@@ -100,7 +101,7 @@ func (tc policyCase) run(t *testing.T, change ...func(*spawnSpec)) {
 			if tc.status.Used {
 				w.takesATurn("t-1")
 			} else {
-				f.settled()
+				receive(t, configRead, "the first check")
 				threadActive(w.srv.Accept(), "t-1")
 			}
 			f.policyChecked()
@@ -128,10 +129,11 @@ func TestCodexPolicyOfANewThreadIsCheckedAtItsFirstTurn(t *testing.T) {
 	launch := f.launched(1)
 	w := f.wrap(launch, codexapp.Status{})
 	w.reports(configAsAsked, `{"approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}}`)
+	configRead := w.signalsConfigRead(configAsAsked)
 	if err := launch.WriteStatus(freshThread("t-1")); err != nil {
 		t.Fatal(err)
 	}
-	f.settled()
+	receive(t, configRead, "the first check")
 	none(t, warnings, "warned before the thread could be read")
 	threadActive(w.srv.Accept(), "t-1")
 	if got := receive(t, warnings, "the warning"); !strings.Contains(got, "sandbox is danger-full-access") {
@@ -208,6 +210,18 @@ func TestCodexPolicyOfAnAdoptedLaunchIsNotChecked(t *testing.T) {
 func (w *fakeWrapper) reports(config, thread string) {
 	w.srv.Handle("config/read", func(c apptest.Call) { c.Reply(json.RawMessage(config)) })
 	w.srv.Handle("thread/resume", func(c apptest.Call) { c.Reply(json.RawMessage(thread)) })
+}
+
+// signalsConfigRead answers config/read with config and says when it has. A new
+// launch's check asks only once it has seen that its thread has had no turn, so
+// a thread made active after that is read at its first turn.
+func (w *fakeWrapper) signalsConfigRead(config string) <-chan struct{} {
+	read := make(chan struct{}, 64)
+	w.srv.Handle("config/read", func(c apptest.Call) {
+		c.Reply(json.RawMessage(config))
+		read <- struct{}{}
+	})
+	return read
 }
 
 // takesATurn has thread finish a turn that started after its launch did.
