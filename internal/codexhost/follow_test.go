@@ -120,6 +120,10 @@ func TestOlderActiveThreadDoesNotTakeOverAfterARedial(t *testing.T) {
 func TestResumeAfterARedialStillTakesOver(t *testing.T) {
 	f, p := followingB(t, "idle")
 	p.reconnect()
+	// The new connection reads the loaded threads before it handles any
+	// notification. A turning active during that would be found active rather
+	// than seen to turn, so wait until it is done.
+	p.settled("marker")
 
 	p.status("A", "active")
 

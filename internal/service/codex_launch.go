@@ -187,8 +187,14 @@ func (s *Supervisor) newCodexRun(id *procIdentity, launch codexapp.Launch, adopt
 	return run
 }
 
-// start follows the launch once its tmux session exists.
+// start follows the launch once its tmux session exists, unless it has been
+// closed: close has then already waited for all it will.
 func (r *codexRun) start() {
+	r.starting.Lock()
+	defer r.starting.Unlock()
+	if r.ctx.Err() != nil {
+		return
+	}
 	r.goWait(r.session.Run)
 	if r.check != nil {
 		r.goWait(r.check)

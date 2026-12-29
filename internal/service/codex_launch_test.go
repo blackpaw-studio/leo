@@ -491,3 +491,23 @@ func TestCodexSocketEnvIsLeosAlone(t *testing.T) {
 		t.Errorf("the daemon kept an inherited socket: %s", v)
 	}
 }
+
+// A stop can reach a launch between its being planned and its being followed:
+// once closed it must start nothing, or close would not have waited for it.
+func TestCodexLaunchStoppedBeforeItIsFollowedStartsNothing(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var checked atomic.Bool
+	run := &codexRun{
+		ctx: ctx, cancel: cancel,
+		session: codexapp.NewSession(codexapp.Launch{}, codexapp.Deps{}),
+		check:   func(context.Context) { checked.Store(true) },
+	}
+
+	run.close()
+	run.start()
+	run.wg.Wait()
+
+	if checked.Load() {
+		t.Error("a closed launch was still followed")
+	}
+}

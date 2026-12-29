@@ -30,6 +30,8 @@ type codexRun struct {
 	ctx    context.Context // ends when the launch does
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+	// starting orders start against close, which a stop can reach first.
+	starting sync.Mutex
 }
 
 // goWait runs fn until the launch ends; close waits for it.
@@ -55,7 +57,9 @@ func (r *codexRun) mode() codexapp.Mode {
 // close disconnects from the launch and leaves it running. No session callback
 // runs once it has returned.
 func (r *codexRun) close() {
+	r.starting.Lock()
 	r.cancel()
+	r.starting.Unlock()
 	r.session.Close()
 	r.wg.Wait()
 }
