@@ -95,6 +95,31 @@ func (f Follower) Classified(t Thread) Follower {
 	return f.with(t.ID, state, !state.ignored)
 }
 
+// knows reports whether id is a thread that has been described and can be on
+// screen.
+func (f Follower) knows(id string) bool {
+	state, known := f.threads[id]
+	return known && !state.ignored
+}
+
+// noted records a thread that has just turned active without letting it take
+// over: it is older work the caller knows is not on screen.
+func (f Follower) noted(t Thread) Follower {
+	state := f.observe(t)
+	state.active, state.used = true, true
+	return f.with(t.ID, state, false)
+}
+
+// seeded takes c as the current thread if there is none yet.
+func (f Follower) seeded(c Current) Follower {
+	if f.current != "" || c.Thread == "" {
+		return f
+	}
+	state := f.threads[c.Thread]
+	state.used = state.used || c.Used
+	return f.with(c.Thread, state, true)
+}
+
 // observe merges a thread description into what is known. Used never goes back.
 func (f Follower) observe(t Thread) threadState {
 	active := t.Status.Type == statusActive
