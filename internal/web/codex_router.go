@@ -105,10 +105,14 @@ func (s *Server) codexOwns(name, thread string) bool {
 	return s.codex != nil && s.codex.Owns(name, thread)
 }
 
-// codexMessageID is a new message's id, which says who it came from: an agent,
-// or a person when from is empty.
-func codexMessageID(from string) string {
-	if from == "" {
+// codexMessageID is the id a message goes under: given, when its sender chose
+// one, else a new id that says who it is from: an agent, or a person when from
+// is empty.
+func codexMessageID(given, from string) string {
+	switch {
+	case given != "":
+		return given
+	case from == "":
 		return "web-" + session.NewID()
 	}
 	return "agent-" + session.NewID()

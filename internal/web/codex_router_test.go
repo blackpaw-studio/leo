@@ -215,6 +215,57 @@ func TestCodexMessageWithoutAppServerIsPastedAsBefore(t *testing.T) {
 	}
 }
 
+// Waking an agent and chatting with it are unchanged too: the router is there,
+// but the agent is not its.
+func TestCodexDeliveriesWithoutAppServerAreUnchanged(t *testing.T) {
+	type result struct {
+		status   int
+		captured [2]bool // chat to the live and to the dormant agent
+		pasted   string
+	}
+	var got [2]result
+	for i, router := range []*fakeCodexRouter{nil, {agent: "someone-else", attached: true}} {
+		var pasted []string
+		start := func() (*Server, *mockAgentService, *fakeTurnsDriver) {
+			s, svc, drv := newCodexServer(t, router)
+			s.injectPrompt = func(_ context.Context, session, body string) error {
+				pasted = append(pasted, session+"|"+body)
+				return nil
+			}
+			return s, svc, drv
+		}
+		s, svc, _ := start()
+		dormantUntilStarted(s, svc)
+		done := make(chan struct{})
+		s.afterWakeDelivery = func() { close(done) }
+		got[i].status, _ = postMessage(t, s, `{"text":"wake"}`)
+		<-done
+		for j, live := range []bool{true, false} {
+			s, svc, drv := start()
+			if !live {
+				dormantUntilStarted(s, svc)
+			}
+			var err error
+			if got[i].captured[j], err = (chatDeliverer{s}).Deliver(context.Background(), codexWorker, "chat", "chat-1", func() {}); err != nil {
+				t.Fatal(err)
+			}
+			for _, call := range drv.pasted() {
+				pasted = append(pasted, fmt.Sprintf("%+v", call))
+			}
+		}
+		if len(pasted) != 3 {
+			t.Errorf("pasted %q, want three pastes", pasted)
+		}
+		got[i].pasted = strings.Join(pasted, "\n")
+		if router != nil && len(router.sent()) != 0 {
+			t.Errorf("the router was given %+v", router.sent())
+		}
+	}
+	if got[0] != got[1] {
+		t.Errorf("with a router %+v, without %+v", got[1], got[0])
+	}
+}
+
 // A sender that has gone may send again: nothing is typed behind its back.
 func TestCodexMessageIsNotPastedOnceTheSenderHasGone(t *testing.T) {
 	router := &fakeCodexRouter{agent: codexWorker, result: errTestNotSent}
