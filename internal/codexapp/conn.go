@@ -112,7 +112,7 @@ func (c *Conn) initialize(ctx context.Context) error {
 		return err
 	}
 	c.version = versionFromUserAgent(res.UserAgent)
-	return c.write(request{Method: "initialized"})
+	return c.write(ctx, request{Method: "initialized"})
 }
 
 // ServerVersion is the codex version the server reported, such as "0.180.0",
@@ -157,8 +157,8 @@ func (c *Conn) Close() error {
 // was written. Any other error leaves it unknown whether the server acted.
 // Cancelling ctx stops the wait and leaves the connection open.
 func (c *Conn) Call(ctx context.Context, method string, params, out any) error {
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("codexapp: %s: %w: %w", method, ErrNotSent, err)
+	if ctx.Err() != nil {
+		return fmt.Errorf("codexapp: %s: %w: %w", method, ErrNotSent, context.Cause(ctx))
 	}
 	if params == nil {
 		params = struct{}{}
@@ -170,21 +170,29 @@ func (c *Conn) Call(ctx context.Context, method string, params, out any) error {
 	defer c.unregister(id)
 	ctx, cancel := context.WithTimeout(ctx, c.limits.rpcTimeout)
 	defer cancel()
-	if err := c.write(request{ID: &id, Method: method, Params: params}); err != nil {
+	if err := c.write(ctx, request{ID: &id, Method: method, Params: params}); err != nil {
 		return fmt.Errorf("codexapp: %s: %w", method, err)
 	}
+	return c.await(ctx, method, reply, out)
+}
+
+// await waits for the reply to one written call. One that has arrived wins
+// over ctx or the connection ending at the same time: it is what happened.
+func (c *Conn) await(ctx context.Context, method string, reply <-chan frame, out any) error {
+	var ended error
 	select {
 	case f := <-reply:
 		return decodeReply(method, f, out)
 	case <-ctx.Done():
-		return fmt.Errorf("codexapp: %s: waiting for reply: %w", method, ctx.Err())
+		ended = fmt.Errorf("waiting for reply: %w", context.Cause(ctx))
 	case <-c.Done():
-		select {
-		case f := <-reply: // it arrived just before the connection ended
-			return decodeReply(method, f, out)
-		default:
-			return fmt.Errorf("codexapp: %s: %w", method, c.Err())
-		}
+		ended = c.Err()
+	}
+	select {
+	case f := <-reply:
+		return decodeReply(method, f, out)
+	default:
+		return fmt.Errorf("codexapp: %s: %w", method, ended)
 	}
 }
 
@@ -201,15 +209,20 @@ func decodeReply(method string, f frame, out any) error {
 	return nil
 }
 
-// write sends one frame. It deliberately does not take the caller's context:
-// cancelling a websocket write tears the connection down.
-func (c *Conn) write(req request) error {
+// write sends one frame. The caller's deadline bounds it, but cancelling the
+// caller does not: cancelling a websocket write tears the connection down.
+func (c *Conn) write(caller context.Context, req request) error {
 	data, err := json.Marshal(req)
 	if err != nil {
 		return fmt.Errorf("%w: encode: %w", ErrNotSent, err)
 	}
 	ctx, cancel := context.WithTimeout(c.ctx, c.limits.rpcTimeout)
 	defer cancel()
+	defer context.AfterFunc(caller, func() {
+		if errors.Is(context.Cause(caller), context.DeadlineExceeded) {
+			cancel()
+		}
+	})()
 	if err := c.ws.Write(ctx, websocket.MessageText, data); err != nil {
 		c.fail(fmt.Errorf("write: %w", err))
 		return fmt.Errorf("write: %w: %w", ErrClosed, err)

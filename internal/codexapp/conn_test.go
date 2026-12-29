@@ -272,6 +272,25 @@ func TestCancellingAWaitingCallLeavesTheConnectionUsable(t *testing.T) {
 	}
 }
 
+func TestAReplyThatArrivedBeatsCancellation(t *testing.T) {
+	conn, peer := dialFake(t, apptest.New(t))
+	ctx, cancel := context.WithCancel(testContext(t))
+	defer cancel()
+	handled := make(chan struct{})
+	conn.OnNotify(func(string, json.RawMessage) { close(handled) })
+	for range 50 { // the choice between two ready channels is random
+		reply := make(chan frame, 1)
+		reply <- frame{Result: json.RawMessage(`{"value":"here"}`)}
+		var res echo
+		cancel()
+		if err := conn.await(ctx, "x", reply, &res); err != nil || res.Value != "here" {
+			t.Fatalf("await = %+v, %v", res, err)
+		}
+	}
+	peer.Notify("done", nil)
+	await(t, handled, "the connection to stay usable")
+}
+
 func TestDialFailsWhenNothingListens(t *testing.T) {
 	_, err := Dial(testContext(t), apptest.SocketDir(t)+"/none.sock")
 	if err == nil {

@@ -76,10 +76,11 @@ func (s *Session) probe() probeResult {
 		s.deps.Logf("codexapp: launch %s runs codex directly: %s", s.launch.ID, status.Reason)
 		return probeDirect
 	}
-	// Without a status, only an adopted launch says anything by its lock: a
-	// new one may simply not have taken it yet, and probing would get in the
-	// way.
-	if status.Mode != ModeAppServer && !s.deps.Adopted {
+	s.locked = s.locked || status.Mode == ModeAppServer
+	// Without a status, the lock says something only once the wrapper is known
+	// to have taken it (adopted, or seen before a reaper removed the file): a
+	// new one may simply not have yet, and probing would get in the way.
+	if !s.locked && !s.deps.Adopted {
 		return probeWaiting
 	}
 	held, err := s.launch.lockHeld()

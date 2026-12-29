@@ -27,37 +27,56 @@ const (
 // It waits, within ctx, for the session to settle. It returns nil once the
 // message is accepted (or found after a dropped connection), an error wrapping
 // ErrNotSent when it certainly did not arrive, and one wrapping
-// ErrDeliveryUnknown otherwise. Once the write has started, ctx is ignored and
-// the send is bounded by its own timeouts.
+// ErrDeliveryUnknown otherwise.
+//
+// A thread with history can be refused while the TUI is still loading it, so
+// an error reply for one is retried once this connection has resumed it,
+// within ctx. Once the first write has started, ctx otherwise has no effect.
+//
+// Worst case, Send returns 15 s after the session has settled: 10 s for the
+// writes and the wait between them, then 5 s to look for the message. With
+// ctx's deadline on top, that is all it takes.
 func (s *Session) Send(ctx context.Context, id, text string) error {
-	lk, thread, err := s.sendTarget(ctx, id)
+	lk, target, err := s.sendTarget(ctx, id)
 	if err != nil {
 		return fmt.Errorf("codexapp: send %s: %w", id, err)
 	}
 	s.mu.Lock()
-	s.sent = s.sent.with(id, thread)
+	s.sent = s.sent.with(id, target.Thread)
 	s.mu.Unlock()
 
-	writeCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	// Only Close cuts a send short.
+	base, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	defer context.AfterFunc(s.ctx, cancel)()
-	err = lk.conn.Call(writeCtx, "turn/start", map[string]any{
-		"threadId":            thread,
-		"clientUserMessageId": id,
-		"input":               []any{map[string]any{"type": "text", "text": text, "text_elements": []any{}}},
-	}, nil)
+	writeCtx, stopWrites := s.within(base, sendTimeout)
+	defer stopWrites()
+	loadCtx, stopLoading := s.within(writeCtx, resumeWait)
+	defer stopLoading()
+
+	start := func() error {
+		return lk.conn.Call(writeCtx, "turn/start", map[string]any{
+			"threadId":            target.Thread,
+			"clientUserMessageId": id,
+			"input":               []any{map[string]any{"type": "text", "text": text, "text_elements": []any{}}},
+		}, nil)
+	}
+	err = start()
 	var refused *RPCError
+	if errors.As(err, &refused) && target.Used && s.waitLoaded(ctx, loadCtx, lk, target.Thread) {
+		err = start() // the server said no the first time: this cannot duplicate
+	}
 	switch {
 	case err == nil:
-		s.want(lk, thread)
+		s.want(lk, target.Thread)
 		return nil
 	case errors.Is(err, ErrNotSent):
 		return err
 	case errors.As(err, &refused):
 		return fmt.Errorf("%w: %w", ErrNotSent, err)
 	}
-	s.want(lk, thread) // it may still turn up
-	found, lookupErr := s.locate(writeCtx, id)
+	s.want(lk, target.Thread) // it may still turn up
+	found, lookupErr := s.locate(base, id)
 	if found {
 		return nil
 	}
@@ -66,31 +85,56 @@ func (s *Session) Send(ctx context.Context, id, text string) error {
 	return fmt.Errorf("%w: %w (lookup: %v)", ErrDeliveryUnknown, err, lookupErr)
 }
 
+// waitLoaded waits for this connection's thread/resume of thread to succeed,
+// which shows codex has it loaded. It gives up when either context ends, or
+// the subscription or the connection does.
+func (s *Session) waitLoaded(caller, limit context.Context, lk *link, thread string) bool {
+	ctx, cancel := context.WithCancel(limit)
+	defer cancel()
+	defer context.AfterFunc(caller, cancel)()
+	s.subscribe(lk, thread)
+	for {
+		done, pending, settled := lk.subscription(thread)
+		if !pending {
+			return done && ctx.Err() == nil && caller.Err() == nil
+		}
+		select {
+		case <-settled:
+		case <-ctx.Done():
+			return false
+		case <-lk.conn.Done():
+			return false
+		case <-lk.ctx.Done():
+			return false
+		}
+	}
+}
+
 // sendTarget is the connection and thread to send to. Every error from it
 // wraps ErrNotSent.
-func (s *Session) sendTarget(ctx context.Context, id string) (*link, string, error) {
+func (s *Session) sendTarget(ctx context.Context, id string) (*link, Current, error) {
 	if id == "" {
-		return nil, "", fmt.Errorf("%w: a message needs an id", ErrNotSent)
+		return nil, Current{}, fmt.Errorf("%w: a message needs an id", ErrNotSent)
 	}
 	mode, err := s.Settled(ctx)
 	if err != nil {
-		return nil, "", fmt.Errorf("%w: %w", ErrNotSent, err)
+		return nil, Current{}, fmt.Errorf("%w: %w", ErrNotSent, err)
 	}
 	if mode == ModeDirect {
-		return nil, "", fmt.Errorf("%w: the agent runs without an app-server", ErrNotSent)
+		return nil, Current{}, fmt.Errorf("%w: the agent runs without an app-server", ErrNotSent)
 	}
 	lk := s.currentLink()
 	if lk == nil || lk.conn.Err() != nil {
-		return nil, "", fmt.Errorf("%w: not connected", ErrNotSent)
+		return nil, Current{}, fmt.Errorf("%w: not connected", ErrNotSent)
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, "", fmt.Errorf("%w: %w", ErrNotSent, err)
+		return nil, Current{}, fmt.Errorf("%w: %w", ErrNotSent, err)
 	}
-	thread := lk.tracker.Current().Thread
-	if thread == "" {
-		return nil, "", fmt.Errorf("%w: no thread to send to", ErrNotSent)
+	target := lk.tracker.Current()
+	if target.Thread == "" {
+		return nil, Current{}, fmt.Errorf("%w: no thread to send to", ErrNotSent)
 	}
-	return lk, thread, nil
+	return lk, target, nil
 }
 
 // sentMessages remembers which thread each message went to, newest last.
