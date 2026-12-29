@@ -61,50 +61,56 @@ func (asked codexPolicy) differs(got codexPolicy) string {
 	return strings.Join(out, " and ")
 }
 
-// policyCheck compares run's settings with asked: the server's own as soon as
-// it is up, then those of the first thread to have a turn, which the TUI may
-// have started with settings of its own. A difference is logged and reported
-// to the OnWarning handler. nil means there is nothing to compare.
+// policyCheck compares run's settings with asked: once as soon as the session
+// is up, and once after the first turn that starts in this launch. The first
+// can be too early: a new thread cannot be read before it has a turn, and one
+// being resumed shows the server's own settings until the TUI has loaded it.
+// The first difference is logged and reported to the OnWarning handler. nil
+// means there is nothing to compare.
 func (s *Supervisor) policyCheck(id *procIdentity, run *codexRun, workspace string, asked codexPolicy) func(context.Context) {
 	if asked == (codexPolicy{}) {
 		return nil
 	}
 	return func(ctx context.Context) {
 		defer close(run.checked)
-		diff, err := s.comparePolicy(ctx, run, workspace, asked)
-		switch {
-		case diff != "":
-			s.warnCodex(id.Name(), fmt.Sprintf("Codex is not using the permissions Leo asked for: %s. Stop the agent if that is not intended; its codex version or config.toml may be overriding harness_options.", diff))
-		case err != nil && ctx.Err() == nil:
-			fmt.Fprintf(os.Stderr, "[%s] warning: could not check the permissions codex is using: %v\n", id.Name(), err)
+		mode, err := run.session.Settled(ctx)
+		if err != nil || mode != codexapp.ModeAppServer {
+			return
+		}
+		firstRead, turnStarted := s.readThreadPolicy, run.tookTurn
+		if !run.session.Current().Used {
+			firstRead = func(ctx context.Context, run *codexRun) (codexPolicy, error) {
+				return readConfigPolicy(ctx, run.launch.Socket(), workspace)
+			}
+			turnStarted = run.used // sooner than reading the turn itself
+		}
+		if s.reportPolicy(ctx, id, run, asked, firstRead) {
+			return
+		}
+		select {
+		case <-turnStarted:
+			s.reportPolicy(ctx, id, run, asked, s.readThreadPolicy)
+		case <-ctx.Done():
 		}
 	}
 }
 
-func (s *Supervisor) comparePolicy(ctx context.Context, run *codexRun, workspace string, asked codexPolicy) (string, error) {
-	mode, err := run.session.Settled(ctx)
-	if err != nil || mode != codexapp.ModeAppServer {
-		return "", err
-	}
-	if !run.session.Current().Used {
-		got, err := readConfigPolicy(ctx, run.launch.Socket(), workspace)
-		if err != nil {
-			return "", err
-		}
-		if diff := asked.differs(got); diff != "" {
-			return diff, nil
-		}
-	}
-	select {
-	case <-run.used:
-	case <-ctx.Done():
-		return "", ctx.Err()
-	}
-	got, err := s.readThreadPolicy(ctx, run.launch.Socket(), run.session.Current().Thread)
+// reportPolicy warns when what read finds differs from asked, and says whether
+// it did.
+func (s *Supervisor) reportPolicy(ctx context.Context, id *procIdentity, run *codexRun, asked codexPolicy, read func(context.Context, *codexRun) (codexPolicy, error)) bool {
+	got, err := read(ctx, run)
 	if err != nil {
-		return "", err
+		if ctx.Err() == nil {
+			fmt.Fprintf(os.Stderr, "[%s] warning: could not check the permissions codex is using: %v\n", id.Name(), err)
+		}
+		return false
 	}
-	return asked.differs(got), nil
+	diff := asked.differs(got)
+	if diff == "" {
+		return false
+	}
+	s.warnCodex(id.Name(), fmt.Sprintf("Codex is not using the permissions Leo asked for: %s. Stop the agent if that is not intended; its codex version or config.toml may be overriding harness_options.", diff))
+	return true
 }
 
 func readConfigPolicy(ctx context.Context, socket, workspace string) (codexPolicy, error) {
@@ -125,8 +131,9 @@ func readConfigPolicy(ctx context.Context, socket, workspace string) (codexPolic
 	return codexPolicy{approval: approvalName(res.Config.Approval), sandbox: sandboxName(res.Config.Sandbox)}, nil
 }
 
-func (s *Supervisor) readThreadPolicy(ctx context.Context, socket, thread string) (codexPolicy, error) {
-	conn, err := codexapp.Dial(ctx, socket)
+// readThreadPolicy reads the settings of the thread on screen.
+func (s *Supervisor) readThreadPolicy(ctx context.Context, run *codexRun) (codexPolicy, error) {
+	conn, err := codexapp.Dial(ctx, run.launch.Socket())
 	if err != nil {
 		return codexPolicy{}, err
 	}
@@ -141,6 +148,7 @@ func (s *Supervisor) readThreadPolicy(ctx context.Context, socket, thread string
 	if after == nil {
 		after = time.After
 	}
+	thread := run.session.Current().Thread
 	for range policyAttempts {
 		err = conn.Call(ctx, "thread/resume", map[string]any{"threadId": thread, "excludeTurns": true}, &res)
 		var refused *codexapp.RPCError

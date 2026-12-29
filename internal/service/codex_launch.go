@@ -151,8 +151,13 @@ func (s *Supervisor) adoptCodexLaunch(tmuxPath, session string, id *procIdentity
 
 func (s *Supervisor) newCodexRun(id *procIdentity, launch codexapp.Launch, adopted bool) *codexRun {
 	ctx, cancel := context.WithCancel(context.Background())
-	run := &codexRun{launch: launch, ctx: ctx, cancel: cancel, used: make(chan struct{}), checked: make(chan struct{})}
+	run := &codexRun{
+		launch: launch, ctx: ctx, cancel: cancel,
+		used: make(chan struct{}), tookTurn: make(chan struct{}), checked: make(chan struct{}),
+	}
 	sawUse := sync.OnceFunc(func() { close(run.used) })
+	sawTurn := sync.OnceFunc(func() { close(run.tookTurn) })
+	started := time.Now().Unix()
 	seen := func(c codexapp.Current) {
 		s.storeCodexThread(id, c)
 		if c.Used {
@@ -167,6 +172,9 @@ func (s *Supervisor) newCodexRun(id *procIdentity, launch codexapp.Launch, adopt
 		// being written or renamed; every finished turn tries again.
 		OnTurns: func(turns codexapp.ThreadTurns) {
 			seen(run.session.Current())
+			if slices.ContainsFunc(turns.Turns, func(t codexapp.Turn) bool { return t.StartedAt > started }) {
+				sawTurn()
+			}
 			s.reportCodexTurns(id, turns)
 		},
 		Logf: func(format string, args ...any) {
