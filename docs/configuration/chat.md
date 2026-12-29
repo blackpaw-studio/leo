@@ -55,8 +55,10 @@ then set `chat.whisper_model`. No restart is needed.
 
 A message you send is stored `pending`, transcribed if it is a voice note,
 then delivered as a user turn, stopping at the first route that works: the
-claude mod bridge, the agent's peer inbox, or a tmux paste. A stopped agent
-is started first, with a "Starting…" note in the thread. The agent sees:
+claude mod bridge, the agent's peer inbox, or a tmux paste. A codex agent in
+[app-server mode](harnesses.md#app-server-mode) gets it over its app-server
+socket, with the paste as fallback. A stopped agent is started first, with a
+"Starting…" note in the thread. The agent sees:
 
 ```
 [Leo Chat] <text or transcript>
@@ -71,8 +73,19 @@ instead, followed by an `Answer: {…}` line once the ask is answered (see
 On success the message is `delivered`; on failure it is `failed`, with a
 system note saying why. A message still `pending` when the daemon restarts
 is `delivered` if it waits in the agent's bridge outbox, which delivers it
-after the restart. Otherwise it is marked `failed` with a note to send it
-again, never replayed twice.
+after the restart. For a codex agent in app-server mode, leo looks for it in the
+conversation: it is `delivered` if it is there and unconfirmed (below) if not.
+Otherwise it is marked `failed` with a note to send it again, never replayed
+twice.
+
+**Unconfirmed deliveries.** If the connection to a codex app-server drops while
+a message is being sent, leo looks for the message in the conversation. When
+that does not settle it, the message is marked `failed` with the note "Delivery
+unconfirmed: the message may have arrived. Check before sending it again." Leo
+does not retry it. If it did arrive, the reply is still captured. Outside Leo
+Chat, the same case makes `leo_send_message` fail with "may have arrived; do not
+re-send without checking", and the message endpoints answer `504` with code
+`delivery_unknown`.
 
 **Replies.** For Claude agents the daemon captures the reply: on the agent's
 `Stop` hook it finds the delivered `[Leo Chat]` prompt in the transcript and
@@ -80,7 +93,12 @@ posts that turn's last assistant message. It posts nothing when the agent
 called `leo_chat_post` during that turn, when another prompt (a message, a task,
 a task-notification) took over the turn, or when the reply is empty. A prompt
 not yet in the transcript, for example one queued behind a running turn,
-waits up to 30 minutes. Codex and opencode agents reply with `leo_chat_post`.
+waits up to 30 minutes.
+
+For codex agents in [app-server mode](harnesses.md#app-server-mode) the daemon
+captures replies by the same rules, reading finished turns from the app-server
+instead of a hook. Other codex agents, and opencode agents, reply with
+`leo_chat_post`.
 
 ## Agent tools
 
