@@ -17,6 +17,9 @@ type codexUsageLister struct {
 	list    func() []agent.Record
 	states  func() map[string]ProcessStateInfo
 	resolve func(name string) (harnessName string, h harness.SessionHandle, ok bool)
+	// attached reports whether the agent runs behind an app-server leo
+	// follows, which names its thread.
+	attached func(name string) bool
 }
 
 // CodexAgents implements observe.CodexAgentLister.
@@ -39,6 +42,7 @@ func (l codexUsageLister) CodexAgents() []observe.CodexAgent {
 			continue
 		}
 		a := observe.CodexAgent{Name: rec.Name, Home: codex.CodexHome(h.Env), Workspace: h.Workspace, StartedAt: startedAt}
+		a.IDTracked = l.attached(rec.Name)
 		if h.IDs != nil {
 			a.SessionID = h.IDs.Get()
 		}
@@ -57,7 +61,7 @@ func (s *Server) startCodexUsagePoller(ctx context.Context) <-chan struct{} {
 		close(done)
 		return done
 	}
-	lister := codexUsageLister{list: s.agentSvc.List, states: s.processStates, resolve: s.agentSvc.ResolveHandle}
+	lister := codexUsageLister{list: s.agentSvc.List, states: s.processStates, resolve: s.agentSvc.ResolveHandle, attached: s.codexAttached}
 	poller := observe.NewCodexPoller(lister, observe.CodexLocators{ByID: codex.RolloutPath, Latest: codex.LatestRolloutFor}, sink, observe.CodexPollerOptions{})
 	go func() {
 		defer close(done)

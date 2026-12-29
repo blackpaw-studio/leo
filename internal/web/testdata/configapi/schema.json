@@ -272,6 +272,19 @@
               "restart": "none",
               "type": "enum",
               "warning": ""
+            },
+            {
+              "advanced": false,
+              "constraints": {},
+              "default": null,
+              "group": "Harness options",
+              "help": "deliver messages to supervised agents over codex's app-server socket instead of pasting into the TUI (experimental, needs codex 0.180.0 or newer, applies at the next restart). approve-for-me then stays in force after /new and /clear",
+              "key": "app_server",
+              "label": "App server",
+              "nullable": true,
+              "restart": "none",
+              "type": "bool",
+              "warning": ""
             }
           ]
         },

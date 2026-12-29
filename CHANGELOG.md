@@ -17,6 +17,18 @@ All notable user-visible changes to Leo are documented here.
 
 ### Added
 
+- **Codex agents can take messages over codex's app-server socket.** Set
+  `harness_options.app_server: true` on a codex scope (default off, needs codex
+  0.180.0 or newer, applies at the agent's next restart). Drafts in the composer
+  are left alone, a message sent mid-turn joins the turn, and Leo Chat captures
+  replies. Codex marks the app-server as experimental; when it cannot be used,
+  the agent runs as before and the daemon log says why. A message that may have
+  arrived is reported as unconfirmed (`504 delivery_unknown` over HTTP) instead of
+  being pasted again. With `permission_mode: approve-for-me`, the preset stays in
+  force after `/new` and `/clear`; without `app_server`, a new conversation takes
+  any defaults set in `~/.codex/config.toml`. See
+  [App-server mode](docs/configuration/harnesses.md#app-server-mode).
+
 - **Approve an auto-mode-denied action from Leo Chat.** When Claude Code's
   classifier denies a supervised agent's tool call, a card shows the exact
   call (tool, whole input, the classifier's reason) with Approve / Deny.

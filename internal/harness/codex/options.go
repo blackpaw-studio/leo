@@ -10,7 +10,7 @@ import (
 )
 
 // harness_options keys accepted by the codex adapter.
-var optionKeys = []string{"permission_mode"}
+var optionKeys = []string{"permission_mode", "app_server"}
 
 // permissionModeApproveForMe routes escalations through codex's automatic
 // approval reviewer instead of a human. It is a self-contained preset —
@@ -30,7 +30,10 @@ const validPermissionModesHelp = "use read-only, workspace-write, danger-full-ac
 // by the task runner when leo's MCP server is wired in.
 type Options struct {
 	PermissionMode string // "" = codex default (read-only, approval policy never)
-	LeoMCP         *LeoMCPBridge
+	// AppServer runs a supervised agent behind its own `codex app-server`, so
+	// leo can deliver messages over its socket instead of pasting.
+	AppServer bool
+	LeoMCP    *LeoMCPBridge
 }
 
 // LeoMCPBridge describes the per-invocation `-c mcp_servers.leo.*` config
@@ -123,6 +126,8 @@ func (Codex) DecodeOptions(raw map[string]any) (any, error) {
 					o.PermissionMode = s
 				}
 			}
+		case "app_server":
+			o.AppServer, err = boolOption(key, val)
 		case "sandbox":
 			err = fmt.Errorf("option %q is not supported: renamed to %q (%s)", key, "permission_mode", validPermissionModesHelp)
 		case "approval":
@@ -148,7 +153,20 @@ func (Codex) OptionsSchema() []harness.OptionField {
 			Help: "codex permission preset (default read-only). approve-for-me runs " +
 				"workspace-write and routes escalations through codex's automatic " +
 				"approval reviewer instead of blocking on a human"},
+		{Key: "app_server", Label: "App server", Type: harness.OptionBool,
+			Help: "deliver messages to supervised agents over codex's app-server " +
+				"socket instead of pasting into the TUI (experimental, needs codex " +
+				MinAppServerVersion + " or newer, applies at the next restart). " +
+				"approve-for-me then stays in force after /new and /clear"},
 	}
+}
+
+func boolOption(key string, val any) (bool, error) {
+	b, ok := val.(bool)
+	if !ok {
+		return false, fmt.Errorf("option %q must be a boolean, got %T", key, val)
+	}
+	return b, nil
 }
 
 func stringOption(key string, val any) (string, error) {

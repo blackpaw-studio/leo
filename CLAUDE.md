@@ -36,6 +36,8 @@ internal/cli/             → Cobra command definitions (root.go wires all subco
 internal/config/          → Config types + YAML loading/saving (leo.yaml)
 internal/daemon/          → Daemon IPC server (Unix socket HTTP) + client for CLI passthrough
 internal/harness/         → Coding-agent adapter registry + claude, codex, opencode adapters. All three run every leo primitive (scheduled tasks, ephemeral agents, persistent tasks) — see docs/configuration/harnesses.md
+internal/codexapp/        → Client for one codex agent's app-server: launch files, session and thread tracking, sending, turn reading (docs/configuration/harnesses.md#app-server-mode)
+internal/codexhost/       → `leo codex-host` (hidden): the pane wrapper that runs `codex app-server` with the TUI attached, or plain codex when it can't
 internal/agent/           → Ephemeral agent lifecycle (Manager): template resolution, workspace setup, supervisor + agentstore persistence. Shared by CLI, web, and HTTP callers.
 internal/web/             → Web UI (htmx + Go html/template, embedded via embed.FS) + the JSON config API (`ConfigService`, shared with the daemon socket; docs/configuration/config-api.md)
 internal/service/         → Daemon lifecycle + agent supervisor (tmux management, launchd/systemd)

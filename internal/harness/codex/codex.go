@@ -62,9 +62,22 @@ func (Codex) Driver() harness.SessionDriver {
 	})
 }
 
-// Env: codex needs no adapter-injected env. Auth (CODEX_API_KEY or ambient
-// login state) is the caller's/user's concern.
-func (Codex) Env(harness.LaunchSpec) (map[string]string, error) { return nil, nil }
+// AppServerEnv marks a launch that runs behind its own codex app-server. It
+// travels as env, not argv, so Args is the same in both modes while the agent
+// record and StaleAgents still see the setting. It is leo's alone: a value
+// left in a stored env must not outlive the option.
+const AppServerEnv = "LEO_CODEX_APP_SERVER"
+
+// Env is nil unless a supervised agent has app_server on; dispatches and
+// headless runs ignore the option. Auth (CODEX_API_KEY or ambient login state)
+// is the caller's/user's concern.
+func (Codex) Env(spec harness.LaunchSpec) (map[string]string, error) {
+	opts, _ := spec.Options.(Options)
+	if !opts.AppServer || spec.Kind != harness.KindAgent || spec.Dispatched {
+		return nil, nil
+	}
+	return map[string]string{AppServerEnv: "1"}, nil
+}
 
 // SessionArgs renders the resume subcommand tokens. Args() places them
 // between the flags and the positional prompt; codex has no flag-style

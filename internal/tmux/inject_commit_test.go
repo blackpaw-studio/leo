@@ -146,8 +146,8 @@ func TestInjectPromptPastesNothingForACallEndedBeforeThePaste(t *testing.T) {
 
 	err := injectPrompt(ctx, "tmux", "leo-agent-foo", body, 1, time.Millisecond)
 
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("injectPrompt = %v, want context.Canceled", err)
+	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrMayHavePasted) {
+		t.Fatalf("injectPrompt = %v, want context.Canceled and nothing pasted", err)
 	}
 	for _, sub := range []string{"load-buffer", "paste-buffer"} {
 		if n := rig.liveCount(sub, ""); n != 0 {
@@ -187,10 +187,37 @@ func TestInjectPromptBoundsASubmitAgainstAWedgedTmux(t *testing.T) {
 	start := time.Now()
 	err := injectPrompt(ctx, "tmux", "leo-agent-foo", "ok", 1, time.Millisecond)
 
-	if err == nil {
-		t.Fatal("injectPrompt = nil for a paste that never returned")
+	if !errors.Is(err, ErrMayHavePasted) {
+		t.Fatalf("injectPrompt = %v for a paste that never returned, want ErrMayHavePasted", err)
 	}
 	if took := time.Since(start); took > 10*time.Second {
 		t.Fatalf("injectPrompt took %v against a wedged tmux, want it bounded by submitCommitTimeout", took)
+	}
+}
+
+// TestInjectPromptMarksAFailedSubmit proves a body left in the composer by a
+// failed Enter is told apart from one never pasted, in the same words as ever.
+func TestInjectPromptMarksAFailedSubmit(t *testing.T) {
+	rig := &commitRig{
+		captures: []string{paneWithInput(inputProbe)},
+		cancelAt: func(string, int) bool { return false },
+	}
+	rig.install(t)
+	installed := execCommand
+	execCommand = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		cmd := installed(ctx, name, args...)
+		if args[len(args)-1] == "Enter" {
+			return exec.CommandContext(ctx, "false")
+		}
+		return cmd
+	}
+
+	err := injectPrompt(context.Background(), "tmux", "leo-agent-foo", "ok", 1, time.Millisecond)
+
+	if !errors.Is(err, ErrMayHavePasted) {
+		t.Fatalf("injectPrompt = %v, want ErrMayHavePasted", err)
+	}
+	if want := "tmux send-keys [Enter]: exit status 1: "; err.Error() != want {
+		t.Fatalf("error = %q, want %q", err, want)
 	}
 }

@@ -26,6 +26,7 @@ import (
 	"github.com/blackpaw-studio/leo/internal/git"
 	"github.com/blackpaw-studio/leo/internal/harness"
 	claudeharness "github.com/blackpaw-studio/leo/internal/harness/claude"
+	codexharness "github.com/blackpaw-studio/leo/internal/harness/codex"
 	"github.com/blackpaw-studio/leo/internal/leomcp"
 	"github.com/blackpaw-studio/leo/internal/observe"
 	"github.com/blackpaw-studio/leo/internal/secretenv"
@@ -450,6 +451,13 @@ func resolveLayers(tmpl config.TemplateConfig, x config.Expander, layers ...conf
 	return applyPermissions(env, tmpl), refsOf(merged), nil
 }
 
+// withoutLaunchMode is a legacy record's stored env minus the launch mode the
+// harness sets from its options. An absent key is how a mode is turned off, so
+// a stored one must not be carried forward.
+func withoutLaunchMode(env map[string]string) map[string]string {
+	return pruneEnv(env, map[string]string{codexharness.AppServerEnv: ""})
+}
+
 // refsOf is the reference behind each of a layer's secret keys; nil when it
 // has none.
 func refsOf(l config.EnvLayer) map[string]secretenv.Ref {
@@ -508,7 +516,7 @@ func templateEnvScope(template string) string {
 // resolves it at each launch or fails like any spawn.
 func inheritedFromSource(src agentstore.Record) config.EnvLayer {
 	if !src.EnvLayered {
-		return config.MergeLayers(config.EnvLayer{Values: src.Env}, config.EnvLayer{Secrets: storedRefs(src.EnvSecrets)})
+		return config.MergeLayers(config.EnvLayer{Values: withoutLaunchMode(src.Env)}, config.EnvLayer{Secrets: storedRefs(src.EnvSecrets)})
 	}
 	return config.MergeLayers(storedInherited(src), config.ValuesLayer(src.SpawnEnv))
 }
@@ -1990,7 +1998,7 @@ func resolveTemplateWiring(cfg *config.Config, rec agentstore.Record, tmpl confi
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("agent %q: %w", rec.Name, err)
 		}
-		newEnv = applyPermissions(mergeEnv(owned, pruneEnv(rec.Env, owned)), tmpl)
+		newEnv = applyPermissions(mergeEnv(owned, pruneEnv(withoutLaunchMode(rec.Env), owned)), tmpl)
 		secrets = refsOf(ownedLayer)
 	}
 

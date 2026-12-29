@@ -16,7 +16,7 @@ Settings inherited by all tasks and templates unless overridden.
 | `model` | string | No | Default model, validated by the resolved harness (`claude` and `codex`: any non-whitespace string — the CLI resolves aliases like `sonnet`/`fable` and full IDs like `claude-fable-5` itself; `opencode`: must be `provider/model`). Defaults to `sonnet`. Does **not** cascade to a scope whose resolved `harness` differs from `defaults.harness` — see [Harnesses → Cross-harness model cascade](harnesses.md#cross-harness-model-cascade). |
 | `max_turns` | int | No | Default maximum agent turns per execution. Defaults to `15`. Ignored by `codex` and `opencode` (no per-turn cap upstream). |
 | `harness` | string | No | Adapter name for this scope and everything that cascades from it. One of `claude`, `codex`, `opencode`. Defaults to `claude`. All three run every leo primitive (tasks, ephemeral agents, persistent tasks) — see [Harnesses](harnesses.md). |
-| `harness_options` | map | No | Adapter-specific options, strictly validated by the resolved harness. For `claude`: `permission_mode`, `bypass_permissions`, `remote_control`, `agent`, `allowed_tools`, `disallowed_tools`, `append_system_prompt`. For `codex`: `permission_mode`. For `opencode`: `permission`. See [Harnesses](harnesses.md) for the full reference and merge rules. |
+| `harness_options` | map | No | Adapter-specific options, strictly validated by the resolved harness. For `claude`: `permission_mode`, `bypass_permissions`, `remote_control`, `agent`, `allowed_tools`, `disallowed_tools`, `append_system_prompt`. For `codex`: `permission_mode`, `app_server`. For `opencode`: `permission`. See [Harnesses](harnesses.md) for the full reference and merge rules. |
 | `environments` | list | No | Ordered [named environments](environments.md) applied to everything that does not set its own list. |
 | `idle_suspend_after` | string | No | Idle interval (Go duration, e.g. `24h`) after which an ephemeral agent is auto-stopped (dormant, auto-wakes on the next message). Empty/unset disables it. See [Idle-suspend](#idle-suspend). |
 | `turn_snapshots` | bool | No | Whether to record what each turn of a supervised agent changes in its git workspace, for diff, undo and redo. Unset means on. See [Turn snapshots](turn-snapshots.md). |
@@ -51,11 +51,12 @@ all rejected at config load and before every web-UI save. Full behavior
 | `disallowed_tools` | list of strings | Tool blacklist. |
 | `append_system_prompt` | string | Extra text appended to the system prompt. |
 
-**`codex`** (1 key):
+**`codex`** (2 keys):
 
 | Key | Type | Meaning |
 |---|---|---|
 | `permission_mode` | string | `read-only` (codex default), `workspace-write`, `danger-full-access`, or `approve-for-me` (workspace-write, with escalations routed to codex's automatic approval reviewer rather than a human). |
+| `app_server` | bool | Deliver messages to supervised agents over codex's app-server socket instead of pasting into the TUI. Default `false`. Experimental; needs codex 0.180.0 or newer and applies at the agent's next restart. With it on, `approve-for-me` stays in force after `/new` and `/clear`, unlike without it. See [App-server mode](harnesses.md#app-server-mode). |
 
 **`opencode`** (1 key):
 
@@ -299,7 +300,7 @@ tasks:
 | `prompt_file` | string | Yes | -- | Path to prompt file, relative to workspace. |
 | `model` | string | No | `defaults.model` | Model override, validated by the resolved harness. Does not fall back to `defaults.model` when this task's harness differs from `defaults.harness` — see [Cross-harness model cascade](harnesses.md#cross-harness-model-cascade). |
 | `harness` | string | No | `defaults.harness` | Adapter override for this task. `claude`, `codex`, and `opencode` all support one-shot and `runtime: persistent` tasks (persistent tasks deliver into agents, which all three harnesses support). See [Harnesses](harnesses.md). |
-| `harness_options` | map | No | merged with `defaults.harness_options` (same harness only) | Adapter-specific options — for `claude`: `permission_mode`, `bypass_permissions`, `allowed_tools`, `disallowed_tools`, `append_system_prompt`. `bypass_permissions` at task scope is honored (not defaults-only). For `codex`: `permission_mode`. For `opencode`: `permission`. See [Harnesses](harnesses.md). |
+| `harness_options` | map | No | merged with `defaults.harness_options` (same harness only) | Adapter-specific options — for `claude`: `permission_mode`, `bypass_permissions`, `allowed_tools`, `disallowed_tools`, `append_system_prompt`. `bypass_permissions` at task scope is honored (not defaults-only). For `codex`: `permission_mode`, `app_server`. For `opencode`: `permission`. See [Harnesses](harnesses.md). |
 | `max_turns` | int | No | `defaults.max_turns` | Max turns override. Ignored by `codex`/`opencode`. |
 | `environments` | list | No | `defaults.environments` | Ordered [named environments](environments.md) for this task's run (or implicit persistent agent). Not allowed on a persistent task that names a `template:`. |
 | `timeout` | string | No | `30m` | Max duration before kill (e.g., `30m`, `1h`). |

@@ -155,6 +155,9 @@ type Server struct {
 	// handed to the web server's consult runtime (see WithLeoMCP).
 	leoMCP       leomcp.Server
 	bridgeRouter *bridge.Router
+	// codexRouter reaches codex agents behind an app-server; handed to the web
+	// server.
+	codexRouter web.CodexRouter
 	// tmuxBin is the tmux binary the daemon resolved (see WithTmuxPath);
 	// empty falls back to a PATH lookup.
 	tmuxBin string
@@ -275,6 +278,12 @@ func WithTmuxPath(path string) Option {
 // launches and the router from agent names to bridge keys.
 func WithBridgeLaunches(launcher *bridgemod.Launcher, router *bridge.Router) Option {
 	return func(s *Server) { s.bridgeLauncher, s.bridgeRouter = launcher, router }
+}
+
+// WithCodexRouter hands the web server the router to codex agents that run
+// behind an app-server.
+func WithCodexRouter(router web.CodexRouter) Option {
+	return func(s *Server) { s.codexRouter = router }
 }
 
 // SetObservability wires the observability event bus, run log, activity
@@ -671,6 +680,9 @@ func (s *Server) StartWeb(cfg *config.Config, agentSvc web.AgentService) error {
 	observeOpts = append(observeOpts, web.WithTurnObserver(s.observeAgentTurn))
 	if s.clientTools != nil {
 		observeOpts = append(observeOpts, web.WithClientTools(s.clientTools))
+	}
+	if s.codexRouter != nil {
+		observeOpts = append(observeOpts, web.WithCodexRouter(s.codexRouter))
 	}
 	if h := s.moveJobs.Load(); h != nil {
 		observeOpts = append(observeOpts, web.WithMoveJobs(h.j))

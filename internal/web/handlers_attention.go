@@ -187,7 +187,9 @@ func (s *Server) handleAPIAgentHook(w http.ResponseWriter, r *http.Request) {
 	if ours {
 		s.autoCmds.Hook(req.Token, req.Payload)
 		s.feedHook(name, payload)
-		s.chatHook(name, req.Token, req.Payload)
+		if payload.HookEventName != "Stop" || !s.codexAttached(name) { // see followCodex
+			s.chatHook(name, req.Token, req.Payload)
+		}
 		if payload.HookEventName == "Stop" || payload.HookEventName == "StopFailure" {
 			s.briefs.TurnCompleted(name)
 		}
@@ -254,7 +256,9 @@ func logDroppedStop(known bool, name, sessionID string) {
 // and child harness processes
 // inherit the agent's env, so a payload naming a session other than the
 // agent's known one is some other process's turn. Either id missing (codex
-// discovers its id after the first turn) is accepted.
+// discovers its id after the first turn) is accepted. So is any thread of the
+// app-server a codex agent runs behind: a /new thread's id is stored only once
+// it has been used.
 func (s *Server) isAgentHookSession(name, token, sessionID string) bool {
 	if s.agentSvc == nil || s.attention == nil {
 		return false
@@ -267,7 +271,7 @@ func (s *Server) isAgentHookSession(name, token, sessionID string) bool {
 		return true
 	}
 	known := h.IDs.Get()
-	return known == "" || known == sessionID || s.sessionClaimedBy(name, token) == sessionID
+	return known == "" || known == sessionID || s.codexOwns(name, sessionID) || s.sessionClaimedBy(name, token) == sessionID
 }
 
 // claudeHarness is the harness whose hooks are per-launch: its settings carry

@@ -120,9 +120,10 @@ func (d Driver) diagnose(tmuxPath, session string, err error) error {
 }
 
 // maybeDiscover starts one background discovery loop when the harness needs
-// post-hoc id discovery and no id is stored yet. Deduped per tmux session.
+// post-hoc id discovery and no id is stored yet, unless the caller tracks the
+// id. Deduped per tmux session.
 func (d Driver) maybeDiscover(ctx context.Context, h harness.SessionHandle, since time.Time) {
-	if d.cfg.DiscoverIDFn == nil || h.IDs.Get() != "" {
+	if d.cfg.DiscoverIDFn == nil || h.SessionIDTracked || h.IDs.Get() != "" {
 		return
 	}
 	if _, loaded := discovering.LoadOrStore(h.TmuxSession, struct{}{}); loaded {

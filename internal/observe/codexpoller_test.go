@@ -274,6 +274,29 @@ func TestCodexPollerFallbackAttribution(t *testing.T) {
 		}
 	})
 
+	t.Run("an agent whose id is tracked is never given a rollout by workspace", func(t *testing.T) {
+		f := newCodexFixture(t)
+		f.latest["/ws"] = []string{f.rollout("other", tcCount(at1, 500, 500, 10000, ""))}
+		f.lister.agents = []CodexAgent{{Name: "alice", Home: "/h", Workspace: "/ws", StartedAt: started, IDTracked: true}}
+		if got := f.tick(); len(got) != 0 {
+			t.Fatalf("usage = %+v, want none before there is an id", got)
+		}
+		// Its launch was not attached at the last tick, so it was guessed for.
+		f.lister.agents[0].IDTracked = false
+		if _, ok := f.tick()["alice"]; !ok {
+			t.Fatal("no usage from the single match")
+		}
+		f.lister.agents[0].IDTracked = true
+		if got := f.tick(); len(got) != 0 {
+			t.Fatalf("usage = %+v, want the guess dropped", got)
+		}
+		f.byID["sid-a"] = f.rollout("a", tcCount(at1, 700, 700, 10000, ""))
+		f.lister.agents[0].SessionID = "sid-a"
+		if got := f.tick()["alice"]; got.Session.Tokens != 700 {
+			t.Fatalf("usage by id = %+v", got)
+		}
+	})
+
 	t.Run("a fallback pin is dropped once a second rollout matches", func(t *testing.T) {
 		f := newCodexFixture(t)
 		first := f.rollout("d1", tcCount(at1, 500, 500, 10000, ""))
