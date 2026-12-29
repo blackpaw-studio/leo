@@ -2,9 +2,13 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -48,11 +52,48 @@ func usesCodexAppServer(harnessName string, env map[string]string) bool {
 
 func codexStateDir(homePath string) string { return filepath.Join(homePath, "state", "codex") }
 
-// sweepCodexLaunches removes what launches that died while no daemon ran left
-// behind. Launches with a live wrapper are not touched.
-func (s *Supervisor) sweepCodexLaunches(ctx context.Context) {
-	if err := codexapp.Sweep(ctx, codexStateDir(s.homePath)); err != nil && ctx.Err() == nil {
-		fmt.Fprintf(os.Stderr, "removing dead codex launches: %v\n", err)
+// codexLaunches lists the launches that have files in the state directory.
+// Taken before this daemon starts any agent, it is what earlier ones left.
+func (s *Supervisor) codexLaunches() []codexapp.Launch {
+	dir := codexStateDir(s.homePath)
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintf(os.Stderr, "listing codex launches: %v\n", err)
+	}
+	var launches []codexapp.Launch
+	for _, entry := range entries {
+		id, _, _ := strings.Cut(entry.Name(), ".")
+		launch, err := codexapp.LaunchFromSocket(dir, filepath.Join(dir, id+".sock"))
+		if err != nil || slices.Contains(launches, launch) {
+			continue
+		}
+		// A lone lock file may belong to a wrapper that is about to take it.
+		if path := filepath.Join(dir, entry.Name()); path == launch.Socket() || path == launch.StatusPath() {
+			launches = append(launches, launch)
+		}
+	}
+	return launches
+}
+
+// sweepCodexLaunches removes those of launches whose wrapper is gone. It must
+// not be given one of this daemon's own: a direct launch holds no lock either,
+// and its session would never learn why it is direct.
+func (s *Supervisor) sweepCodexLaunches(ctx context.Context, launches []codexapp.Launch) {
+	for _, launch := range launches {
+		if ctx.Err() != nil {
+			return
+		}
+		lock, err := launch.Lock()
+		if errors.Is(err, codexapp.ErrLocked) {
+			continue
+		}
+		if err == nil {
+			_ = lock.Close() // nobody else takes a launch that has run
+			err = codexapp.Reap(ctx, launch)
+		}
+		if err != nil && ctx.Err() == nil {
+			fmt.Fprintf(os.Stderr, "removing a dead codex launch: %v\n", err)
+		}
 	}
 }
 

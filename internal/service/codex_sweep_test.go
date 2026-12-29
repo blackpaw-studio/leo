@@ -14,7 +14,17 @@ func TestCodexSweepRemovesOnlyDeadLaunches(t *testing.T) {
 	if err := dead.WriteStatus(usedThread("t-2")); err != nil {
 		t.Fatal(err)
 	}
-	f.sv.sweepCodexLaunches(testCtx(t))
+	earlier := f.sv.codexLaunches()
+	// Started since: a direct launch holds no lock, and its session has yet to
+	// read why.
+	fresh := f.newLaunch()
+	if err := fresh.WriteStatus(codexapp.Status{Mode: codexapp.ModeDirect, Reason: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	f.sv.sweepCodexLaunches(testCtx(t), earlier)
+	if status, err := fresh.ReadStatus(); err != nil || status.Mode != codexapp.ModeDirect {
+		t.Errorf("the launch started since reads %+v, %v", status, err)
+	}
 	if status, err := alive.ReadStatus(); err != nil || status.Thread != "t-1" {
 		t.Errorf("the surviving launch reads %+v, %v", status, err)
 	}

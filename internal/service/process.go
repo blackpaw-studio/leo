@@ -1081,6 +1081,9 @@ func defaultSupervisedExec(opts RunSupervisedOptions) error {
 	supervisor.homePath = homePath
 	supervisor.configPath = configPath
 	supervisor.reportCmd = reportCmdFor(executable)
+	// Before anything can start an agent, which the socket and the web UI can
+	// do ahead of the restore.
+	earlierCodexLaunches := supervisor.codexLaunches()
 
 	stepDone = timer.Step("observability")
 	// One presence store for the socket, the web server and the push
@@ -1263,7 +1266,7 @@ func defaultSupervisedExec(opts RunSupervisedOptions) error {
 	srv.StartRestartReconcile()
 	// Also off the startup path, and after the restore has adopted the
 	// launches that survived.
-	go supervisor.sweepCodexLaunches(ctx)
+	go supervisor.sweepCodexLaunches(ctx, earlierCodexLaunches)
 	// Failed and dropped restores publish nothing themselves; tell event
 	// followers how every agent they saw as "restoring" turned out. After
 	// MarkReady, so a snapshot taken once these events arrive already reports
