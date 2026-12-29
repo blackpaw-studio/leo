@@ -34,6 +34,7 @@ type fakeCodexRouter struct {
 	attached bool
 	owned    string // a thread the agent's app-server knows
 	result   error
+	results  []error // what each send comes to in turn, before result
 
 	mu       sync.Mutex
 	sends    []codexSend
@@ -54,6 +55,9 @@ func (r *fakeCodexRouter) Send(ctx context.Context, _, id, text string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sends = append(r.sends, codexSend{id: id, text: text, settle: time.Until(deadline)})
+	if n := len(r.sends); n <= len(r.results) {
+		return r.results[n-1]
+	}
 	return r.result
 }
 
@@ -81,6 +85,7 @@ const codexWorker = "codex-worker"
 var (
 	errTestNotSent = fmt.Errorf("%w: refused", codexapp.ErrNotSent)
 	errTestUnknown = fmt.Errorf("%w: dropped", codexapp.ErrDeliveryUnknown)
+	errTestDown    = fmt.Errorf("%w: %w", codexapp.ErrNotSent, agent.ErrAgentNotRunning)
 )
 
 // newCodexServer has one live codex agent, whose driver records pastes.
@@ -348,6 +353,49 @@ func TestCodexChatDelivery(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A paste retries a missing session for a minute, so one to an agent that is
+// down would be typed into whatever comes up next.
+func TestCodexMessageToAnAgentThatWentDownIsNotPasted(t *testing.T) {
+	router := &fakeCodexRouter{agent: codexWorker, result: errTestDown}
+	s, _, drv := newCodexServer(t, router)
+	status, resp := postMessage(t, s, `{"text":"hi"}`)
+	if status != http.StatusServiceUnavailable || resp.Code != "" {
+		t.Errorf("answered %d %q %s", status, resp.Code, resp.Error)
+	}
+	if pastes := drv.pasted(); len(pastes) != 0 {
+		t.Errorf("pasted %+v", pastes)
+	}
+}
+
+func TestCodexChatStartsAnAgentThatWentDown(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		second   error
+		captured bool
+	}{{"and sends again", nil, true}, {"and it goes down again", errTestDown, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			router := &fakeCodexRouter{agent: codexWorker, attached: true, results: []error{errTestDown, tc.second}}
+			s, svc, drv := newCodexServer(t, router)
+			starts := 0
+			s.agentSvc = startableAgents{mockAgentService: svc, started: func() { starts++ }}
+			announced := false
+			captured, err := chatDeliverer{s}.Deliver(context.Background(), codexWorker, "[Leo Chat] hi", "chat-1", func() { announced = true })
+			if captured != tc.captured || (err == nil) != tc.captured || errors.Is(err, chat.ErrDeliveryUnknown) {
+				t.Errorf("Deliver = %v, %v", captured, err)
+			}
+			if starts != 1 || !announced {
+				t.Errorf("started %d times, announced %v", starts, announced)
+			}
+			if sends := router.sent(); len(sends) != 2 || sends[0].id != "chat-1" || sends[1].id != "chat-1" {
+				t.Errorf("sends = %+v, want the same message twice", sends)
+			}
+			if pastes := drv.pasted(); len(pastes) != 0 {
+				t.Errorf("pasted %+v", pastes)
+			}
+		})
 	}
 }
 

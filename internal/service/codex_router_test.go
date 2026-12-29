@@ -3,9 +3,11 @@ package service
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/blackpaw-studio/leo/internal/agent"
 	"github.com/blackpaw-studio/leo/internal/codexapp"
 	"github.com/blackpaw-studio/leo/internal/codexapp/apptest"
 	"github.com/blackpaw-studio/leo/internal/web"
@@ -38,9 +40,91 @@ func TestCodexRouterIgnoresAgentsWithoutAppServer(t *testing.T) {
 		if r.Routes(name) || r.Attached(name) || r.Owns(name, "t-1") {
 			t.Errorf("%s is routed", name)
 		}
-		if err := r.Send(testCtx(t), name, "m-1", "hi"); !errors.Is(err, codexapp.ErrNotSent) {
-			t.Errorf("Send to %s = %v, want ErrNotSent", name, err)
+	}
+	if err := r.Send(testCtx(t), codexTestAgent, "m-1", "hi"); !errors.Is(err, codexapp.ErrNotSent) || errors.Is(err, agent.ErrAgentNotRunning) {
+		t.Errorf("Send = %v, want ErrNotSent for a running agent", err)
+	}
+}
+
+// waitingCtx says when somebody waits for it.
+type waitingCtx struct {
+	context.Context
+	waited chan struct{}
+	once   sync.Once
+}
+
+func (c *waitingCtx) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.waited) })
+	return c.Context.Done()
+}
+
+// A restart takes seconds to reap the old launch before there is a next one.
+// Pasting meanwhile would type into the next TUI behind the app-server's back.
+func TestCodexRouterSendDuringAStopWaitsForTheNextLaunch(t *testing.T) {
+	f := newCodexFixture(t, true, "")
+	old := f.adopted(usedThread("t-1"))
+	oldSent := old.sends(accept)
+	f.settled()
+	slot := f.slot()
+	stopped := make(chan error, 1)
+	go func() { stopped <- f.sv.StopAgent(codexTestAgent, false) }() // held up by old's lock
+	slot.awaitStopped(t)
+
+	ctx := &waitingCtx{Context: testCtx(t), waited: make(chan struct{})}
+	result := make(chan error, 1)
+	go func() { result <- f.sv.CodexRouter().Send(ctx, codexTestAgent, "m-1", "hi") }()
+	select {
+	case <-ctx.waited:
+	case err := <-result:
+		t.Fatalf("Send = %v while the old launch was being reaped", err)
+	}
+	_ = old.lock.Close()
+	if err := receive(t, stopped, "the stop"); err != nil {
+		t.Fatal(err)
+	}
+	f.spawn()
+	launch := f.launched(1)
+	w := f.wrap(launch, codexapp.Status{})
+	sent := w.sends(accept)
+	if err := launch.WriteStatus(usedThread("t-1")); err != nil {
+		t.Fatal(err)
+	}
+	if got := receive(t, sent, "the message"); got != (sentMessage{"m-1", "hi"}) {
+		t.Errorf("sent %+v", got)
+	}
+	if err := receive(t, result, "Send to return"); err != nil {
+		t.Errorf("Send = %v", err)
+	}
+	none(t, sent, "sent twice")
+	none(t, oldSent, "sent to the old launch")
+}
+
+func (s *codexSlot) awaitStopped(t *testing.T) {
+	t.Helper()
+	for {
+		s.mu.Lock()
+		err, changed := s.err, s.changed
+		s.mu.Unlock()
+		if errors.Is(err, errCodexStopped) {
+			return
 		}
+		receive(t, changed, "the slot to change")
+	}
+}
+
+func TestCodexRouterSendToAnAgentThatStaysDown(t *testing.T) {
+	f := newCodexFixture(t, true, "")
+	w := f.adopted(usedThread("t-1"))
+	f.settled()
+	_ = w.lock.Close()
+	if err := f.sv.StopAgent(codexTestAgent, false); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := f.sv.CodexRouter().Send(ctx, codexTestAgent, "m-1", "hi")
+	if !errors.Is(err, codexapp.ErrNotSent) || !errors.Is(err, agent.ErrAgentNotRunning) {
+		t.Errorf("Send = %v, want ErrNotSent and ErrAgentNotRunning", err)
 	}
 }
 

@@ -35,6 +35,9 @@ type supervisorCodex struct {
 	// onWarning receives what the user should know about an agent; guarded
 	// likewise.
 	onWarning func(agent, text string)
+	// spawned is closed when an agent is next started; nil while nobody waits,
+	// and guarded likewise.
+	spawned chan struct{}
 }
 
 func (s *Supervisor) codexIDs(name string) harness.SessionIDStore {

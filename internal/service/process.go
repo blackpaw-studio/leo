@@ -485,6 +485,7 @@ func (s *Supervisor) SpawnAgent(spec daemon.AgentSpawnSpec) error {
 		id.codex = newCodexSlot()
 	}
 	s.identities[spec.Name] = id
+	s.codex.announceSpawnLocked()
 	spawnedAt := s.states[spec.Name].StartedAt
 	s.mu.Unlock()
 

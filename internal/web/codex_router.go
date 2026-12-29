@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/blackpaw-studio/leo/internal/agent"
 	"github.com/blackpaw-studio/leo/internal/agentstore"
 	"github.com/blackpaw-studio/leo/internal/chat"
 	"github.com/blackpaw-studio/leo/internal/codexapp"
@@ -29,7 +30,9 @@ type CodexRouter interface {
 	Owns(name, thread string) bool
 	// Send gives text to the agent under id, waiting within ctx for it to
 	// come up. It fails with codexapp.ErrNotSent when the message certainly
-	// did not arrive, and codexapp.ErrDeliveryUnknown when it may have.
+	// did not arrive, and codexapp.ErrDeliveryUnknown when it may have. An
+	// agent that is down, and stays so for as long as ctx allows, also makes it
+	// agent.ErrAgentNotRunning.
 	Send(ctx context.Context, name, id, text string) error
 	// Ready and Locate are chat.Locator's, for the named agent.
 	Ready(ctx context.Context, name string) error
@@ -79,6 +82,11 @@ func (s *Server) sendOverCodex(ctx context.Context, name, id, text string, settl
 		out = controlFailed(http.StatusGatewayTimeout, transportLegacy,
 			"the message to %s may have arrived; do not re-send without checking", name)
 		out.code, out.overCodex = codeDeliveryUnknown, true
+		return out, true
+	case errors.Is(err, agent.ErrAgentNotRunning):
+		// A paste would wait for the next TUI and be typed into that.
+		out = controlFailed(http.StatusServiceUnavailable, transportLegacy, "agent %s is not running and did not get the message", name)
+		out.agentDown = true
 		return out, true
 	case ctx.Err() != nil:
 		return controlFailed(http.StatusServiceUnavailable, transportLegacy, "the request ended before agent %s took the message: %v", name, ctx.Err()), true

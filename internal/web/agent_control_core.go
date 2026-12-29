@@ -42,6 +42,9 @@ type controlOutcome struct {
 	code string
 	// overCodex marks a message a codex app-server took, or may have.
 	overCodex bool
+	// agentDown marks one a codex agent certainly did not get, because it went
+	// down first.
+	agentDown bool
 }
 
 func controlOK(transport string) controlOutcome {
