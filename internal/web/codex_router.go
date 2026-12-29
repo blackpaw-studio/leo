@@ -98,6 +98,10 @@ func (s *Server) codexRoutes(name string) bool { return s.codex != nil && s.code
 
 func (s *Server) codexAttached(name string) bool { return s.codex != nil && s.codex.Attached(name) }
 
+func (s *Server) codexOwns(name, thread string) bool {
+	return s.codex != nil && s.codex.Owns(name, thread)
+}
+
 // codexMessageID is a new message's id, which says who it came from: an agent,
 // or a person when from is empty.
 func codexMessageID(from string) string {

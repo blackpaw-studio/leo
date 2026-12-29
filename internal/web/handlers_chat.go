@@ -85,6 +85,7 @@ func (s *Server) StartChat(ctx context.Context) {
 	if err := s.chat.Recover(); err != nil {
 		fmt.Fprintf(os.Stderr, "chat: recovering asks and prompts: %v\n", err)
 	}
+	s.followCodexTurns()
 	go s.chat.Run(ctx)
 }
 
