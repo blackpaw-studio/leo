@@ -207,3 +207,28 @@ func TestRouterCompletionDuringInjectDoesNotLeakIntoNextInvocation(t *testing.T)
 		t.Fatal("next invocation never timed out: the queue is wedged")
 	}
 }
+
+// A failed injection may have reached a turn that is not the task's: codex
+// takes a prompt into a running one.
+func TestSessionRouterInjectErrorNeverAborts(t *testing.T) {
+	r := newSessionRouter()
+	t.Cleanup(r.Stop)
+	r.SetInjector(func(ctx context.Context, _, _ string) (*harness.Result, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	r.SetAborter(func(string) error { t.Error("aborted"); return nil })
+	r.StartPump("s")
+	first, _ := r.Enqueue(EnqueueParams{Session: "s", Prompt: "one", Timeout: time.Millisecond})
+	second, _ := r.Enqueue(EnqueueParams{Session: "s", Prompt: "two", Timeout: time.Millisecond})
+	for _, inv := range []*PendingInvocation{first, second} { // the second ends after any abort of the first
+		select {
+		case res := <-inv.Result:
+			if res.OK || res.Err == "" {
+				t.Errorf("result = %+v, want a failure", res)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the invocation never ended")
+		}
+	}
+}
