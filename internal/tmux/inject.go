@@ -2,6 +2,7 @@ package tmux
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"regexp"
@@ -35,6 +36,16 @@ var (
 	submitConfirmAttempts = 25
 	submitConfirmPoll     = 200 * time.Millisecond
 )
+
+// ErrMayHavePasted marks an error from the paste onwards: the body may be in
+// the pane, submitted or not. The error's text is that of its cause.
+var ErrMayHavePasted = errors.New("the text may have been pasted")
+
+// pastedError is an error ErrMayHavePasted matches.
+type pastedError struct{ error }
+
+func (e pastedError) Unwrap() error      { return e.error }
+func (pastedError) Is(target error) bool { return target == ErrMayHavePasted }
 
 // submitCommitTimeout bounds the paste, confirm wait and Enter that run on
 // once a body is being pasted, after the call's own ctx may have ended (see
@@ -369,7 +380,7 @@ func injectPromptProfile(ctx context.Context, tmuxPath, session, body string, p 
 			}
 			select {
 			case <-submitCtx.Done():
-				return submitCtx.Err()
+				return pastedError{submitCtx.Err()}
 			case <-time.After(submitConfirmPoll):
 			}
 		}
@@ -381,14 +392,14 @@ func injectPromptProfile(ctx context.Context, tmuxPath, session, body string, p 
 		for i := 0; i < submitConfirmFallbackDelays; i++ {
 			select {
 			case <-submitCtx.Done():
-				return submitCtx.Err()
+				return pastedError{submitCtx.Err()}
 			case <-time.After(submitConfirmPoll):
 			}
 		}
 	}
 
 	if err := runKey(submitCtx, pane, "Enter"); err != nil {
-		return err
+		return pastedError{err}
 	}
 	return nil
 }
@@ -409,7 +420,7 @@ func loadAndPasteOnce(ctx context.Context, tmuxPath, buf, pane, body string) err
 	}
 	pasteCmd := execCommand(ctx, tmuxPath, Args("paste-buffer", "-b", buf, "-t", pane, "-d")...)
 	if out, err := pasteCmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("tmux paste-buffer: %w: %s", err, string(out))
+		return pastedError{fmt.Errorf("tmux paste-buffer: %w: %s", err, string(out))}
 	}
 	return nil
 }

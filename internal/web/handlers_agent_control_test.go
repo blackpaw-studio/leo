@@ -505,6 +505,7 @@ type fakeTurnsDriver struct {
 	injects []fakeInjectCall
 	result  *harness.Result
 	err     error
+	inject  func(context.Context) error // decides the outcome when set
 }
 
 type fakeInjectCall struct {
@@ -513,10 +514,14 @@ type fakeInjectCall struct {
 }
 
 func (d *fakeTurnsDriver) Start(context.Context, harness.SessionHandle) error { return nil }
-func (d *fakeTurnsDriver) Inject(_ context.Context, h harness.SessionHandle, msg string) (*harness.Result, error) {
+func (d *fakeTurnsDriver) Inject(ctx context.Context, h harness.SessionHandle, msg string) (*harness.Result, error) {
 	d.mu.Lock()
 	d.injects = append(d.injects, fakeInjectCall{handle: h, msg: msg})
+	inject := d.inject
 	d.mu.Unlock()
+	if inject != nil {
+		return nil, inject(ctx)
+	}
 	return d.result, d.err
 }
 func (d *fakeTurnsDriver) Attach(harness.SessionHandle) (harness.AttachSpec, error) {

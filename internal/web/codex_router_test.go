@@ -20,6 +20,7 @@ import (
 	"github.com/blackpaw-studio/leo/internal/codexapp"
 	"github.com/blackpaw-studio/leo/internal/harness"
 	"github.com/blackpaw-studio/leo/internal/harness/codex"
+	"github.com/blackpaw-studio/leo/internal/tmux"
 )
 
 type codexSend struct {
@@ -93,8 +94,9 @@ func newCodexServer(t *testing.T, router *fakeCodexRouter) (*Server, *mockAgentS
 	t.Helper()
 	drv := registerFakeTurnsHarness()
 	drv.mu.Lock()
-	drv.injects, drv.result, drv.err = nil, nil, nil
+	drv.injects, drv.result, drv.err, drv.inject = nil, nil, nil, nil
 	drv.mu.Unlock()
+	t.Cleanup(func() { drv.mu.Lock(); defer drv.mu.Unlock(); drv.inject = nil })
 	s, _, svc := newTestServerWithAgents(t)
 	if router != nil {
 		s.codex = router
@@ -396,6 +398,81 @@ func TestCodexChatStartsAnAgentThatWentDown(t *testing.T) {
 				t.Errorf("pasted %+v", pastes)
 			}
 		})
+	}
+}
+
+// codexHTTPWaits shrinks what an HTTP message may take.
+func codexHTTPWaits(t *testing.T, total, grace time.Duration) {
+	t.Helper()
+	wait, orig := codexHTTPWait, codexPasteGrace
+	codexHTTPWait.total, codexPasteGrace = total, grace
+	t.Cleanup(func() { codexHTTPWait, codexPasteGrace = wait, orig })
+}
+
+func (d *fakeTurnsDriver) onInject(fn func(context.Context) error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inject = fn
+}
+
+// The answer must go out inside the server's 30 s write timeout: a sender that
+// does not get one sends again.
+func TestCodexPasteOverHTTPSharesTheRequestsDeadline(t *testing.T) {
+	const writeTimeout = 30 * time.Second
+	if most := codexHTTPWait.total + codexPasteGrace; most >= writeTimeout {
+		t.Errorf("a message can take %s of the %s write timeout", most, writeTimeout)
+	}
+	for _, tc := range []struct {
+		name   string
+		routed string // the agent the router knows
+		want   time.Duration
+	}{{"app-server", codexWorker, codexHTTPWait.total}, {"plain codex", "someone-else", nonClaudeInjectTimeout}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, drv := newCodexServer(t, &fakeCodexRouter{agent: tc.routed, result: errTestNotSent})
+			var left time.Duration
+			drv.onInject(func(ctx context.Context) error {
+				deadline, _ := ctx.Deadline()
+				left = time.Until(deadline)
+				return nil
+			})
+			postMessage(t, s, `{"text":"hi"}`)
+			const slack = 10 * time.Second // whatever the host took to get here
+			if left > tc.want || left < tc.want-slack {
+				t.Errorf("the paste had %s, want about %s", left, tc.want)
+			}
+		})
+	}
+}
+
+func TestCodexPasteOverHTTPRunningOutOfTime(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	for _, tc := range []struct {
+		name   string
+		grace  time.Duration
+		inject func(context.Context) error
+		status int
+		code   string
+	}{
+		{"before the paste", time.Minute, func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }, http.StatusServiceUnavailable, ""},
+		{"during the paste", time.Millisecond, func(context.Context) error { <-release; return nil }, http.StatusGatewayTimeout, "delivery_unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			codexHTTPWaits(t, 20*time.Millisecond, tc.grace)
+			s, _, drv := newCodexServer(t, &fakeCodexRouter{agent: codexWorker, result: errTestNotSent})
+			drv.onInject(tc.inject)
+			if status, resp := postMessage(t, s, `{"text":"hi"}`); status != tc.status || resp.Code != tc.code {
+				t.Errorf("answered %d %q (%s), want %d %q", status, resp.Code, resp.Error, tc.status, tc.code)
+			}
+		})
+	}
+}
+
+func TestCodexPasteThatFailsHalfwayIsUnknown(t *testing.T) {
+	s, _, drv := newCodexServer(t, &fakeCodexRouter{agent: codexWorker, result: errTestNotSent})
+	drv.onInject(func(context.Context) error { return fmt.Errorf("enter: %w", tmux.ErrMayHavePasted) })
+	if status, resp := postMessage(t, s, `{"text":"hi"}`); status != http.StatusGatewayTimeout || resp.Code != "delivery_unknown" {
+		t.Errorf("answered %d %q (%s)", status, resp.Code, resp.Error)
 	}
 }
 

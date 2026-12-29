@@ -144,14 +144,14 @@ func (s *Server) typeSlashCommand(sessionName, verb, instructions string) error 
 // to in the background (202); a bridged agent takes it through its mod;
 // everything else tries the peer inbox, then pastes into tmux.
 func (s *Server) messageAgent(ctx context.Context, name, from, text string) controlOutcome {
-	return s.messageAgentAs(ctx, name, from, text, "", codexHTTPSettle)
+	return s.messageAgentAs(ctx, name, from, text, "", codexHTTPWait)
 }
 
 // messageAgentAs is messageAgent with the id a bridged or codex app-server
 // delivery goes under ("" for a fresh one): a caller-derived id lets the
-// caller find the message in the agent's outbox or thread later. settle is how
-// long a codex session may take to come up.
-func (s *Server) messageAgentAs(ctx context.Context, name, from, text, cmdID string, settle time.Duration) controlOutcome {
+// caller find the message in the agent's outbox or thread later. wait is how
+// long an agent behind a codex app-server may take.
+func (s *Server) messageAgentAs(ctx context.Context, name, from, text, cmdID string, wait codexWait) controlOutcome {
 	// Resolve the target's harness FIRST, before any tmux-touching logic.
 	// Claude targets (harnessName == "" from an unresolved/claude target)
 	// fall straight through to the fast-path / dormant-wake-then-deliver
@@ -160,7 +160,7 @@ func (s *Server) messageAgentAs(ctx context.Context, name, from, text, cmdID str
 	// never goes dormant (sweep skips non-claude records), so there is no
 	// wake-then-deliver branch to consider for it.
 	if harnessName, handle, ok := s.resolveMessageTarget(name); ok && harnessName != "" && harnessName != "claude" {
-		out := s.deliverNonClaude(ctx, name, harnessName, handle, codexMessageID(cmdID, from), stripControl(text, true), settle)
+		out := s.deliverNonClaude(ctx, name, harnessName, handle, codexMessageID(cmdID, from), stripControl(text, true), wait)
 		if out.err == "" {
 			s.publishAgentMessage(from, name)
 		}
@@ -250,7 +250,7 @@ func (s *Server) deliverAfterWake(ctx context.Context, name, from, text, cmdID s
 	if !ok {
 		return errors.New("it stopped again")
 	}
-	if out := s.deliverNonClaude(ctx, name, harnessName, h, codexMessageID(cmdID, from), text, codexStartSettle); out.err != "" {
+	if out := s.deliverNonClaude(ctx, name, harnessName, h, codexMessageID(cmdID, from), text, codexStartWait); out.err != "" {
 		return errors.New(out.err)
 	}
 	return nil
@@ -318,13 +318,9 @@ func (s *Server) deliverAgentMessageLegacy(ctx context.Context, name, from, text
 // message only when the outcome carries no error — a failed send must
 // announce nothing.
 func (s *Server) dispatchNonClaudeMessage(harnessName string, h harness.SessionHandle, text string) controlOutcome {
-	hd, err := harness.Get(harnessName)
+	drv, err := sessionDriver(harnessName)
 	if err != nil {
-		return controlFailed(http.StatusInternalServerError, transportLegacy, "resolving harness %q: %v", harnessName, err)
-	}
-	drv := hd.Driver()
-	if drv == nil {
-		return controlFailed(http.StatusInternalServerError, transportLegacy, "harness %q has no session driver", harnessName)
+		return controlFailed(http.StatusInternalServerError, transportLegacy, "%v", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), nonClaudeInjectTimeout)
 	defer cancel()
@@ -332,6 +328,18 @@ func (s *Server) dispatchNonClaudeMessage(harnessName string, h harness.SessionH
 		return controlFailed(http.StatusInternalServerError, transportLegacy, "delivering message: %v", err)
 	}
 	return controlOK(transportLegacy)
+}
+
+func sessionDriver(harnessName string) (harness.SessionDriver, error) {
+	hd, err := harness.Get(harnessName)
+	if err != nil {
+		return nil, fmt.Errorf("resolving harness %q: %w", harnessName, err)
+	}
+	drv := hd.Driver()
+	if drv == nil {
+		return nil, fmt.Errorf("harness %q has no session driver", harnessName)
+	}
+	return drv, nil
 }
 
 // processStates is the running process table, empty when the server has

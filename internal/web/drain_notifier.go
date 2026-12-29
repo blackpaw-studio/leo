@@ -16,7 +16,7 @@ type drainNotifier struct{ s *Server }
 
 // Message delivers text to name, a bridged delivery going under id.
 func (n drainNotifier) Message(ctx context.Context, name, text, id string) (drain.Delivery, error) {
-	out := n.s.messageAgentAs(ctx, name, "", text, id, codexHTTPSettle)
+	out := n.s.messageAgentAs(ctx, name, "", text, id, codexHTTPWait)
 	if out.err != "" {
 		return drain.Delivery{}, errors.New(out.err)
 	}
