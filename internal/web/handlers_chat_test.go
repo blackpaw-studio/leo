@@ -27,11 +27,11 @@ type chatDeliveries struct {
 	prompts []string
 }
 
-func (d *chatDeliveries) Deliver(_ context.Context, _, prompt, _ string, _ func()) (string, error) {
+func (d *chatDeliveries) Deliver(_ context.Context, _, prompt, _ string, _ func()) (bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.prompts = append(d.prompts, prompt)
-	return "claude", nil
+	return true, nil
 }
 
 // eventTap forwards chat events to a channel.
@@ -375,15 +375,15 @@ func TestChatDelivererStartsAStoppedAgentThenInjects(t *testing.T) {
 		return nil
 	}
 	started := false
-	h, err := chatDeliverer{s}.Deliver(context.Background(), "web", "[Leo Chat] hi", "chat-1", func() { started = true })
+	captured, err := chatDeliverer{s}.Deliver(context.Background(), "web", "[Leo Chat] hi", "chat-1", func() { started = true })
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !started || !svc.startCalled || svc.startName != "web" {
 		t.Fatalf("starting=%v startCalled=%v name=%q", started, svc.startCalled, svc.startName)
 	}
-	if h != "claude" || len(injected) != 1 || injected[0] != "leo-web|[Leo Chat] hi" {
-		t.Fatalf("harness %q injected %q", h, injected)
+	if !captured || len(injected) != 1 || injected[0] != "leo-web|[Leo Chat] hi" {
+		t.Fatalf("captured %v injected %q", captured, injected)
 	}
 }
 
@@ -397,12 +397,12 @@ func TestChatDelivererAgentStartedMeanwhileStillDelivers(t *testing.T) {
 		injected = append(injected, session+"|"+body)
 		return nil
 	}
-	h, err := chatDeliverer{s}.Deliver(context.Background(), "web", "[Leo Chat] hi", "chat-1", func() {})
+	captured, err := chatDeliverer{s}.Deliver(context.Background(), "web", "[Leo Chat] hi", "chat-1", func() {})
 	if err != nil {
 		t.Fatalf("Deliver: %v", err)
 	}
-	if h != "claude" || len(injected) != 1 || injected[0] != "leo-web|[Leo Chat] hi" {
-		t.Fatalf("harness %q injected %q", h, injected)
+	if !captured || len(injected) != 1 || injected[0] != "leo-web|[Leo Chat] hi" {
+		t.Fatalf("captured %v injected %q", captured, injected)
 	}
 }
 
