@@ -23,9 +23,11 @@ type fakeDeliverer struct {
 	err       error
 	stopped   map[string]bool
 	onDeliver func()
+	// capturedOnErr is what a failing delivery reports captured.
+	capturedOnErr bool
 }
 
-func (f *fakeDeliverer) Deliver(_ context.Context, agent, prompt, ref string, starting func()) (string, error) {
+func (f *fakeDeliverer) Deliver(_ context.Context, agent, prompt, ref string, starting func()) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.refs = append(f.refs, ref)
@@ -36,14 +38,10 @@ func (f *fakeDeliverer) Deliver(_ context.Context, agent, prompt, ref string, st
 		f.onDeliver()
 	}
 	if f.err != nil {
-		return "", f.err
+		return f.capturedOnErr, f.err
 	}
 	f.prompts = append(f.prompts, prompt)
-	h := f.harness
-	if h == "" {
-		h = "claude"
-	}
-	return h, nil
+	return f.harness == "" || f.harness == "claude", nil
 }
 
 func (f *fakeDeliverer) delivered() []string {
@@ -210,6 +208,8 @@ type harnessFixture struct {
 	root       string
 	transcript func(ctx context.Context, path string) (string, error)
 	logs       *logRecorder
+	// locate asks the agents' conversations for a ref; nil can't be asked.
+	locate LocateFunc
 }
 
 func newFixture(t *testing.T) *harnessFixture {
@@ -253,6 +253,7 @@ func (f *harnessFixture) newService() *Service {
 		},
 		Config: func() (*config.Config, error) { return f.cfg, nil },
 		Queued: func(agent, ref string) (bool, error) { return f.held[agent+"/"+ref], nil },
+		Locate: func(string) LocateFunc { return f.locate },
 		TaskRun: func(agent string) (string, string, bool) {
 			r, ok := f.runs[agent]
 			return r[0], r[1], ok
@@ -894,12 +895,20 @@ func TestPruneDeletesOldAttachmentFiles(t *testing.T) {
 }
 
 // blockingDeliverer holds each delivery until its context ends.
-type blockingDeliverer struct{ started chan struct{} }
+type blockingDeliverer struct {
+	started  chan struct{}
+	captured bool
+	// err is what a cut-short delivery fails with; nil is the context's.
+	err error
+}
 
-func (b blockingDeliverer) Deliver(ctx context.Context, _, _, _ string, _ func()) (string, error) {
+func (b blockingDeliverer) Deliver(ctx context.Context, _, _, _ string, _ func()) (bool, error) {
 	close(b.started)
 	<-ctx.Done()
-	return "", ctx.Err()
+	if b.err != nil {
+		return b.captured, b.err
+	}
+	return b.captured, ctx.Err()
 }
 
 // Close stops admission, then cancels and drains the waits and deliveries

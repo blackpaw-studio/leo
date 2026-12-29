@@ -117,7 +117,7 @@ type chatDeliverer struct{ s *Server }
 
 // A bridge delivery goes under the command id ref, which the agent's outbox
 // keeps it by until the mod acks it.
-func (d chatDeliverer) Deliver(ctx context.Context, name, prompt, ref string, starting func()) (string, error) {
+func (d chatDeliverer) Deliver(ctx context.Context, name, prompt, ref string, starting func()) (bool, error) {
 	s := d.s
 	harnessName := "claude"
 	if hn, _, ok := s.resolveMessageTarget(name); ok && hn != "" {
@@ -125,16 +125,20 @@ func (d chatDeliverer) Deliver(ctx context.Context, name, prompt, ref string, st
 	}
 	if _, live := s.processStates()[name]; !live {
 		if err := d.start(ctx, name, harnessName, prompt, starting); err != nil {
-			return "", err
+			return false, err
 		}
-		return harnessName, nil
+		return capturesReplies(harnessName), nil
 	}
 	out := s.messageAgentAs(ctx, name, "", prompt, ref)
 	if out.err != "" {
-		return "", errors.New(out.err)
+		return false, errors.New(out.err)
 	}
-	return harnessName, nil
+	return capturesReplies(harnessName), nil
 }
+
+// capturesReplies reports whether harnessName's replies are auto-captured at
+// its Stop hook; the others post with leo_chat_post.
+func capturesReplies(harnessName string) bool { return harnessName == "claude" }
 
 func (d chatDeliverer) start(ctx context.Context, name, harnessName, prompt string, starting func()) error {
 	s := d.s

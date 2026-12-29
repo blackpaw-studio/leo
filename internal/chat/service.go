@@ -24,6 +24,9 @@ var (
 	ErrForbidden = errors.New("not allowed on this route")
 	// ErrClosed: the daemon is shutting chat down.
 	ErrClosed = errors.New("chat is shutting down")
+	// ErrDeliveryUnknown: a Deliverer sent the prompt and cannot tell whether
+	// it arrived, so it must not be sent again.
+	ErrDeliveryUnknown = errors.New("delivery unconfirmed: the message may have arrived")
 )
 
 // Limits.
@@ -34,18 +37,35 @@ const (
 	MaxAttachmentsPerMessage = 10
 	// deliverTimeout bounds one delivery, a cold agent start included.
 	deliverTimeout = 4 * time.Minute
+	// locateTimeout bounds asking a conversation whether a message arrived.
+	locateTimeout = time.Minute
 	// pruneInterval is how often attachment retention runs.
 	pruneInterval = 24 * time.Hour
+)
+
+// Notes on messages that did not knowably arrive.
+const (
+	noteRestarted   = "Not delivered: the daemon restarted first. Send it again."
+	noteUnconfirmed = "Delivery unconfirmed: the message may have arrived. Check before sending it again."
 )
 
 // Deliverer submits a prompt into an agent as a user turn.
 type Deliverer interface {
 	// Deliver delivers prompt into agent, starting it first if it is
-	// stopped (calling starting before it does), and returns the agent's
-	// harness name. ref is the id a durable (bridge) delivery is queued
-	// under; see Options.Queued.
-	Deliver(ctx context.Context, agent, prompt, ref string, starting func()) (harness string, err error)
+	// stopped (calling starting before it does). ref is the id a durable
+	// (bridge) delivery is queued under, or a codex client message id; see
+	// Options.Queued and Options.Locate.
+	//
+	// captured says the agent's reply is picked up from its conversation, so
+	// the message's capture is kept. It counts with a nil error, with
+	// ErrDeliveryUnknown, and with an error caused by shutdown when the
+	// prompt may have reached the agent.
+	Deliver(ctx context.Context, agent, prompt, ref string, starting func()) (captured bool, err error)
 }
+
+// LocateFunc reports whether the prompt delivered under ref is in an agent's
+// conversation.
+type LocateFunc func(ctx context.Context, ref string) (bool, error)
 
 // Options are a Service's dependencies.
 type Options struct {
@@ -69,6 +89,9 @@ type Options struct {
 	// delivery queued under ref, which its next launch then delivers. Nil
 	// holds nothing.
 	Queued func(agent, ref string) (bool, error)
+	// Locate returns how to ask agent's conversation about a ref, or nil when
+	// it cannot be asked. Nil asks none.
+	Locate func(agent string) LocateFunc
 	Logf   func(format string, args ...any)
 }
 
@@ -217,30 +240,75 @@ func (s *Service) recoverAsks() error {
 // recoverPending settles a message the previous daemon left pending. Its
 // delivery queues lived in memory, but a bridge delivery also waits in the
 // agent's durable outbox, which the agent's next launch delivers: that one
-// is delivered, and failing it would have the user send it twice. Any other
-// was never delivered, or not knowably so, and failing it visibly beats
-// replaying it twice.
+// is delivered, and failing it would have the user send it twice. A
+// conversation that can be asked says whether it arrived. Any other was never
+// delivered, or not knowably so, and failing it visibly beats replaying it
+// twice.
 func (s *Service) recoverPending(m Message) {
-	state := StateFailed
-	if m.DeliveryRef != "" && s.opts.Queued != nil {
-		held, err := s.opts.Queued(m.Agent, m.DeliveryRef)
-		if err != nil {
-			s.opts.Logf("chat: checking the outbox of %s for %s: %v", m.Agent, m.ID, err)
-		}
-		if held {
-			state = StateDelivered
+	if s.heldInOutbox(m) {
+		s.settlePending(m, StateDelivered, "")
+		return
+	}
+	if m.DeliveryRef != "" && s.opts.Locate != nil {
+		if locate := s.opts.Locate(m.Agent); locate != nil {
+			s.locateLater(m, locate)
+			return
 		}
 	}
-	ok, err := s.opts.Store.Transition(m.ID, []string{StatePending}, state, nil)
-	if err != nil || !ok {
-		if err != nil {
-			s.opts.Logf("chat: settling undelivered %s: %v", m.ID, err)
+	s.settlePending(m, StateFailed, noteRestarted)
+}
+
+func (s *Service) heldInOutbox(m Message) bool {
+	if m.DeliveryRef == "" || s.opts.Queued == nil {
+		return false
+	}
+	held, err := s.opts.Queued(m.Agent, m.DeliveryRef)
+	if err != nil {
+		s.opts.Logf("chat: checking the outbox of %s for %s: %v", m.Agent, m.ID, err)
+	}
+	return held
+}
+
+// locateLater settles m in the background, as the lookup may wait for the
+// agent's session. A shutdown leaves m pending for the next daemon.
+func (s *Service) locateLater(m Message, locate LocateFunc) {
+	if s.enter() != nil {
+		return // closing: the next daemon asks
+	}
+	defer s.leave()
+	// Its own queue: new messages do not wait behind the lookup.
+	s.queues.enqueue("locate/"+m.Agent, func() {
+		ctx, cancel := context.WithTimeout(s.ctx, locateTimeout)
+		defer cancel()
+		found, err := locate(ctx, m.DeliveryRef)
+		switch {
+		case err == nil && found:
+			s.settlePending(m, StateDelivered, "")
+		case s.ctx.Err() != nil:
+			s.opts.Logf("chat: looking for %s in %s cut short by shutdown", m.ID, m.Agent)
+		default:
+			if err != nil {
+				s.opts.Logf("chat: looking for %s in %s: %v", m.ID, m.Agent, err)
+			}
+			s.settlePending(m, StateFailed, noteUnconfirmed)
 		}
+	})
+}
+
+// settlePending moves m out of pending and posts note, unless something else
+// settled it first.
+func (s *Service) settlePending(m Message, state, note string) {
+	ok, err := s.opts.Store.Transition(m.ID, []string{StatePending}, state, nil)
+	if err != nil {
+		s.opts.Logf("chat: settling %s as %s: %v", m.ID, state, err)
+		return
+	}
+	if !ok {
 		return
 	}
 	s.publishUpdated(m.ID, ChangeState)
-	if state == StateFailed {
-		s.postSystem(m.Agent, "Not delivered: the daemon restarted first. Send it again.")
+	if note != "" {
+		s.postSystem(m.Agent, note)
 	}
 }
 
@@ -545,30 +613,36 @@ func (s *Service) deliver(m Message) {
 	if err := s.opts.Store.SetDeliveryRef(m.ID, ref); err != nil {
 		s.opts.Logf("chat: recording the delivery ref of %s: %v", m.ID, err)
 	}
-	harness, err := s.opts.Deliver.Deliver(ctx, m.Agent, prompt, ref, func() {
+	captured, err := s.opts.Deliver.Deliver(ctx, m.Agent, prompt, ref, func() {
 		s.postSystem(m.Agent, "Starting "+m.Agent+"…")
 	})
-	if err != nil || harness != "claude" {
-		// Only claude agents' replies are auto-captured; the others post
-		// with leo_chat_post.
-		_, _ = s.opts.Store.RemoveCapture(m.ID)
-	}
-	if err != nil && s.ctx.Err() != nil {
-		// Cut short by shutdown: left pending for the next daemon's
-		// Recover, which knows whether the agent's outbox still holds it.
-		s.opts.Logf("chat: delivery of %s to %s cut short by shutdown: %v", m.ID, m.Agent, err)
-		return
-	}
-	if err != nil {
-		s.opts.Logf("chat: delivering %s to %s: %v", m.ID, m.Agent, err)
-		if ok, _ := s.opts.Store.Transition(m.ID, []string{StatePending}, StateFailed, nil); ok {
-			s.publishUpdated(m.ID, ChangeState)
+	s.finishDelivery(m, captured, err)
+}
+
+// finishDelivery records what a delivery came to: the message's state, and
+// whether its capture stays.
+func (s *Service) finishDelivery(m Message, captured bool, err error) {
+	unknown := errors.Is(err, ErrDeliveryUnknown)
+	cutShort := err != nil && s.ctx.Err() != nil
+	if !captured || (err != nil && !unknown && !cutShort) {
+		if _, rmErr := s.opts.Store.RemoveCapture(m.ID); rmErr != nil {
+			s.opts.Logf("chat: clearing capture %s: %v", m.ID, rmErr)
 		}
-		s.postSystem(m.Agent, "Delivery failed: "+clipRunes(err.Error(), 300))
-		return
 	}
-	if ok, _ := s.opts.Store.Transition(m.ID, []string{StatePending}, StateDelivered, nil); ok {
-		s.publishUpdated(m.ID, ChangeState)
+	switch {
+	case cutShort:
+		// Cut short by shutdown: left pending for the next daemon's Recover,
+		// which knows whether the agent has it.
+		s.opts.Logf("chat: delivery of %s to %s cut short by shutdown: %v", m.ID, m.Agent, err)
+	case unknown:
+		s.opts.Logf("chat: delivering %s to %s: %v", m.ID, m.Agent, err)
+		s.settlePending(m, StateFailed, noteUnconfirmed)
+	case err != nil:
+		s.opts.Logf("chat: delivering %s to %s: %v", m.ID, m.Agent, err)
+		s.settlePending(m, StateFailed, "")
+		s.postSystem(m.Agent, "Delivery failed: "+clipRunes(err.Error(), 300))
+	default:
+		s.settlePending(m, StateDelivered, "")
 	}
 }
 
