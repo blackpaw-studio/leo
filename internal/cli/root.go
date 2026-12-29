@@ -79,6 +79,7 @@ func newRootCmd() *cobra.Command {
 		newInternalCmd(),
 		newBridgeCmd(),
 		newProgressCmd(),
+		newCodexHostCmd(),
 	)
 
 	return cmd

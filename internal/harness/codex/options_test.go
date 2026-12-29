@@ -44,6 +44,21 @@ func TestDecodeOptions(t *testing.T) {
 			wantErr: `option "permission_mode" must be a string, got int`,
 		},
 		{
+			name: "app_server on",
+			raw:  map[string]any{"app_server": true},
+			want: Options{AppServer: true},
+		},
+		{
+			name: "app_server off",
+			raw:  map[string]any{"app_server": false},
+			want: Options{},
+		},
+		{
+			name:    "app_server wrong type",
+			raw:     map[string]any{"app_server": "true"},
+			wantErr: `option "app_server" must be a boolean, got string`,
+		},
+		{
 			name:    "sandbox renamed",
 			raw:     map[string]any{"sandbox": "workspace-write"},
 			wantErr: `option "sandbox" is not supported: renamed to "permission_mode" (use read-only, workspace-write, danger-full-access, or approve-for-me)`,
@@ -61,7 +76,7 @@ func TestDecodeOptions(t *testing.T) {
 		{
 			name:    "unknown key",
 			raw:     map[string]any{"foo": "bar"},
-			wantErr: `unknown option "foo" (valid: permission_mode)`,
+			wantErr: `unknown option "foo" (valid: permission_mode, app_server)`,
 		},
 		{
 			name:    "two bad keys fail on lexicographically first",
