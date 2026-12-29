@@ -109,6 +109,9 @@ type Server struct {
 	agentSvc  AgentService
 	// moveJobs starts agent moves and copies; nil until WithMoveJobs.
 	moveJobs MoveJobs
+	// codex reaches codex agents behind an app-server; nil until
+	// WithCodexRouter.
+	codex CodexRouter
 	// tmuxBin is the daemon-resolved tmux binary; see tmuxPath.
 	tmuxBin    string
 	templates  *template.Template
@@ -154,6 +157,9 @@ type Server struct {
 	// duration, so no goroutine survives past its own test and races the
 	// next test's use of the package-level interrupt-burst timing vars.
 	afterInterruptBurst func()
+	// afterWakeDelivery, if non-nil, is invoked once a wake-on-message
+	// delivery has settled. Test seam.
+	afterWakeDelivery func()
 
 	// injectPrompt delivers a message into a tmux session via the readiness-
 	// probing path (tmux.InjectPrompt). Tests replace this to verify the

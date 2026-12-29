@@ -37,8 +37,10 @@ type controlOutcome struct {
 	bridgeQueued bool
 	err          string
 	// code is the stable error class, set only where one is documented
-	// (agent_moved).
+	// (agent_moved, delivery_unknown).
 	code string
+	// overCodex marks a message a codex app-server took, or may have.
+	overCodex bool
 }
 
 func controlOK(transport string) controlOutcome {
@@ -138,13 +140,14 @@ func (s *Server) typeSlashCommand(sessionName, verb, instructions string) error 
 // to in the background (202); a bridged agent takes it through its mod;
 // everything else tries the peer inbox, then pastes into tmux.
 func (s *Server) messageAgent(ctx context.Context, name, from, text string) controlOutcome {
-	return s.messageAgentAs(ctx, name, from, text, "")
+	return s.messageAgentAs(ctx, name, from, text, "", codexHTTPSettle)
 }
 
-// messageAgentAs is messageAgent with the bridge command id a bridged
+// messageAgentAs is messageAgent with the id a bridged or codex app-server
 // delivery goes under ("" for a fresh one): a caller-derived id lets the
-// caller find the message in the agent's outbox later.
-func (s *Server) messageAgentAs(ctx context.Context, name, from, text, cmdID string) controlOutcome {
+// caller find the message in the agent's outbox or thread later. settle is how
+// long a codex session may take to come up.
+func (s *Server) messageAgentAs(ctx context.Context, name, from, text, cmdID string, settle time.Duration) controlOutcome {
 	// Resolve the target's harness FIRST, before any tmux-touching logic.
 	// Claude targets (harnessName == "" from an unresolved/claude target)
 	// fall straight through to the fast-path / dormant-wake-then-deliver
@@ -153,7 +156,11 @@ func (s *Server) messageAgentAs(ctx context.Context, name, from, text, cmdID str
 	// never goes dormant (sweep skips non-claude records), so there is no
 	// wake-then-deliver branch to consider for it.
 	if harnessName, handle, ok := s.resolveMessageTarget(name); ok && harnessName != "" && harnessName != "claude" {
-		out := s.dispatchNonClaudeMessage(harnessName, handle, stripControl(text, true))
+		id := cmdID
+		if id == "" {
+			id = codexMessageID(from)
+		}
+		out := s.deliverNonClaude(ctx, name, harnessName, handle, id, stripControl(text, true), settle)
 		if out.err == "" {
 			s.publishAgentMessage(from, name)
 		}
@@ -210,8 +217,21 @@ func (s *Server) wakeAndDeliver(ctx context.Context, name, from, text string) co
 	const wakeDeliverTimeout = 3 * time.Minute
 	sessionName := agent.SessionName(name)
 	go func() {
+		if s.afterWakeDelivery != nil {
+			defer s.afterWakeDelivery()
+		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wakeDeliverTimeout)
 		defer cancel()
+		// Only now that it has started does the agent resolve to its harness.
+		if harnessName, h, ok := s.resolveMessageTarget(name); ok && s.codexRoutes(name) {
+			out := s.deliverNonClaude(ctx, name, harnessName, h, codexMessageID(from), stripControl(text, true), codexStartSettle)
+			if out.err != "" {
+				log.Printf("web: async message delivery after start of %q failed: %s", sessionName, strconv.Quote(out.err)) // #nosec G706 -- as below
+				return
+			}
+			s.publishAgentMessage(from, name)
+			return
+		}
 		if err := s.injectPrompt(ctx, sessionName, stripControl(text, true)); err != nil {
 			// #nosec G706 -- name matched an existing agentstore record
 			// (Wakeable returned true), so it is a validated identifier,

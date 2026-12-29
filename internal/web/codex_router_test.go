@@ -1,0 +1,330 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/blackpaw-studio/leo/internal/agent"
+	"github.com/blackpaw-studio/leo/internal/agentstore"
+	"github.com/blackpaw-studio/leo/internal/chat"
+	"github.com/blackpaw-studio/leo/internal/codexapp"
+	"github.com/blackpaw-studio/leo/internal/harness"
+	"github.com/blackpaw-studio/leo/internal/harness/codex"
+)
+
+type codexSend struct {
+	id, text string
+	settle   time.Duration // how long the sender gave the session to come up
+}
+
+// fakeCodexRouter stands in for the supervisor: the named agent runs behind an
+// app-server, and every send to it comes to result.
+type fakeCodexRouter struct {
+	agent    string
+	attached bool
+	owned    string // a thread the agent's app-server knows
+	result   error
+
+	mu       sync.Mutex
+	sends    []codexSend
+	onTurns  func(string, codexapp.ThreadTurns)
+	readyErr error
+	located  bool
+}
+
+func (r *fakeCodexRouter) Routes(name string) bool   { return name == r.agent }
+func (r *fakeCodexRouter) Attached(name string) bool { return r.attached && name == r.agent }
+func (r *fakeCodexRouter) Owns(name, thread string) bool {
+	return name == r.agent && thread != "" && thread == r.owned
+}
+
+func (r *fakeCodexRouter) Send(ctx context.Context, _, id, text string) error {
+	deadline, _ := ctx.Deadline()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sends = append(r.sends, codexSend{id: id, text: text, settle: time.Until(deadline)})
+	return r.result
+}
+
+func (r *fakeCodexRouter) Ready(context.Context, string) error { return r.readyErr }
+func (r *fakeCodexRouter) Locate(context.Context, string, string) (bool, error) {
+	return r.located, nil
+}
+
+func (r *fakeCodexRouter) OnTurns(fn func(string, codexapp.ThreadTurns)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onTurns = fn
+}
+
+func (r *fakeCodexRouter) sent() []codexSend {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]codexSend(nil), r.sends...)
+}
+
+const codexWorker = "codex-worker"
+
+var (
+	errTestNotSent = fmt.Errorf("%w: refused", codexapp.ErrNotSent)
+	errTestUnknown = fmt.Errorf("%w: dropped", codexapp.ErrDeliveryUnknown)
+)
+
+// newCodexServer has one live codex agent, whose driver records pastes.
+func newCodexServer(t *testing.T, router *fakeCodexRouter) (*Server, *mockAgentService, *fakeTurnsDriver) {
+	t.Helper()
+	drv := registerFakeTurnsHarness()
+	drv.mu.Lock()
+	drv.injects, drv.result, drv.err = nil, nil, nil
+	drv.mu.Unlock()
+	s, _, svc := newTestServerWithAgents(t)
+	if router != nil {
+		s.codex = router
+	}
+	svc.handles = map[string]resolvedHandle{codexWorker: {
+		harnessName: fakeTurnsHarnessName,
+		handle:      harness.SessionHandle{Name: codexWorker, TmuxSession: agent.SessionName(codexWorker)},
+	}}
+	s.processes.(*mockProcesses).states[codexWorker] = ProcessStateInfo{Name: codexWorker, Status: "running"}
+	return s, svc, drv
+}
+
+// dormantUntilStarted stops the worker: like a real stopped record, it
+// resolves to nothing until it is started.
+func dormantUntilStarted(s *Server, svc *mockAgentService) {
+	handles := svc.handles
+	svc.handles = nil
+	delete(s.processes.(*mockProcesses).states, codexWorker)
+	svc.wakeableNames = map[string]bool{codexWorker: true}
+	s.agentSvc = startableAgents{mockAgentService: svc, started: func() { svc.handles = handles }}
+}
+
+type startableAgents struct {
+	*mockAgentService
+	started func()
+}
+
+func (a startableAgents) Start(string) error { a.started(); return nil }
+
+func (d *fakeTurnsDriver) pasted() []fakeInjectCall {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]fakeInjectCall(nil), d.injects...)
+}
+
+func postMessage(t *testing.T, s *Server, body string) (int, apiResponse) {
+	t.Helper()
+	req := httptest.NewRequest("POST", "/web/agent/"+codexWorker+"/message", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.httpServer.Handler.ServeHTTP(w, req)
+	var resp apiResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decoding %s: %v", w.Body, err)
+	}
+	return w.Code, resp
+}
+
+func TestCodexMessageOutcomes(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		result   error
+		attached bool
+		status   int
+		code     string
+		pastes   int
+	}{
+		{"sent", nil, true, http.StatusOK, "", 0},
+		{"not sent", errTestNotSent, true, http.StatusOK, "", 1},
+		{"still starting", fmt.Errorf("%w: %w", codexapp.ErrNotSent, context.DeadlineExceeded), false, http.StatusOK, "", 1},
+		{"unknown", errTestUnknown, true, http.StatusGatewayTimeout, "delivery_unknown", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router := &fakeCodexRouter{agent: codexWorker, attached: tc.attached, result: tc.result}
+			s, _, drv := newCodexServer(t, router)
+			status, resp := postMessage(t, s, `{"text":"hi","from":"peer"}`)
+			if status != tc.status || resp.Code != tc.code {
+				t.Errorf("answered %d %q (%s), want %d %q", status, resp.Code, resp.Error, tc.status, tc.code)
+			}
+			sends := router.sent()
+			if len(sends) != 1 || sends[0].text != "hi" || !strings.HasPrefix(sends[0].id, "agent-") {
+				t.Errorf("sends = %+v", sends)
+			}
+			// The rest of the 30 s write timeout is for the send itself.
+			if len(sends) == 1 && (sends[0].settle <= 0 || sends[0].settle > 12*time.Second) {
+				t.Errorf("waited up to %s for the session", sends[0].settle)
+			}
+			pastes := drv.pasted()
+			if len(pastes) != tc.pastes {
+				t.Fatalf("pasted %d times, want %d", len(pastes), tc.pastes)
+			}
+			if len(pastes) == 1 && pastes[0].handle.SessionIDTracked != tc.attached {
+				t.Errorf("SessionIDTracked = %v, want %v", pastes[0].handle.SessionIDTracked, tc.attached)
+			}
+			if tc.code != "" && !strings.Contains(resp.Error, "do not re-send without checking") {
+				t.Errorf("error = %q", resp.Error)
+			}
+		})
+	}
+}
+
+func TestCodexMessageFromAPersonHasItsOwnID(t *testing.T) {
+	router := &fakeCodexRouter{agent: codexWorker, attached: true}
+	s, _, _ := newCodexServer(t, router)
+	postMessage(t, s, `{"text":"one"}`)
+	postMessage(t, s, `{"text":"one"}`)
+	sends := router.sent()
+	if len(sends) != 2 || !strings.HasPrefix(sends[0].id, "web-") || sends[0].id == sends[1].id {
+		t.Errorf("sends = %+v, want two different web- ids", sends)
+	}
+}
+
+// With the setting off nothing goes to the router, and the paste is the same
+// call as with no router at all.
+func TestCodexMessageWithoutAppServerIsPastedAsBefore(t *testing.T) {
+	router := &fakeCodexRouter{agent: "someone-else", attached: true}
+	var got [2]fakeInjectCall
+	for i, r := range []*fakeCodexRouter{nil, router} {
+		s, _, drv := newCodexServer(t, r)
+		if status, resp := postMessage(t, s, `{"text":"hi"}`); status != http.StatusOK {
+			t.Fatalf("answered %d %s", status, resp.Error)
+		}
+		pastes := drv.pasted()
+		if len(pastes) != 1 {
+			t.Fatalf("pasted %d times", len(pastes))
+		}
+		got[i] = pastes[0]
+	}
+	if fmt.Sprintf("%+v", got[0]) != fmt.Sprintf("%+v", got[1]) {
+		t.Errorf("pasted %+v, before %+v", got[1], got[0])
+	}
+	if n := len(router.sent()); n != 0 {
+		t.Errorf("%d sends reached the router", n)
+	}
+}
+
+// A sender that has gone may send again: nothing is typed behind its back.
+func TestCodexMessageIsNotPastedOnceTheSenderHasGone(t *testing.T) {
+	router := &fakeCodexRouter{agent: codexWorker, result: errTestNotSent}
+	s, _, drv := newCodexServer(t, router)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if out := s.messageAgent(ctx, codexWorker, "peer", "hi"); out.err == "" {
+		t.Error("a message nobody took was reported delivered")
+	}
+	if pastes := drv.pasted(); len(pastes) != 0 {
+		t.Errorf("pasted %+v", pastes)
+	}
+}
+
+func TestCodexWakeOnMessage(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		result error
+		pastes int
+	}{{"sent", nil, 0}, {"not sent", errTestNotSent, 1}, {"unknown", errTestUnknown, 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			router := &fakeCodexRouter{agent: codexWorker, attached: true, result: tc.result}
+			s, svc, drv := newCodexServer(t, router)
+			dormantUntilStarted(s, svc)
+			s.injectPrompt = func(context.Context, string, string) error {
+				t.Error("a codex agent was pasted into with claude's prompt")
+				return nil
+			}
+			done := make(chan struct{})
+			s.afterWakeDelivery = func() { close(done) }
+
+			if status, resp := postMessage(t, s, `{"text":"hi"}`); status != http.StatusAccepted {
+				t.Fatalf("answered %d %s", status, resp.Error)
+			}
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the delivery never finished")
+			}
+			sends := router.sent()
+			if len(sends) != 1 || sends[0].settle <= 12*time.Second || sends[0].settle > time.Minute {
+				t.Errorf("sends = %+v, want one that waits up to a minute", sends)
+			}
+			if n := len(drv.pasted()); n != tc.pastes {
+				t.Errorf("pasted %d times, want %d", n, tc.pastes)
+			}
+		})
+	}
+}
+
+func TestCodexChatDelivery(t *testing.T) {
+	for _, live := range []bool{true, false} {
+		for _, tc := range []struct {
+			name     string
+			result   error
+			captured bool
+			unknown  bool
+			pastes   int
+		}{
+			{"sent", nil, true, false, 0},
+			{"not sent", errTestNotSent, false, false, 1},
+			{"unknown", errTestUnknown, true, true, 0},
+		} {
+			t.Run(fmt.Sprintf("%s live=%v", tc.name, live), func(t *testing.T) {
+				router := &fakeCodexRouter{agent: codexWorker, attached: true, result: tc.result}
+				s, svc, drv := newCodexServer(t, router)
+				if !live {
+					dormantUntilStarted(s, svc)
+				}
+				captured, err := chatDeliverer{s}.Deliver(context.Background(), codexWorker, "[Leo Chat] hi", "chat-1", func() {})
+				if captured != tc.captured || errors.Is(err, chat.ErrDeliveryUnknown) != tc.unknown || (err != nil) != tc.unknown {
+					t.Errorf("Deliver = %v, %v", captured, err)
+				}
+				if sends := router.sent(); len(sends) != 1 || sends[0].id != "chat-1" {
+					t.Errorf("sends = %+v", sends)
+				}
+				if n := len(drv.pasted()); n != tc.pastes {
+					t.Errorf("pasted %d times, want %d", n, tc.pastes)
+				}
+			})
+		}
+	}
+}
+
+// Whether an agent can ever be asked is judged from its record: before the
+// restore nothing is running yet.
+func TestCodexChatLocatorIsJudgedFromTheRecord(t *testing.T) {
+	router := &fakeCodexRouter{agent: "on", located: true, readyErr: errors.New("not coming up")}
+	s, _, _ := newCodexServer(t, router)
+	home := filepath.Dir(s.configPath)
+	on := map[string]string{codex.AppServerEnv: "1"}
+	for _, rec := range []agentstore.Record{
+		{Name: "on", Harness: "codex", Env: on, Stopped: true},
+		{Name: "off", Harness: "codex"},
+		{Name: "claude", Env: on},
+	} {
+		if err := agentstore.Save(home, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"off", "claude", "gone"} {
+		if l := s.codexLocator(name); l != nil {
+			t.Errorf("%s can never be asked, but has a locator", name)
+		}
+	}
+	l := s.codexLocator("on")
+	if l == nil {
+		t.Fatal("a stopped app-server agent has no locator")
+	}
+	if err := l.Ready(context.Background()); !errors.Is(err, router.readyErr) {
+		t.Errorf("Ready = %v", err)
+	}
+	if found, err := l.Locate(context.Background(), "chat-1"); !found || err != nil {
+		t.Errorf("Locate = %v, %v", found, err)
+	}
+}

@@ -28,6 +28,21 @@ func (r *codexRun) goWait(fn func(context.Context)) {
 	r.wg.Go(func() { fn(r.ctx) })
 }
 
+// mode is how the launch runs codex, from the session once it has settled and
+// from the wrapper's status until then; "" while unknown.
+func (r *codexRun) mode() codexapp.Mode {
+	now, cancel := context.WithCancel(context.Background())
+	cancel()
+	if mode, err := r.session.Settled(now); err == nil {
+		return mode
+	}
+	status, err := r.launch.ReadStatus()
+	if err != nil {
+		return ""
+	}
+	return status.Mode
+}
+
 // close disconnects from the launch and leaves it running. No session callback
 // runs once it has returned.
 func (r *codexRun) close() {
@@ -97,6 +112,12 @@ func (s *codexSlot) leave() *codexRun {
 func (s *codexSlot) announceLocked() {
 	close(s.changed)
 	s.changed = make(chan struct{})
+}
+
+func (s *codexSlot) current() *codexRun {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.run
 }
 
 // await waits for a launch to talk to. It fails with errCodexDirect or

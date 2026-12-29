@@ -24,13 +24,16 @@ type supervisorCodex struct {
 	after func(time.Duration) <-chan time.Time
 	// ids opens an agent's session id store; nil means its record.
 	ids func(homePath, name string) harness.SessionIDStore
+	// onTurns receives every agent's turns as they are read; guarded by the
+	// supervisor's mu.
+	onTurns func(agent string, turns codexapp.ThreadTurns)
 }
 
-func (c supervisorCodex) idsOf(homePath, name string) harness.SessionIDStore {
-	if c.ids != nil {
-		return c.ids(homePath, name)
+func (s *Supervisor) codexIDs(name string) harness.SessionIDStore {
+	if s.codex.ids != nil {
+		return s.codex.ids(s.homePath, name)
 	}
-	return agent.NewAgentIDs(homePath, name)
+	return agent.NewAgentIDs(s.homePath, name)
 }
 
 // usesCodexAppServer reports whether an agent's launches run behind an
@@ -99,7 +102,10 @@ func (s *Supervisor) newCodexRun(id *procIdentity, launch codexapp.Launch, adopt
 		OnThread: func(c codexapp.Current) { s.storeCodexThread(id, c) },
 		// A thread's id can fail to be stored while the agent's record is
 		// being written or renamed; every finished turn tries again.
-		OnTurns: func(codexapp.ThreadTurns) { s.storeCodexThread(id, run.session.Current()) },
+		OnTurns: func(turns codexapp.ThreadTurns) {
+			s.storeCodexThread(id, run.session.Current())
+			s.reportCodexTurns(id, turns)
+		},
 		Logf: func(format string, args ...any) {
 			fmt.Fprintf(os.Stderr, "[%s] %s\n", id.Name(), fmt.Sprintf(format, args...))
 		},
@@ -122,7 +128,7 @@ func (s *Supervisor) storeCodexThread(id *procIdentity, current codexapp.Current
 	if !current.Used {
 		return
 	}
-	if ids := s.codex.idsOf(s.homePath, id.Name()); ids.Get() != current.Thread {
+	if ids := s.codexIDs(id.Name()); ids.Get() != current.Thread {
 		ids.Set(current.Thread)
 	}
 }

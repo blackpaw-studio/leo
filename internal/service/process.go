@@ -251,6 +251,10 @@ type Supervisor struct {
 	bridge *supervisorBridge
 	// codex drives codex agents that run behind an app-server.
 	codex supervisorCodex
+	// restored is closed once the previous daemon's agents are back; see
+	// MarkRestored.
+	restored     chan struct{}
+	restoredOnce sync.Once
 	// starts counts the driver Starts still running.
 	starts sync.WaitGroup
 	// adoptionKeys maps the bridge key of each surviving session a restart
@@ -276,6 +280,7 @@ func NewSupervisor(ctx context.Context) *Supervisor {
 		reservations: make(map[string]struct{}),
 		identities:   make(map[string]*procIdentity),
 		adoptionKeys: make(map[string]string),
+		restored:     make(chan struct{}),
 		ctx:          ctx,
 	}
 }
@@ -1121,6 +1126,7 @@ func defaultSupervisedExec(opts RunSupervisedOptions) error {
 		daemon.WithTmuxPath(tmuxPath),
 		daemon.WithBridge(bridgeHub),
 		daemon.WithBridgeLaunches(bridgeLauncher, supervisor.BridgeRouter()),
+		daemon.WithCodexRouter(supervisor.CodexRouter()),
 		// One sampler for both machine routes, so they share the 1s cache
 		// and the CPU baseline. Disk is reported for the state dir.
 		daemon.WithMachineStats(machine.NewSampler(machine.NewProbe(filepath.Dir(sockPath)))),
@@ -1241,6 +1247,7 @@ func defaultSupervisedExec(opts RunSupervisedOptions) error {
 	}
 	restoring := pendingRestores(homePath)
 	restored := RestoreAgents(homePath, tmuxPath, webToken, supervisor, leoMCP, restoreOpts...)
+	supervisor.MarkRestored()
 	stepDone()
 	if restored > 0 {
 		fmt.Fprintf(os.Stdout, "restored %d ephemeral agent(s)\n", restored)
