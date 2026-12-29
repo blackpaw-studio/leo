@@ -369,12 +369,18 @@ turn. A message leo sends before then goes to the previous conversation and does
 not show in the TUI. Send something yourself after `/resume` and later messages
 go to the right place.
 
+**Limitation: `leo agent copy`.** On codex 0.180.0, copying a codex agent into
+another directory does not work, with or without `app_server`. With it, codex
+fails with "Cannot verify saved permissions when forking into another
+directory"; without it, the copy waits at a directory prompt.
+
 **Permission check.** In this mode the sandbox and approval policy are set on the
 server. Leo compares them with what codex reports, once when the agent comes up
 and again after its first turn. On a mismatch it logs an error and posts a note
 in the agent's Leo Chat thread, starting "Codex is not using the permissions Leo
 asked for". Leo does not stop the agent. If you did not intend the difference,
-stop it and check the codex version and `~/.codex/config.toml`.
+stop it and check the codex version and `~/.codex/config.toml`. Permissions you
+change in the TUI after that first turn are not reported.
 
 ## Opencode option reference
 
