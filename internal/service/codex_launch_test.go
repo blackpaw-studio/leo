@@ -392,10 +392,6 @@ func TestCodexCrashReapsAndRelaunches(t *testing.T) {
 	}
 }
 
-func isNotExist(err error) bool {
-	return err != nil && strings.Contains(err.Error(), fs.ErrNotExist.Error())
-}
-
 // watchedIDs is the agent's id store, with a hook around each Set.
 type watchedIDs struct {
 	harness.SessionIDStore
