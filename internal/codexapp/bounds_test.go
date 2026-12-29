@@ -28,7 +28,10 @@ type loading struct {
 	peer   *apptest.Peer
 	resume apptest.Call // the pending thread/resume
 	loaded atomic.Bool
-	writes chan string // the client id of each turn/start
+	// received counts each turn/start before it is answered, so by the time
+	// Send returns, every write it had an answer to is in it.
+	received atomic.Int32
+	writes   chan string // the client id of each turn/start, once answered
 }
 
 func newLoading(t *testing.T, status Status) *loading {
@@ -36,6 +39,7 @@ func newLoading(t *testing.T, status Status) *loading {
 	l := &loading{h: newHarness(t, withStatus(status)), writes: make(chan string, 8)}
 	l.h.srv.Handle("thread/resume", nil)
 	l.h.srv.Handle("turn/start", func(c apptest.Call) {
+		l.received.Add(1)
 		if l.loaded.Load() {
 			accept(c)
 		} else {
@@ -92,8 +96,8 @@ func TestSendGivesUpOnAThreadThatDoesNotLoad(t *testing.T) {
 			tt.end(l, cancel)
 
 			assertNotSent(t, await(t, result, "Send"))
-			if len(l.writes) != 0 {
-				t.Error("wrote again to a thread that never loaded")
+			if n := l.received.Load(); n != 1 {
+				t.Errorf("wrote %d times to a thread that never loaded, want once", n)
 			}
 		})
 	}
@@ -104,8 +108,8 @@ func TestSendDoesNotWaitForAnUnusedThread(t *testing.T) {
 
 	assertNotSent(t, await(t, sendAsync(testContext(t), l.s, msgID), "Send"))
 
-	if len(l.writes) != 1 {
-		t.Errorf("wrote %d times", len(l.writes))
+	if n := l.received.Load(); n != 1 {
+		t.Errorf("wrote %d times, want once", n)
 	}
 }
 
