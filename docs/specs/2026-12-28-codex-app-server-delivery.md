@@ -1,6 +1,6 @@
 # Codex delivery over the app-server socket
 
-Status: draft, awaiting approval
+Status: approved 2026-12-28; refined the same day after the second live check
 
 ## Problem
 
@@ -46,14 +46,37 @@ while a second client is attached; TUI reconnecting after a server crash.
    because the app-server is experimental. A codex version without support runs
    as it does today and logs why.
 
-## Must be proven first
+## Live check results (codex 0.180.0)
 
-The build starts with these, and stops for a redesign if one fails:
+All four items that had to be proven first passed. Details the build relies on:
 
-- MCP, sandbox and approval settings take effect when given to the app-server.
-- Leo can subscribe in time to capture the reply to a fresh TUI's first message.
-- `/clear` is tracked like `/new`.
-- Leo's hooks are trusted on this path without a prompt in the TUI.
+- **Settings:** `-c` on `codex app-server` applies sandbox, approval policy,
+  model, effort, developer instructions, writable roots, shell environment and
+  MCP servers, beats `config.toml`, and holds after a restart plus `resume`.
+- **cwd:** threads take the server process's cwd. Start the server in the
+  workspace and also pass `-C` to the TUI.
+- **First reply:** `thread/resume` fails with "no rollout found" until the first
+  turn exists. Retry it briefly after `turn/start`, or after
+  `thread/status/changed` = active for a typed message. Then read the reply on
+  `turn/completed` with `thread/turns/list {itemsView: "full"}`.
+- **Current thread:** follow non-ephemeral `thread/started` (`/new`, `/clear`)
+  and `status: active` (`/resume`). Persist the id; `thread/loaded/list` cannot
+  say which thread is on screen.
+- **Dropped connection:** codex does not deduplicate. Always send a
+  `clientUserMessageId`, and after a drop look it up with `thread/items/list`
+  (`userMessage.clientId`) before reporting delivery as unknown. Never resend
+  blindly.
+- **Shutdown:** `/quit` leaves the server running, and SIGTERM mid-turn waits for
+  the turn. The wrapper sends SIGTERM, waits a short grace period, sends SIGTERM
+  again, then SIGKILL.
+- **Hooks:** Leo's current install and trust method works without a prompt.
+
+## Known limitation
+
+After `/resume` to an older thread in the TUI, codex announces nothing until that
+thread's next turn. A Leo message sent in that window goes to the previous
+thread, where it is not visible in the TUI. Document it; revisit if codex adds
+a signal.
 
 ## Out of scope
 
