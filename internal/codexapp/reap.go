@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"net"
 	"os"
-	"strings"
 	"syscall"
 	"time"
 
@@ -34,45 +33,6 @@ func defaultReaper() reaper {
 // error wraps ErrLocked. If a server could not be killed, or ctx ended, the
 // files stay.
 func Reap(ctx context.Context, l Launch) error { return defaultReaper().reap(ctx, l) }
-
-// Sweep reaps every launch in dir whose lock is free, leaving those with a
-// live wrapper alone. A lone lock file is left too: it may be a wrapper that
-// is about to lock it. A missing dir is not an error.
-func Sweep(ctx context.Context, dir string) error {
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("codexapp: sweep: %w", err)
-	}
-	seen := map[string]bool{}
-	var errs []error
-	for _, e := range entries {
-		id, ext, _ := strings.Cut(e.Name(), ".")
-		l := Launch{Dir: dir, ID: id}
-		if seen[id] || l.validate() != nil || ("."+ext != socketExt && "."+ext != statusExt) {
-			continue
-		}
-		seen[id] = true
-		if err := defaultReaper().sweepOne(ctx, l); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	return errors.Join(errs...)
-}
-
-func (r reaper) sweepOne(ctx context.Context, l Launch) error {
-	lock, err := l.Lock()
-	if errors.Is(err, ErrLocked) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer func() { _ = lock.Close() }()
-	return r.destroy(ctx, l)
-}
 
 func (r reaper) reap(ctx context.Context, l Launch) error {
 	if err := l.validate(); err != nil {
