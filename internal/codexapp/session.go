@@ -57,6 +57,7 @@ type Session struct {
 	link    *link // the live connection, or nil
 	last    Current
 	owned   map[string]bool // threads that have been current
+	sent    sentMessages
 }
 
 // NewSession prepares a Session; Run drives it.
@@ -146,6 +147,12 @@ func (s *Session) currentMode() Mode {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.mode
+}
+
+func (s *Session) currentLink() *link {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.link
 }
 
 func (s *Session) settle() { s.settleOnce.Do(func() { close(s.settled) }) }
