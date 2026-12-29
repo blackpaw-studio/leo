@@ -714,6 +714,16 @@ func (s *Service) insertWith(m Message, write func(Message) error) (Message, err
 	return m, nil
 }
 
+// Note adds a daemon note to agent's thread, for something about the agent the
+// user should see. After Close it does nothing.
+func (s *Service) Note(agent, text string) {
+	if s.enter() != nil {
+		return
+	}
+	defer s.leave()
+	s.postSystem(agent, text)
+}
+
 // postSystem adds a daemon note to agent's thread.
 func (s *Service) postSystem(agent, text string) {
 	m, err := s.insert(Message{Agent: agent, Direction: DirectionOut, Kind: KindSystem, Text: text}, nil, nil, nil)

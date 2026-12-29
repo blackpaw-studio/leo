@@ -166,15 +166,15 @@ func (f *codexFixture) wrap(launch codexapp.Launch, status codexapp.Status) *fak
 	f.t.Cleanup(func() { _ = lock.Close() })
 	srv := apptest.Listen(f.t, launch.Socket())
 	empty := func(c apptest.Call) { c.Reply(map[string]any{"data": []any{}}) }
-	srv.Handle("thread/resume", empty)
 	srv.Handle("thread/turns/list", empty)
 	srv.Handle("thread/loaded/list", empty)
 	srv.Handle("thread/items/list", empty)
-	srv.Handle("config/read", func(c apptest.Call) { c.Reply(map[string]any{"config": map[string]any{}}) })
+	w := &fakeWrapper{srv: srv, lock: lock}
+	w.reports(configAsAsked, threadAsAsked)
 	if err := launch.WriteStatus(status); err != nil {
 		f.t.Fatal(err)
 	}
-	return &fakeWrapper{srv: srv, lock: lock}
+	return w
 }
 
 func (f *codexFixture) settled() codexapp.Mode {

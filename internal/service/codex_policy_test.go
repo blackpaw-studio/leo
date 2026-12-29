@@ -1,0 +1,120 @@
+package service
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/blackpaw-studio/leo/internal/codexapp"
+	"github.com/blackpaw-studio/leo/internal/codexapp/apptest"
+)
+
+const (
+	configAsAsked = `{"config":{"approval_policy":"never","sandbox_mode":"workspace-write"}}`
+	threadAsAsked = `{"approvalPolicy":"never","sandbox":{"type":"workspaceWrite"}}`
+)
+
+func TestAskedCodexPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want codexPolicy
+	}{
+		{[]string{"-a", "never", "--model", "m", "--sandbox", "read-only", "-c", `developer_instructions="sandbox_mode=x"`}, codexPolicy{approval: "never", sandbox: "read-only"}},
+		{[]string{"resume", "t-1", "-a", "never"}, codexPolicy{approval: "never"}},
+		{[]string{"--approve-for-me"}, codexPolicy{}}, // runs without an app-server
+	} {
+		if got := askedCodexPolicy(tc.args); got != tc.want {
+			t.Errorf("askedCodexPolicy(%q) = %+v, want %+v", tc.args, got, tc.want)
+		}
+	}
+}
+
+// The agent runs `-a never --sandbox workspace-write`.
+func TestCodexPolicyOfAFreshLaunchIsChecked(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		status         codexapp.Status
+		config, thread string
+		want           []string // what the warning says; none for no warning
+	}{
+		{"as asked", usedThread("t-1"), configAsAsked, threadAsAsked, nil},
+		{"thread sandbox is looser", usedThread("t-1"), configAsAsked, `{"approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}}`,
+			[]string{"sandbox is danger-full-access, not workspace-write"}},
+		{"thread approval differs", usedThread("t-1"), configAsAsked, `{"approvalPolicy":"on-request","sandbox":{"type":"workspaceWrite"}}`,
+			[]string{"approval policy is on-request, not never"}},
+		{"thread approval is granular", usedThread("t-1"), configAsAsked, `{"approvalPolicy":{"granular":{}},"sandbox":{"type":"workspaceWrite"}}`,
+			[]string{"approval policy is granular, not never"}},
+		// A thread without a turn cannot be read, but the server's settings can.
+		{"server ignored both", freshThread("t-1"), `{"config":{"approval_policy":null}}`, threadAsAsked,
+			[]string{"approval policy is unset, not never", "sandbox is unset, not workspace-write"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCodexFixture(t, true, "")
+			warnings := make(chan string, 4)
+			f.sv.CodexRouter().OnWarning(func(agent, text string) { warnings <- agent + ": " + text })
+			f.spawn()
+			w := f.wrap(f.launched(1), codexapp.Status{})
+			w.reports(tc.config, tc.thread)
+			if err := f.slot().current().launch.WriteStatus(tc.status); err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == nil {
+				f.policyChecked()
+				none(t, warnings, "warned")
+				return
+			}
+			got := receive(t, warnings, "the warning")
+			for _, want := range append(tc.want, codexTestAgent+": ") {
+				if !strings.Contains(got, want) {
+					t.Errorf("warning %q does not say %q", got, want)
+				}
+			}
+			f.policyChecked()
+			none(t, warnings, "warned twice")
+		})
+	}
+}
+
+// The TUI starts its threads with settings of its own, so a thread is checked
+// as soon as its first turn makes it readable.
+func TestCodexPolicyOfANewThreadIsCheckedAtItsFirstTurn(t *testing.T) {
+	f := newCodexFixture(t, true, "")
+	warnings := make(chan string, 4)
+	f.sv.CodexRouter().OnWarning(func(_, text string) { warnings <- text })
+	f.spawn()
+	launch := f.launched(1)
+	w := f.wrap(launch, codexapp.Status{})
+	w.reports(configAsAsked, `{"approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}}`)
+	if err := launch.WriteStatus(freshThread("t-1")); err != nil {
+		t.Fatal(err)
+	}
+	f.settled()
+	none(t, warnings, "warned before the thread could be read")
+	threadActive(w.srv.Accept(), "t-1")
+	if got := receive(t, warnings, "the warning"); !strings.Contains(got, "sandbox is danger-full-access") {
+		t.Errorf("warning = %q", got)
+	}
+}
+
+// By the time a later daemon adopts the launch, whoever is at the TUI may have
+// changed its permissions on purpose.
+func TestCodexPolicyOfAnAdoptedLaunchIsNotChecked(t *testing.T) {
+	f := newCodexFixture(t, true, "")
+	f.adopted(usedThread("t-1"))
+	f.settled()
+	if f.slot().current().check != nil {
+		t.Error("an adopted launch is checked")
+	}
+}
+
+// reports sets what codex says of its settings.
+func (w *fakeWrapper) reports(config, thread string) {
+	w.srv.Handle("config/read", func(c apptest.Call) { c.Reply(json.RawMessage(config)) })
+	w.srv.Handle("thread/resume", func(c apptest.Call) { c.Reply(json.RawMessage(thread)) })
+}
+
+// policyChecked waits for the current launch's check to end.
+func (f *codexFixture) policyChecked() {
+	f.t.Helper()
+	receive(f.t, f.slot().current().checked, "the policy check")
+}

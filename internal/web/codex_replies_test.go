@@ -218,3 +218,18 @@ func TestCodexHooksFromTheAppServersThreadsAreTheAgents(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexWarningIsNotedInTheAgentsThread(t *testing.T) {
+	cs, router := codexChat(t)
+	if router.onWarn == nil {
+		t.Fatal("nothing listens to codex warnings")
+	}
+	router.onWarn("assistant", "the sandbox is off")
+	page, _, err := cs.store.Messages("assistant", chat.Page{Limit: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page) != 1 || page[0].Kind != chat.KindSystem || page[0].Text != "the sandbox is off" {
+		t.Errorf("thread = %+v", page)
+	}
+}

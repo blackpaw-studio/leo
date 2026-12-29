@@ -1764,7 +1764,7 @@ func superviseProcess(ctx context.Context, tmuxPath, claudePath string, spec Pro
 			}
 			launchArgs, launchSpec, pasteBrief := bridgeLaunchSpec(bl, launchArgs, spec, opening.has(conversation), launchCfg)
 			paneBin, paneArgs := binPath, launchArgs
-			codexRun = sv.planCodexLaunch(id)
+			codexRun = sv.planCodexLaunch(id, spec.WorkDir, launchArgs)
 			if codexRun != nil {
 				launchSpec.codexSocket = codexRun.launch.Socket()
 				paneBin, paneArgs = codexHostCommand(sv.reportCmdOrDefault()[0], codexRun.launch, spec.WorkDir, binPath, launchArgs)

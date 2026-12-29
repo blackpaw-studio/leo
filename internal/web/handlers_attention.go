@@ -187,7 +187,7 @@ func (s *Server) handleAPIAgentHook(w http.ResponseWriter, r *http.Request) {
 	if ours {
 		s.autoCmds.Hook(req.Token, req.Payload)
 		s.feedHook(name, payload)
-		if payload.HookEventName != "Stop" || !s.codexAttached(name) { // see followCodexTurns
+		if payload.HookEventName != "Stop" || !s.codexAttached(name) { // see followCodex
 			s.chatHook(name, req.Token, req.Payload)
 		}
 		if payload.HookEventName == "Stop" || payload.HookEventName == "StopFailure" {

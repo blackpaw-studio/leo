@@ -7,9 +7,10 @@ import (
 	"github.com/blackpaw-studio/leo/internal/codexapp"
 )
 
-// followCodexTurns hands Leo Chat the turns of every codex agent behind an
-// app-server: chat takes their replies from there instead of from a Stop hook.
-func (s *Server) followCodexTurns() {
+// followCodex hands Leo Chat the turns of every codex agent behind an
+// app-server, which it takes their replies from instead of from a Stop hook,
+// and the warnings about them, which it notes in the agent's thread.
+func (s *Server) followCodex() {
 	if s.codex == nil {
 		return
 	}
@@ -18,6 +19,7 @@ func (s *Server) followCodexTurns() {
 			s.chat.OnTurns(agent, chatTurnItems(read.Turns), last.FinalText())
 		}
 	})
+	s.codex.OnWarning(s.chat.Note)
 }
 
 func newestFinished(turns []codexapp.Turn) *codexapp.Turn {

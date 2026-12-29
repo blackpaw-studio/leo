@@ -17,6 +17,12 @@ var (
 type codexRun struct {
 	launch  codexapp.Launch
 	session *codexapp.Session
+	// used is closed once a thread that has had a turn is on screen.
+	used chan struct{}
+	// check compares codex's permissions with what was asked for, closing
+	// checked when done; nil when there is nothing to check.
+	check   func(context.Context)
+	checked chan struct{}
 
 	ctx    context.Context // ends when the launch does
 	cancel context.CancelFunc

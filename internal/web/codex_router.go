@@ -37,6 +37,9 @@ type CodexRouter interface {
 	// OnTurns registers fn for every agent's turns as they are read, and has
 	// them all read once now. A later call replaces fn.
 	OnTurns(fn func(agent string, turns codexapp.ThreadTurns))
+	// OnWarning registers fn for problems with an agent that the user should
+	// act on. A later call replaces fn.
+	OnWarning(fn func(agent, text string))
 }
 
 // WithCodexRouter wires the router. Without one every codex agent is pasted

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/blackpaw-studio/leo/internal/agent"
@@ -27,6 +28,9 @@ type supervisorCodex struct {
 	// onTurns receives every agent's turns as they are read; guarded by the
 	// supervisor's mu.
 	onTurns func(agent string, turns codexapp.ThreadTurns)
+	// onWarning receives what the user should know about an agent; guarded
+	// likewise.
+	onWarning func(agent, text string)
 }
 
 func (s *Supervisor) codexIDs(name string) harness.SessionIDStore {
@@ -55,7 +59,9 @@ func (s *Supervisor) sweepCodexLaunches(ctx context.Context) {
 // planCodexLaunch prepares the app-server side of id's next launch. nil means
 // the launch runs codex as it would without one: the setting is off, or there
 // is no usable socket path.
-func (s *Supervisor) planCodexLaunch(id *procIdentity) *codexRun {
+//
+// args is the codex argv the launch will run in workspace.
+func (s *Supervisor) planCodexLaunch(id *procIdentity, workspace string, args []string) *codexRun {
 	if id.codex == nil {
 		return nil
 	}
@@ -66,6 +72,7 @@ func (s *Supervisor) planCodexLaunch(id *procIdentity) *codexRun {
 		return nil
 	}
 	run := s.newCodexRun(id, launch, false)
+	run.check = s.policyCheck(id, run, workspace, askedCodexPolicy(args))
 	if !id.codex.put(run, nil) {
 		run.close()
 		return nil
@@ -103,15 +110,22 @@ func (s *Supervisor) adoptCodexLaunch(tmuxPath, session string, id *procIdentity
 
 func (s *Supervisor) newCodexRun(id *procIdentity, launch codexapp.Launch, adopted bool) *codexRun {
 	ctx, cancel := context.WithCancel(context.Background())
-	run := &codexRun{launch: launch, ctx: ctx, cancel: cancel}
+	run := &codexRun{launch: launch, ctx: ctx, cancel: cancel, used: make(chan struct{}), checked: make(chan struct{})}
+	sawUse := sync.OnceFunc(func() { close(run.used) })
+	seen := func(c codexapp.Current) {
+		s.storeCodexThread(id, c)
+		if c.Used {
+			sawUse()
+		}
+	}
 	run.session = codexapp.NewSession(launch, codexapp.Deps{
 		Adopted:  adopted,
 		After:    s.codex.after,
-		OnThread: func(c codexapp.Current) { s.storeCodexThread(id, c) },
+		OnThread: seen,
 		// A thread's id can fail to be stored while the agent's record is
 		// being written or renamed; every finished turn tries again.
 		OnTurns: func(turns codexapp.ThreadTurns) {
-			s.storeCodexThread(id, run.session.Current())
+			seen(run.session.Current())
 			s.reportCodexTurns(id, turns)
 		},
 		Logf: func(format string, args ...any) {
@@ -122,7 +136,12 @@ func (s *Supervisor) newCodexRun(id *procIdentity, launch codexapp.Launch, adopt
 }
 
 // start follows the launch once its tmux session exists.
-func (r *codexRun) start() { r.goWait(r.session.Run) }
+func (r *codexRun) start() {
+	r.goWait(r.session.Run)
+	if r.check != nil {
+		r.goWait(r.check)
+	}
+}
 
 // codexHostCommand wraps a codex command in the pane process that runs its
 // app-server.

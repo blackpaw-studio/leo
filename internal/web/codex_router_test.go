@@ -37,6 +37,7 @@ type fakeCodexRouter struct {
 	mu       sync.Mutex
 	sends    []codexSend
 	onTurns  func(string, codexapp.ThreadTurns)
+	onWarn   func(agent, text string)
 	readyErr error
 	located  bool
 }
@@ -65,6 +66,8 @@ func (r *fakeCodexRouter) OnTurns(fn func(string, codexapp.ThreadTurns)) {
 	defer r.mu.Unlock()
 	r.onTurns = fn
 }
+
+func (r *fakeCodexRouter) OnWarning(fn func(agent, text string)) { r.onWarn = fn }
 
 func (r *fakeCodexRouter) sent() []codexSend {
 	r.mu.Lock()
