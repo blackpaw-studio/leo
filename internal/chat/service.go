@@ -63,9 +63,18 @@ type Deliverer interface {
 	Deliver(ctx context.Context, agent, prompt, ref string, starting func()) (captured bool, err error)
 }
 
-// LocateFunc reports whether the prompt delivered under ref is in an agent's
-// conversation.
-type LocateFunc func(ctx context.Context, ref string) (bool, error)
+// Locator asks an agent's conversation about a delivery. Both methods honour
+// ctx, which ends at Close.
+type Locator interface {
+	// Ready blocks until the conversation can be asked, however long the
+	// agent takes to start or be adopted: ctx has no deadline. An error means
+	// it will not become askable in this daemon (the agent is not coming up, or
+	// runs without a socket); it must not block for good on such an agent.
+	Ready(ctx context.Context) error
+	// Locate reports whether the prompt delivered under ref is in the
+	// conversation.
+	Locate(ctx context.Context, ref string) (bool, error)
+}
 
 // Options are a Service's dependencies.
 type Options struct {
@@ -89,9 +98,12 @@ type Options struct {
 	// delivery queued under ref, which its next launch then delivers. Nil
 	// holds nothing.
 	Queued func(agent, ref string) (bool, error)
-	// Locate returns how to ask agent's conversation about a ref, or nil when
-	// it cannot be asked. Nil asks none.
-	Locate func(agent string) LocateFunc
+	// Locate returns how to ask agent's conversation about a ref. It returns
+	// nil (untyped) only for an agent that can never be asked, judged from what
+	// it is (harness, options), never from whether it is running or attached
+	// yet: Recover calls it before agents are restored, and tells the user to
+	// resend a message whose agent gets nil. A nil func asks none.
+	Locate func(agent string) Locator
 	Logf   func(format string, args ...any)
 }
 
@@ -250,8 +262,8 @@ func (s *Service) recoverPending(m Message) {
 		return
 	}
 	if m.DeliveryRef != "" && s.opts.Locate != nil {
-		if locate := s.opts.Locate(m.Agent); locate != nil {
-			s.locateLater(m, locate)
+		if locator := s.opts.Locate(m.Agent); locator != nil {
+			s.locateLater(m, locator)
 			return
 		}
 	}
@@ -269,18 +281,16 @@ func (s *Service) heldInOutbox(m Message) bool {
 	return held
 }
 
-// locateLater settles m in the background, as the lookup may wait for the
+// locateLater settles m in the background, as the lookup waits for the
 // agent's session. A shutdown leaves m pending for the next daemon.
-func (s *Service) locateLater(m Message, locate LocateFunc) {
+func (s *Service) locateLater(m Message, locator Locator) {
 	if s.enter() != nil {
 		return // closing: the next daemon asks
 	}
 	defer s.leave()
 	// Its own queue: new messages do not wait behind the lookup.
 	s.queues.enqueue("locate/"+m.Agent, func() {
-		ctx, cancel := context.WithTimeout(s.ctx, locateTimeout)
-		defer cancel()
-		found, err := locate(ctx, m.DeliveryRef)
+		found, err := s.ask(locator, m.DeliveryRef)
 		switch {
 		case err == nil && found:
 			s.settlePending(m, StateDelivered, "")
@@ -293,6 +303,16 @@ func (s *Service) locateLater(m Message, locate LocateFunc) {
 			s.settlePending(m, StateFailed, noteUnconfirmed)
 		}
 	})
+}
+
+// ask waits for the conversation, then bounds the lookup itself.
+func (s *Service) ask(locator Locator, ref string) (bool, error) {
+	if err := locator.Ready(s.ctx); err != nil {
+		return false, fmt.Errorf("waiting for the conversation: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, locateTimeout)
+	defer cancel()
+	return locator.Locate(ctx, ref)
 }
 
 // settlePending moves m out of pending and posts note, unless something else

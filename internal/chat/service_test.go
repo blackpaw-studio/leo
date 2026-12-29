@@ -208,8 +208,8 @@ type harnessFixture struct {
 	root       string
 	transcript func(ctx context.Context, path string) (string, error)
 	logs       *logRecorder
-	// locate asks the agents' conversations for a ref; nil can't be asked.
-	locate LocateFunc
+	// locator asks the agents' conversations; nil can never be asked.
+	locator *fakeLocator
 }
 
 func newFixture(t *testing.T) *harnessFixture {
@@ -253,7 +253,12 @@ func (f *harnessFixture) newService() *Service {
 		},
 		Config: func() (*config.Config, error) { return f.cfg, nil },
 		Queued: func(agent, ref string) (bool, error) { return f.held[agent+"/"+ref], nil },
-		Locate: func(string) LocateFunc { return f.locate },
+		Locate: func(string) Locator {
+			if f.locator == nil {
+				return nil
+			}
+			return f.locator
+		},
 		TaskRun: func(agent string) (string, string, bool) {
 			r, ok := f.runs[agent]
 			return r[0], r[1], ok

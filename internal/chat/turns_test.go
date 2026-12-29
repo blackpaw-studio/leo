@@ -3,6 +3,7 @@ package chat
 import (
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -58,7 +59,10 @@ func userItem(clientID, text string) TurnItem {
 
 func agentItem(text string) TurnItem { return TurnItem{Kind: TurnAgentMessage, Text: text} }
 
-var turnDone = TurnItem{Kind: TurnCompleted}
+var (
+	turnDone = TurnItem{Kind: TurnEnded, Completed: true}
+	turnCut  = TurnItem{Kind: TurnEnded} // interrupted or failed
+)
 
 func assertStrings(t *testing.T, what string, got []string, want ...string) {
 	t.Helper()
@@ -109,8 +113,7 @@ func TestOnTurnsPeerMessageMidTurnDoesNotCutTheReply(t *testing.T) {
 func TestOnTurnsPersonPromptSupersedes(t *testing.T) {
 	f := newFixture(t)
 	m := f.delivered(t, "hello", StateDelivered)
-	// The first turn was interrupted: no completion marker.
-	f.svc.OnTurns("assistant", []TurnItem{chatItem(m), agentItem("partway"), userItem("", "something else"), agentItem("other answer"), turnDone}, "other answer")
+	f.svc.OnTurns("assistant", []TurnItem{chatItem(m), agentItem("partway"), turnCut, userItem("", "something else"), agentItem("other answer"), turnDone}, "other answer")
 	assertStrings(t, "replies", f.replies(t), m.ID+"|partway")
 }
 
@@ -197,4 +200,75 @@ func TestOnTurnsAfterCloseLeavesCapturesPending(t *testing.T) {
 	if !f.logs.has("assistant", "captures left pending") {
 		t.Fatal("not logged")
 	}
+}
+
+// A prompt steered into the running turn folds in, whoever sent it.
+func TestOnTurnsSteeredPromptFoldsIntoTheTurn(t *testing.T) {
+	for name, steer := range map[string]TurnItem{
+		"typed": userItem("", "also Y"),
+		"web":   userItem("web-1", "also Y"),
+		"task":  userItem("task-1", "also Y"),
+		"peer":  userItem("agent-1", "also Y"),
+	} {
+		for said, before := range map[string][]TurnItem{"silent": nil, "after text": {agentItem("Looking")}} {
+			t.Run(name+" "+said, func(t *testing.T) {
+				f := newFixture(t)
+				m := f.delivered(t, "hello", StateDelivered)
+				items := append([]TurnItem{chatItem(m)}, before...)
+				f.svc.OnTurns("assistant", append(items, steer, agentItem("final"), turnDone), "final")
+				assertStrings(t, "replies", f.replies(t), m.ID+"|final")
+			})
+		}
+	}
+}
+
+func TestOnTurnsPeerOpenedTurnSupersedesAnInterruptedOne(t *testing.T) {
+	f := newFixture(t)
+	m := f.delivered(t, "hello", StateDelivered)
+	f.svc.OnTurns("assistant", []TurnItem{
+		chatItem(m), agentItem("partway"), turnCut,
+		userItem("agent-9f1c", "from a peer"), agentItem("peer answer"), turnDone,
+	}, "peer answer")
+	assertStrings(t, "replies", f.replies(t), m.ID+"|partway")
+}
+
+func TestOnTurnsChatPostInAnInterruptedTurnDoesNotSuppressTheNext(t *testing.T) {
+	f := newFixture(t)
+	first := f.delivered(t, "one", StateDelivered)
+	second := f.delivered(t, "two", StateDelivered)
+	f.svc.OnTurns("assistant", []TurnItem{
+		chatItem(first), {Kind: TurnToolCall, Tool: "leo_chat_post"}, turnCut,
+		chatItem(second), agentItem("answer two"), turnDone,
+	}, "answer two")
+	assertStrings(t, "replies", f.replies(t), second.ID+"|answer two")
+}
+
+func TestOnTurnsCutTurnWaitsForACompletedOne(t *testing.T) {
+	f := newFixture(t)
+	m := f.delivered(t, "hello", StateDelivered)
+	f.svc.OnTurns("assistant", []TurnItem{chatItem(m), agentItem("partway"), turnCut}, "")
+	assertStrings(t, "captures", f.pendingCaptures(t), m.ID)
+	assertStrings(t, "replies", f.replies(t))
+}
+
+// As at a claude Stop: the next chat message owns the reply.
+func TestOnTurnsCutChatTurnFollowedByAChatTurnRepliesToTheLater(t *testing.T) {
+	f := newFixture(t)
+	first := f.delivered(t, "one", StateDelivered)
+	second := f.delivered(t, "two", StateDelivered)
+	f.svc.OnTurns("assistant", []TurnItem{chatItem(first), agentItem("partway"), turnCut, chatItem(second), agentItem("answer two"), turnDone}, "answer two")
+	assertStrings(t, "replies", f.replies(t), second.ID+"|answer two")
+	assertStrings(t, "captures", f.pendingCaptures(t))
+}
+
+func TestOnTurnsConcurrentReadsPostOnce(t *testing.T) {
+	f := newFixture(t)
+	m := f.delivered(t, "hello", StateDelivered)
+	items := []TurnItem{chatItem(m), agentItem("hi"), turnDone}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() { f.svc.OnTurns("assistant", items, "hi") })
+	}
+	wg.Wait()
+	assertStrings(t, "replies", f.replies(t), m.ID+"|hi")
 }
