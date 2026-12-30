@@ -87,6 +87,32 @@ func AskedModel(args []string) string {
 	return ""
 }
 
+// Permissions is what an interactive argv from Args asks codex for, in
+// config.toml's words. "" is a setting it leaves to codex.
+type Permissions struct{ Approval, Sandbox, Reviewer string }
+
+// AskedPermissions reads args as SplitArgs gives them to the app-server. It is
+// zero for an argv SplitArgs refuses.
+func AskedPermissions(args []string) Permissions {
+	server, _, err := SplitArgs(args)
+	if err != nil {
+		return Permissions{}
+	}
+	var asked Permissions
+	for _, arg := range server {
+		key, value, _ := strings.Cut(arg, "=")
+		switch key {
+		case "approval_policy":
+			asked.Approval = strings.Trim(value, `"`)
+		case "sandbox_mode":
+			asked.Sandbox = strings.Trim(value, `"`)
+		case "approvals_reviewer":
+			asked.Reviewer = strings.Trim(value, `"`)
+		}
+	}
+	return asked
+}
+
 // serverSettings maps the flags that become a config key on the server.
 var serverSettings = map[string]string{
 	"-a":        "approval_policy",

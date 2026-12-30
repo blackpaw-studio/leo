@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -16,26 +17,26 @@ import (
 // it stays under the minute a daemon's chat messages and tasks wait.
 const loadTimeout = 45 * time.Second
 
-// loadThread resumes the thread the launch opens on with the model asked
-// for, as `codex resume` would apply it.
+// loadThread resumes the thread the launch opens on with the model and
+// permissions asked for, as `codex resume` would apply them. A resumed thread
+// otherwise keeps those it was saved with.
 //
-// Whoever resumes a thread first decides its model: a later thread/resume, the
+// Whoever resumes a thread first decides these: a later thread/resume, the
 // attached TUI's included, changes nothing. So this comes before the status
-// that lets the daemon connect, and before the TUI. A model chosen in the TUI
-// afterwards holds as usual.
+// that lets the daemon connect, and before the TUI. What the user changes in
+// the TUI afterwards holds as usual.
 //
-// A refusal is left for the TUI to show. An error means the server is not
-// usable (it died, or took longer than loadTimeout), or signalled that a signal
-// ended the wait.
+// Any failure means codex must run directly, where its flags apply: a thread
+// left to the TUI could run on looser saved permissions. It is signalled when a
+// signal ended the wait.
 func (h *host) loadThread(ctx context.Context, server Process, conn *codexapp.Conn, thread string) error {
-	model := codex.AskedModel(h.spec.Args)
-	if thread == "" || model == "" {
+	if thread == "" {
 		return nil
 	}
 	callCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- codexapp.ResumeThread(callCtx, conn, thread, model) }()
+	go func() { done <- h.resumeAsAsked(callCtx, conn, thread) }()
 	giveUp := func(err error) error {
 		cancel()
 		<-done
@@ -48,9 +49,10 @@ func (h *host) loadThread(ctx context.Context, server Process, conn *codexapp.Co
 			var refused *codexapp.RPCError
 			switch {
 			case errors.As(err, &refused):
-				h.logf("loading the thread with the asked model: %v", err)
-				return nil
-			case ctx.Err() != nil:
+				// The server's words stay in its log.
+				h.logf("loading the thread: %v", err)
+				return errors.New("the app-server refused to load the thread")
+			case err != nil && ctx.Err() != nil:
 				return signalled{syscall.SIGTERM}
 			}
 			return err
@@ -64,4 +66,27 @@ func (h *host) loadThread(ctx context.Context, server Process, conn *codexapp.Co
 			}
 		}
 	}
+}
+
+// resumeAsAsked is the thread/resume of loadThread.
+func (h *host) resumeAsAsked(ctx context.Context, conn *codexapp.Conn, thread string) error {
+	workspace := h.spec.Workspace
+	if resolved, err := filepath.EvalSymlinks(workspace); err == nil {
+		workspace = resolved // as codex names it
+	}
+	permissions := codex.AskedPermissions(h.spec.Args)
+	asked := codexapp.Overrides{
+		Model:    codex.AskedModel(h.spec.Args),
+		Approval: permissions.Approval, Sandbox: permissions.Sandbox, Reviewer: permissions.Reviewer,
+		WorkspaceRoots: []string{workspace},
+	}
+	if asked.Sandbox == "" {
+		// Left unsaid, the saved one would stay.
+		sandbox, err := codexapp.DefaultSandbox(ctx, conn, workspace)
+		if err != nil {
+			return err
+		}
+		asked.Sandbox = sandbox
+	}
+	return codexapp.ResumeThread(ctx, conn, thread, asked)
 }

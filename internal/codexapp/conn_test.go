@@ -375,7 +375,7 @@ func TestResumeThreadOutlivesTheLimitOfACall(t *testing.T) {
 	conn.limits.rpcTimeout = 300 * time.Millisecond
 
 	done := make(chan error, 1)
-	go func() { done <- ResumeThread(testContext(t), conn, "abc", "m1") }()
+	go func() { done <- ResumeThread(testContext(t), conn, "abc", Overrides{Model: "m1"}) }()
 	held := await(t, resumes, "the resume")
 	// A call made after it gives up, so the resume is past the limit too.
 	if err := conn.Call(testContext(t), "never", nil, nil); !errors.Is(err, context.DeadlineExceeded) {

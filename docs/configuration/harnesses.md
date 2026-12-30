@@ -334,13 +334,19 @@ What changes for the agent:
   call `leo_chat_post`.
 - The stored session id follows `/new` and `/clear`.
 
-A resumed conversation uses the template's `model`, as it does without
-`app_server`, even if it was saved with another one; its saved reasoning effort
-is then dropped for the one in `~/.codex/config.toml`. A model you pick with
-`/model` holds until the agent's next launch. Without a `model` on the
-template, the conversation keeps its saved one. The saved approval policy and
-reviewer are kept either way (see **Permission check** below), although without
-`app_server`, `approve-for-me` replaces them.
+A resumed conversation gets the template's `model` and permissions, as it does
+without `app_server`, whatever it was saved with: the approval policy, the
+sandbox with its network access and writable directories, and, for
+`approve-for-me`, the approvals reviewer. Without a `permission_mode` it gets
+the sandbox a new conversation would. With the other modes a saved automatic
+reviewer is kept, which does nothing while codex never asks for approval.
+
+With a `model` on the template, the saved reasoning effort is dropped for the
+one in `~/.codex/config.toml`; without one, the conversation keeps its saved
+model and effort. A model you pick with `/model`, or permissions you pick with
+`/permissions`, hold until the agent's next launch, including through a leo
+daemon restart. A conversation you switch to with `/resume` keeps its own saved
+settings, with or without `app_server`.
 
 `leo attach` still shows the normal TUI. The server belongs to the pane: it ends
 when the TUI exits and keeps running through a leo daemon restart. If it
@@ -366,9 +372,9 @@ off, when:
 
 - codex is older than 0.180.0 or its version cannot be read, or
 - the app-server does not start or cannot be reached, or
-- it takes more than 45 seconds to load the conversation being resumed (which
-  leo asks it to do when the template sets a `model`), as a very large one or a
-  slow `required` MCP server can.
+- the conversation being resumed cannot be loaded with the template's
+  permissions: codex refuses, or it takes more than 45 seconds, as a very large
+  one or a slow `required` MCP server can.
 
 While a conversation loads, Leo Chat messages and tasks wait for it. A message
 sent over the HTTP API or `leo_send_message` waits at most 25 seconds, then

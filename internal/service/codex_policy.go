@@ -33,23 +33,9 @@ var errPolicyUnsaid = errors.New("codex did not say what its thread uses")
 
 // askedCodexPolicy is what a launch argv asks the app-server for.
 func askedCodexPolicy(args []string) codexPolicy {
-	server, _, err := codex.SplitArgs(args)
-	if err != nil {
-		return codexPolicy{} // the wrapper runs this launch directly
-	}
-	var asked codexPolicy
-	for _, arg := range server {
-		key, value, _ := strings.Cut(arg, "=")
-		switch key {
-		case "approval_policy":
-			asked.approval = strings.Trim(value, `"`)
-		case "sandbox_mode":
-			asked.sandbox = strings.Trim(value, `"`)
-		case "approvals_reviewer":
-			asked.reviewer = strings.Trim(value, `"`)
-		}
-	}
-	return asked
+	// Zero for an argv the wrapper runs directly.
+	asked := codex.AskedPermissions(args)
+	return codexPolicy{approval: asked.Approval, sandbox: asked.Sandbox, reviewer: asked.Reviewer}
 }
 
 // differs says how got departs from what was asked for, "" when it does not.
@@ -69,10 +55,8 @@ func (asked codexPolicy) differs(got codexPolicy) string {
 
 // policyCheck compares run's settings with asked: once as soon as the session
 // is up, and once after the first turn that starts in this launch. The first
-// can be too early: a new thread cannot be read before it has a turn, and one
-// being resumed shows the server's own settings until it is loaded, which the
-// wrapper does before the session is up only when a model is set; otherwise the
-// TUI does.
+// can be too early: a new thread cannot be read before it has a turn. A
+// resumed one already has the settings the wrapper loaded it with.
 // The first difference is logged and reported to the OnWarning handler. nil
 // means there is nothing to compare.
 func (s *Supervisor) policyCheck(id *procIdentity, run *codexRun, workspace string, asked codexPolicy) func(context.Context) {
@@ -205,17 +189,7 @@ func approvalName(raw json.RawMessage) string {
 // sandboxName is a sandbox in config.toml's words. A thread reports it in
 // others.
 func sandboxName(reported string) string {
-	switch reported {
-	case "":
-		return "unset"
-	case "readOnly":
-		return "read-only"
-	case "workspaceWrite":
-		return "workspace-write"
-	case "dangerFullAccess":
-		return "danger-full-access"
-	}
-	return reported
+	return cmp.Or(codexapp.SandboxMode(reported), reported, "unset")
 }
 
 // warnCodex logs a problem the user should act on and hands it to the

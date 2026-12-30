@@ -1,6 +1,7 @@
 package codexhost
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -27,10 +28,11 @@ import (
 const (
 	fakeEnv     = "CODEXHOST_FAKE"
 	fakeDirEnv  = "CODEXHOST_FAKE_DIR"      // where each role records its argv
-	serverEnv   = "CODEXHOST_FAKE_SERVER"   // "", exit, nolisten, ignore-term, {refuse,die-on,hang-on}-resume
+	serverEnv   = "CODEXHOST_FAKE_SERVER"   // "", exit, nolisten, ignore-term, {refuse,die-on,hang-on}-resume, refuse-start
 	versionEnv  = "CODEXHOST_FAKE_VERSION"  // reported by initialize
 	tuiEnv      = "CODEXHOST_FAKE_TUI"      // exit:N, hang, ignore-term
 	announceEnv = "CODEXHOST_FAKE_ANNOUNCE" // thread the TUI starts
+	sandboxEnv  = "CODEXHOST_FAKE_SANDBOX"  // a new thread's sandbox type
 )
 
 // What the fake server logs when it comes up.
@@ -39,7 +41,7 @@ const (
 	serverStderr = "ERROR rmcp::transport::worker: fake server stderr"
 )
 
-// resumeRecord is a thread/resume as the fake server saw it arrive.
+// resumeRecord is a call that loads a thread, as the fake server saw it arrive.
 type resumeRecord struct {
 	Params    map[string]any
 	Announced bool // the launch's status was already written
@@ -159,7 +161,7 @@ func (s *fakeAppServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
-		s.recordResume(data)
+		s.recordLoad(data)
 		var f struct {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
@@ -191,18 +193,22 @@ func obeyResume() bool {
 	return true
 }
 
-// recordResume notes a thread/resume before it is answered.
-func (s *fakeAppServer) recordResume(data []byte) {
+// recordLoad notes a thread/start or thread/resume before it is answered.
+func (s *fakeAppServer) recordLoad(data []byte) {
 	var f struct {
 		Method string
 		Params map[string]any
 	}
-	if json.Unmarshal(data, &f) != nil || f.Method != "thread/resume" {
+	name, ok := "", false
+	if json.Unmarshal(data, &f) == nil {
+		name, ok = map[string]string{"thread/start": "start", "thread/resume": "resume"}[f.Method]
+	}
+	if !ok {
 		return
 	}
 	_, err := os.Stat(strings.TrimPrefix(s.status, "unix://"))
 	record, _ := json.Marshal(resumeRecord{Params: f.Params, Announced: err == nil})
-	path := filepath.Join(os.Getenv(fakeDirEnv), "resume.json")
+	path := filepath.Join(os.Getenv(fakeDirEnv), name+".json")
 	_ = os.WriteFile(path+".tmp", record, 0o600)
 	_ = os.Rename(path+".tmp", path)
 }
@@ -225,6 +231,12 @@ func (s *fakeAppServer) answer(from *websocket.Conn, method string, p fakeParams
 			version = "0.180.0"
 		}
 		return map[string]string{"userAgent": "leo/" + version + " (fake)"}
+	case "thread/start":
+		if os.Getenv(serverEnv) == "refuse-start" {
+			return nil
+		}
+		sandbox := cmp.Or(os.Getenv(sandboxEnv), "workspaceWrite")
+		return map[string]any{"thread": map[string]any{"id": "defaults"}, "sandbox": map[string]any{"type": sandbox}}
 	case "fake/announce":
 		s.loaded[p.ThreadID] = map[string]any{"type": "idle"}
 		s.notifyOthers(from, "thread/started", map[string]any{"thread": map[string]any{"id": p.ThreadID}})

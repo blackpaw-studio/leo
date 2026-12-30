@@ -188,3 +188,22 @@ func TestAskedModelReadsWhatArgsAsksFor(t *testing.T) {
 		}
 	}
 }
+
+func TestAskedPermissionsReadsEachPermissionMode(t *testing.T) {
+	for mode, want := range map[string]Permissions{
+		"":                   {Approval: "never"},
+		"read-only":          {Approval: "never", Sandbox: "read-only"},
+		"workspace-write":    {Approval: "never", Sandbox: "workspace-write"},
+		"danger-full-access": {Approval: "never", Sandbox: "danger-full-access"},
+		"approve-for-me":     {Approval: "on-request", Sandbox: "workspace-write", Reviewer: "auto_review"},
+	} {
+		args, err := Codex{}.Args(harness.LaunchSpec{Kind: harness.KindAgent, Options: Options{PermissionMode: mode}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		args = append([]string{"resume", "abc"}, args...)
+		if got := AskedPermissions(args); got != want {
+			t.Errorf("AskedPermissions(%q) = %+v, want %+v", mode, got, want)
+		}
+	}
+}

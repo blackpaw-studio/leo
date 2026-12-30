@@ -71,7 +71,9 @@ func TestResumeIsRetriedUntilTheRolloutExists(t *testing.T) {
 			c.Fail(-32600, "no rollout found for thread id a")
 			return
 		}
-		if param(c, "threadId") != "a" || !strings.Contains(string(c.Params), `"excludeTurns":true`) {
+		// Nothing else: a setting here would undo what the user changed in
+		// the TUI once the thread had been unloaded.
+		if string(c.Params) != `{"excludeTurns":true,"threadId":"a"}` {
 			t.Errorf("resume %s", c.Params)
 		}
 		c.Reply(map[string]any{})
