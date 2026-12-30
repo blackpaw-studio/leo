@@ -371,6 +371,8 @@ persistent tasks. One-shot tasks and `leo_dispatch` runs ignore it.
 off, when:
 
 - codex is older than 0.180.0 or its version cannot be read, or
+- the launch forks a conversation (`leo agent copy`), because over the
+  app-server the fork would keep the original's permissions, or
 - the app-server does not start or cannot be reached, or
 - the conversation being resumed cannot be loaded with the template's
   permissions: codex refuses, or it takes more than 45 seconds, as a very large

@@ -143,22 +143,31 @@ func TestHostDoesNotResumeAgainAfterItsConnectionDrops(t *testing.T) {
 	f.result()
 }
 
-// A new or forked thread takes the server's settings.
-func TestHostLeavesOtherThreadsToTheTUI(t *testing.T) {
-	for name, args := range map[string][]string{
-		"new thread": {"--model", "m1"},
-		"fork":       {"fork", "abc", "--model", "m1"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newFixture(t, args...)
-			t.Setenv(tuiEnv, "exit:0")
-			f.run()
-			f.result()
+// A new thread takes the server's settings.
+func TestHostLeavesANewThreadToTheTUI(t *testing.T) {
+	f := newFixture(t, "--model", "m1")
+	t.Setenv(tuiEnv, "exit:0")
+	f.run()
+	f.result()
 
-			if got, ok := f.resumeCall(); ok {
-				t.Errorf("thread/resume = %v, want none", got.Params)
-			}
-		})
+	if got, ok := f.resumeCall(); ok {
+		t.Errorf("thread/resume = %v", got.Params)
+	}
+}
+
+// Over the app-server a fork keeps the permissions of the thread it copies,
+// whatever the server was told. Run directly, codex applies the launch's.
+func TestHostRunsAForkDirectly(t *testing.T) {
+	f := newFixture(t, "fork", "abc", "-a", "never", "--sandbox", "read-only")
+	f.run()
+	f.result()
+
+	receive(t, f.execs, "exec")
+	if got := f.status(); got.Mode != codexapp.ModeDirect || !strings.Contains(got.Reason, "fork") {
+		t.Errorf("status = %+v, want direct, for the fork", got)
+	}
+	if f.process("app-server") != nil {
+		t.Error("started an app-server")
 	}
 }
 

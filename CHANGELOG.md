@@ -14,7 +14,8 @@ All notable user-visible changes to Leo are documented here.
   conversation kept the sandbox, network access, writable directories and
   approval policy it was saved with, which could be looser than the template's.
   It now gets the template's, as without `app_server`, or codex runs without
-  the app-server if it cannot.
+  the app-server if it cannot. A launch that forks a conversation also runs
+  without it until the next restart.
 
 - **Codex app-server agents resume on the template's model.** A resumed
   conversation kept the model it was saved with; it now takes the configured

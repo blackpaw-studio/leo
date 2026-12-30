@@ -105,6 +105,12 @@ func (h *host) hosted(ctx context.Context, launch codexapp.Launch) (int, error) 
 	if err != nil {
 		return h.direct(&launch, err.Error())
 	}
+	// thread/fork over the app-server keeps the source's saved permissions,
+	// whatever the server or the TUI is told. The next launch resumes the copy,
+	// with the launch's.
+	if len(tuiArgs) > 0 && tuiArgs[0] == "fork" {
+		return h.direct(&launch, "a fork run over the app-server would keep the original's permissions")
+	}
 	closeLog := h.openLog(launch)
 	defer closeLog() // after the server has stopped
 	server, err := h.startServer(serverArgs)
