@@ -27,7 +27,10 @@ while a second client is attached; TUI reconnecting after a server crash.
    starts `codex app-server --listen unix://<socket>`, then the TUI with
    `--remote`. It exits when the TUI exits and takes the server with it. The
    server therefore survives a Leo daemon restart, and hook environment, cwd and
-   MCP config stay separate per agent.
+   MCP config stay separate per agent. The server's stdout and stderr go to a
+   size-capped log per launch in `state/codex/logs/`, never to the pane (they
+   would be drawn over the TUI) or the service log. So do the wrapper's own
+   messages while the TUI is on screen.
 2. **Settings go on the server.** Sandbox, approval policy, model, MCP servers
    and writable roots are passed to the app-server. As TUI flags, MCP overrides
    are silently ignored and permission flags fail on resume. `approve-for-me`
@@ -35,6 +38,15 @@ while a second client is attached; TUI reconnecting after a server crash.
    `approvals_reviewer="auto_review"`. As server settings these stay in force
    after `/new` and `/clear`, where codex on its own takes any defaults set in
    `config.toml`. Accepted by the owner on 2026-12-29.
+   A resumed thread ignores the server's settings in favor of its saved ones,
+   and whoever resumes it first decides them: later `thread/resume` calls, the
+   TUI's flags included, change nothing. So the wrapper resumes the thread with
+   the launch's model, approval policy, sandbox, reviewer and cwd before publishing
+   the status the daemon waits for, and before starting the TUI. It also
+   replaces the runtime workspace roots, or a saved writable root survives, and
+   asks the server for its default sandbox (on an ephemeral thread) when the
+   launch names none. If that fails, codex runs directly. This matches what
+   `codex resume` does without the app-server.
 3. **Sending uses `turn/start`.** It starts a turn when idle and steers when
    busy, so there is no busy check to race with.
 4. **Thread tracking.** Leo follows the TUI's current thread through
@@ -57,6 +69,12 @@ All four items that had to be proven first passed. Details the build relies on:
 - **Settings:** `-c` on `codex app-server` applies sandbox, approval policy,
   model, effort, developer instructions, writable roots, shell environment and
   MCP servers, beats `config.toml`, and holds after a restart plus `resume`.
+  Correction: a resumed thread keeps its saved model, effort, approval policy,
+  sandbox and reviewer. `thread/resume` with `model`, `approvalPolicy`,
+  `sandbox`, `approvalsReviewer` and `runtimeWorkspaceRoots` replaces them, as
+  `codex resume`'s flags do. It keeps its saved cwd too, which `cwd` in that
+  first call replaces; the TUI's `-C` cannot. `config` writable roots in that call, and
+  `thread/settings/update`, do not remove a saved root.
 - **cwd:** threads take the server process's cwd. Start the server in the
   workspace and also pass `-C` to the TUI.
 - **First reply:** `thread/resume` fails with "no rollout found" until the first

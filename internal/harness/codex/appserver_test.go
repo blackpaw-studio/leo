@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/blackpaw-studio/leo/internal/harness"
 )
 
 func TestSplitArgsOption(t *testing.T) {
@@ -169,6 +171,39 @@ func TestSplitArgsOptionCoversEveryArgv(t *testing.T) {
 			if len(server)%2 != 0 {
 				t.Errorf("%s: server args are not all -c pairs: %q", name, server)
 			}
+		}
+	}
+}
+
+func TestAskedModelReadsWhatArgsAsksFor(t *testing.T) {
+	for _, model := range []string{"", "gpt-6-luna"} {
+		args, err := Codex{}.Args(harness.LaunchSpec{
+			Kind: harness.KindAgent, Options: Options{}, Model: model, SystemContext: "--model not-this-one",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := AskedModel(args); got != model {
+			t.Errorf("AskedModel(Args(%q)) = %q", model, got)
+		}
+	}
+}
+
+func TestAskedPermissionsReadsEachPermissionMode(t *testing.T) {
+	for mode, want := range map[string]Permissions{
+		"":                   {Approval: "never"},
+		"read-only":          {Approval: "never", Sandbox: "read-only"},
+		"workspace-write":    {Approval: "never", Sandbox: "workspace-write"},
+		"danger-full-access": {Approval: "never", Sandbox: "danger-full-access"},
+		"approve-for-me":     {Approval: "on-request", Sandbox: "workspace-write", Reviewer: "auto_review"},
+	} {
+		args, err := Codex{}.Args(harness.LaunchSpec{Kind: harness.KindAgent, Options: Options{PermissionMode: mode}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		args = append([]string{"resume", "abc"}, args...)
+		if got := AskedPermissions(args); got != want {
+			t.Errorf("AskedPermissions(%q) = %+v, want %+v", mode, got, want)
 		}
 	}
 }

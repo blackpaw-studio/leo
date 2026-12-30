@@ -103,12 +103,18 @@ func execProcess(path string, argv []string) error {
 	return syscall.Exec(resolved, argv, os.Environ()) // #nosec G204 -- the codex binary and argv leo built
 }
 
+func tick(every time.Duration) (<-chan time.Time, func()) {
+	t := time.NewTicker(every)
+	return t.C, t.Stop
+}
+
 // DefaultDeps runs real processes on this process's terminal.
 func DefaultDeps() Deps {
 	return Deps{
 		Start:   start,
 		Signals: notifySignals,
 		After:   time.After,
+		Every:   tick,
 		Exec:    execProcess,
 		Stdin:   os.Stdin,
 		Stdout:  os.Stdout,

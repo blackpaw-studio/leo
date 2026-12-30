@@ -364,3 +364,25 @@ func TestNoNotificationIsDeliveredAfterClose(t *testing.T) {
 		t.Errorf("handler ran %d times, want 1", len(calls))
 	}
 }
+
+// Loading a thread can take far longer than any other call.
+func TestResumeThreadOutlivesTheLimitOfACall(t *testing.T) {
+	srv := apptest.New(t)
+	resumes := make(chan apptest.Call, 1)
+	srv.Handle("thread/resume", func(c apptest.Call) { resumes <- c })
+	srv.Handle("never", func(apptest.Call) {})
+	conn, _ := dialFake(t, srv)
+	conn.limits.rpcTimeout = 300 * time.Millisecond
+
+	done := make(chan error, 1)
+	go func() { done <- ResumeThread(testContext(t), conn, "abc", Overrides{Model: "m1"}) }()
+	held := await(t, resumes, "the resume")
+	// A call made after it gives up, so the resume is past the limit too.
+	if err := conn.Call(testContext(t), "never", nil, nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Call() = %v, want the limit", err)
+	}
+	held.Reply(map[string]any{})
+	if err := await(t, done, "the resume to return"); err != nil {
+		t.Fatalf("ResumeThread() = %v", err)
+	}
+}

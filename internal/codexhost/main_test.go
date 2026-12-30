@@ -1,6 +1,7 @@
 package codexhost
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -27,11 +28,24 @@ import (
 const (
 	fakeEnv     = "CODEXHOST_FAKE"
 	fakeDirEnv  = "CODEXHOST_FAKE_DIR"      // where each role records its argv
-	serverEnv   = "CODEXHOST_FAKE_SERVER"   // "", exit, nolisten, ignore-term
+	serverEnv   = "CODEXHOST_FAKE_SERVER"   // "", exit, nolisten, ignore-term, {refuse,die-on,hang-on}-resume, refuse-start
 	versionEnv  = "CODEXHOST_FAKE_VERSION"  // reported by initialize
 	tuiEnv      = "CODEXHOST_FAKE_TUI"      // exit:N, hang, ignore-term
 	announceEnv = "CODEXHOST_FAKE_ANNOUNCE" // thread the TUI starts
+	sandboxEnv  = "CODEXHOST_FAKE_SANDBOX"  // a new thread's sandbox type
 )
+
+// What the fake server logs when it comes up.
+const (
+	serverStdout = "fake server stdout"
+	serverStderr = "ERROR rmcp::transport::worker: fake server stderr"
+)
+
+// resumeRecord is a call that loads a thread, as the fake server saw it arrive.
+type resumeRecord struct {
+	Params    map[string]any
+	Announced bool // the launch's status was already written
+}
 
 func TestMain(m *testing.M) {
 	if os.Getenv(fakeEnv) != "" {
@@ -90,7 +104,9 @@ func fakeServer(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	s := &fakeAppServer{clients: map[*websocket.Conn]bool{}, loaded: map[string]any{}, reads: map[string]int{}}
+	fmt.Println(serverStdout)
+	fmt.Fprintln(os.Stderr, serverStderr)
+	s := &fakeAppServer{status: strings.TrimSuffix(argAfter(args, "--listen"), ".sock") + ".json", clients: map[*websocket.Conn]bool{}, loaded: map[string]any{}, reads: map[string]int{}}
 	err = http.Serve(ln, s) // #nosec G114 -- a test fake on a private socket
 	fmt.Fprintln(os.Stderr, err)
 	return 1
@@ -119,6 +135,7 @@ type fakeAppServer struct {
 	loaded  map[string]any           // announced threads and their status
 	reads   map[string]int           // thread/read calls, by thread
 	refused string                   // a method answered with an error
+	status  string                   // the launch's status file
 }
 
 type fakeParams struct {
@@ -144,6 +161,7 @@ func (s *fakeAppServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
+		s.recordLoad(data)
 		var f struct {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
@@ -162,8 +180,44 @@ func (s *fakeAppServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// obeyResume acts out serverEnv's way with a thread/resume; false refuses it.
+func obeyResume() bool {
+	switch os.Getenv(serverEnv) {
+	case "refuse-resume":
+		return false
+	case "die-on-resume":
+		os.Exit(3)
+	case "hang-on-resume":
+		sleepForever()
+	}
+	return true
+}
+
+// recordLoad notes a thread/start or thread/resume before it is answered.
+func (s *fakeAppServer) recordLoad(data []byte) {
+	var f struct {
+		Method string
+		Params map[string]any
+	}
+	name, ok := "", false
+	if json.Unmarshal(data, &f) == nil {
+		name, ok = map[string]string{"thread/start": "start", "thread/resume": "resume"}[f.Method]
+	}
+	if !ok {
+		return
+	}
+	_, err := os.Stat(strings.TrimPrefix(s.status, "unix://"))
+	record, _ := json.Marshal(resumeRecord{Params: f.Params, Announced: err == nil})
+	path := filepath.Join(os.Getenv(fakeDirEnv), name+".json")
+	_ = os.WriteFile(path+".tmp", record, 0o600)
+	_ = os.Rename(path+".tmp", path)
+}
+
 // answer returns the result of a call, or nil for an error reply.
 func (s *fakeAppServer) answer(from *websocket.Conn, method string, p fakeParams) any {
+	if method == "thread/resume" && !obeyResume() {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if method == s.refused {
@@ -177,6 +231,12 @@ func (s *fakeAppServer) answer(from *websocket.Conn, method string, p fakeParams
 			version = "0.180.0"
 		}
 		return map[string]string{"userAgent": "leo/" + version + " (fake)"}
+	case "thread/start":
+		if os.Getenv(serverEnv) == "refuse-start" {
+			return nil
+		}
+		sandbox := cmp.Or(os.Getenv(sandboxEnv), "workspaceWrite")
+		return map[string]any{"thread": map[string]any{"id": "defaults"}, "sandbox": map[string]any{"type": sandbox}}
 	case "fake/announce":
 		s.loaded[p.ThreadID] = map[string]any{"type": "idle"}
 		s.notifyOthers(from, "thread/started", map[string]any{"thread": map[string]any{"id": p.ThreadID}})

@@ -3,6 +3,7 @@ package codexhost
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"syscall"
 	"time"
@@ -36,6 +37,7 @@ func (h *host) supervise(ctx context.Context, server Process, stopServer func(),
 		case <-tui.Done():
 			// A server that is already gone took the TUI with it.
 			if exited(server) {
+				h.reportServerDeath(server)
 				return exitServerDied
 			}
 			stopServer()
@@ -43,6 +45,7 @@ func (h *host) supervise(ctx context.Context, server Process, stopServer func(),
 		case <-server.Done():
 			h.logf("the app-server exited with status %d; ending the TUI", server.ExitCode())
 			h.stopTUI(tui)
+			h.reportServerDeath(server)
 			return exitServerDied
 		case sig := <-h.signals:
 			if _, ok := stopSignal(sig); ok {
@@ -52,6 +55,12 @@ func (h *host) supervise(ctx context.Context, server Process, stopServer func(),
 			return h.shutdown(stopServer, tui)
 		}
 	}
+}
+
+// reportServerDeath says, once the TUI is off the screen, where to look.
+func (h *host) reportServerDeath(server Process) {
+	h.tuiOnScreen.Store(false)
+	h.logf("%s", h.naming(fmt.Errorf("the app-server exited with status %d", server.ExitCode())))
 }
 
 // shutdown stops both children at once: the launch may have only seconds.

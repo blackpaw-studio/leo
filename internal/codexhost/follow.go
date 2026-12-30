@@ -14,7 +14,7 @@ const (
 )
 
 // resumedThread is the thread a launch opens on without announcing it, or the
-// zero Current. A fork gets a new id, which the server does announce.
+// zero Current.
 func resumedThread(tuiArgs []string) codexapp.Current {
 	if len(tuiArgs) == 2 && tuiArgs[0] == "resume" {
 		return codexapp.Current{Thread: tuiArgs[1], Used: true}

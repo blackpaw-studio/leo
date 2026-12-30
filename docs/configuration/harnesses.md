@@ -334,10 +334,35 @@ What changes for the agent:
   call `leo_chat_post`.
 - The stored session id follows `/new` and `/clear`.
 
+A resumed conversation gets the template's `model` and permissions, as it does
+without `app_server`, whatever it was saved with: the approval policy, the
+sandbox with its network access and writable directories, and, for
+`approve-for-me`, the approvals reviewer. It also runs in the agent's current
+workspace, even if it was saved in another (as after `leo agent move`; without
+`app_server`, codex stops to ask which directory to use). Without a `permission_mode` it gets
+the sandbox a new conversation would. With the other modes a saved automatic
+reviewer is kept, which does nothing while codex never asks for approval.
+
+With a `model` on the template, the saved reasoning effort is dropped for the
+one in `~/.codex/config.toml`; without one, the conversation keeps its saved
+model and effort. A model you pick with `/model`, or permissions you pick with
+`/permissions`, hold until the agent's next launch, including through a leo
+daemon restart. A conversation you switch to with `/resume` keeps its own saved
+settings, with or without `app_server`.
+
 `leo attach` still shows the normal TUI. The server belongs to the pane: it ends
 when the TUI exits and keeps running through a leo daemon restart. If it
 crashes, the agent is relaunched and resumes its conversation, but a draft in
 the composer is lost.
+
+**Server log.** The app-server's output, including errors such as an
+unreachable MCP server, goes to `~/.leo/state/codex/logs/<launch>.log` (mode
+0600, in a 0700 directory), not to the pane, where it would be drawn over the
+TUI. Its lines can contain private URLs, so leo does not copy them into the
+daemon log. Each launch has its own file, cut back to its newest half when it
+passes 1 MiB; leo keeps the logs of running agents and of the last few launches
+that ended. The lines in the daemon log about an app-server that failed to
+start or stopped answering name the file.
 
 The option applies when the agent next restarts or starts
 (`leo agent restart <name>`). Conversations carry over when you turn it on and
@@ -348,7 +373,16 @@ persistent tasks. One-shot tasks and `leo_dispatch` runs ignore it.
 off, when:
 
 - codex is older than 0.180.0 or its version cannot be read, or
-- the app-server does not start or cannot be reached.
+- the launch forks a conversation (`leo agent copy`), because over the
+  app-server the fork would keep the original's permissions, or
+- the app-server does not start or cannot be reached, or
+- the conversation being resumed cannot be loaded with the template's
+  permissions: codex refuses, or it takes more than 45 seconds, as a very large
+  one or a slow `required` MCP server can.
+
+While a conversation loads, Leo Chat messages and tasks wait for it. A message
+sent over the HTTP API or `leo_send_message` waits at most 25 seconds, then
+reports that the agent did not take it.
 
 The reason is in the daemon log (`leo service logs`, or
 `~/.leo/state/service.log`), on a line with the agent's name and

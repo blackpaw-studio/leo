@@ -4,6 +4,24 @@ All notable user-visible changes to Leo are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Codex app-server logs no longer draw over the TUI.** With `app_server: true`,
+  the server's output goes to a private, size-capped log under
+  `state/codex/logs/`, named in the daemon log when the server fails.
+
+- **Codex app-server agents resume with the template's permissions.** A resumed
+  conversation kept the sandbox, network access, writable directories and
+  approval policy it was saved with, which could be looser than the template's.
+  It now gets the template's, as without `app_server`, or codex runs without
+  the app-server if it cannot. A launch that forks a conversation also runs
+  without it until the next restart. A conversation saved in another workspace,
+  as after `leo agent move`, now runs in the agent's current one.
+
+- **Codex app-server agents resume on the template's model.** A resumed
+  conversation kept the model it was saved with; it now takes the configured
+  one, as it does without `app_server`.
+
 ### Changed
 
 - **A blocking `leo_chat_ask` answer is also delivered as a chat turn.** The

@@ -190,7 +190,7 @@ func (s *Session) serve(lk *link) {
 		case <-s.ctx.Done():
 			return
 		case <-lk.conn.Done():
-			s.deps.Logf("codexapp: disconnected: %v", lk.conn.Err())
+			s.deps.Logf("codexapp: disconnected: %v (app-server log: %s)", lk.conn.Err(), s.launch.LogPath())
 			return
 		case <-lk.changed:
 		case <-poll:

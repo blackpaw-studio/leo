@@ -102,6 +102,7 @@ func newFixture(t *testing.T, args ...string) *fixture {
 			f.execs <- execCall{path: path, argv: argv}
 			return nil
 		},
+		Every: func(time.Duration) (<-chan time.Time, func()) { return nil, func() {} },
 		Stdin: nil, Stdout: out, Stderr: out,
 	}
 	t.Cleanup(func() {
