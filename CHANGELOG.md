@@ -10,6 +10,10 @@ All notable user-visible changes to Leo are documented here.
   the server's output goes to a private, size-capped log under
   `state/codex/logs/`, named in the daemon log when the server fails.
 
+- **Codex app-server agents resume on the template's model.** A resumed
+  conversation kept the model it was saved with; it now takes the configured
+  one, as it does without `app_server`.
+
 ### Changed
 
 - **A blocking `leo_chat_ask` answer is also delivered as a chat turn.** The

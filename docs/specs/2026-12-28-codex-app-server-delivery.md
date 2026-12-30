@@ -38,6 +38,11 @@ while a second client is attached; TUI reconnecting after a server crash.
    `approvals_reviewer="auto_review"`. As server settings these stay in force
    after `/new` and `/clear`, where codex on its own takes any defaults set in
    `config.toml`. Accepted by the owner on 2026-12-29.
+   A resumed thread ignores the server's model in favor of its saved one, and
+   whoever resumes it first decides the model: later `thread/resume` calls, the
+   TUI's `--model` included, change nothing. So when a model is asked for, the
+   wrapper resumes the thread with it before publishing the status the daemon
+   waits for, and before starting the TUI.
 3. **Sending uses `turn/start`.** It starts a turn when idle and steers when
    busy, so there is no busy check to race with.
 4. **Thread tracking.** Leo follows the TUI's current thread through
@@ -60,6 +65,9 @@ All four items that had to be proven first passed. Details the build relies on:
 - **Settings:** `-c` on `codex app-server` applies sandbox, approval policy,
   model, effort, developer instructions, writable roots, shell environment and
   MCP servers, beats `config.toml`, and holds after a restart plus `resume`.
+  Correction: a resumed thread keeps its saved model, effort, approval policy
+  and reviewer. `thread/resume` with `model` replaces the first two, as
+  `codex resume --model` does.
 - **cwd:** threads take the server process's cwd. Start the server in the
   workspace and also pass `-C` to the TUI.
 - **First reply:** `thread/resume` fails with "no rollout found" until the first

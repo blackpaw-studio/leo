@@ -73,6 +73,20 @@ func SplitArgs(args []string) (server, tui []string, err error) {
 	return append(server, approveForMe...), tui, nil
 }
 
+// AskedModel is the model an interactive argv from Args asks for, empty when it
+// leaves codex's choice alone.
+func AskedModel(args []string) string {
+	for i := 0; i+1 < len(args); i++ {
+		switch args[i] {
+		case "--model":
+			return args[i+1]
+		case "-c":
+			i++ // a value, which may look like anything
+		}
+	}
+	return ""
+}
+
 // serverSettings maps the flags that become a config key on the server.
 var serverSettings = map[string]string{
 	"-a":        "approval_policy",

@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/blackpaw-studio/leo/internal/harness"
 )
 
 func TestSplitArgsOption(t *testing.T) {
@@ -169,6 +171,20 @@ func TestSplitArgsOptionCoversEveryArgv(t *testing.T) {
 			if len(server)%2 != 0 {
 				t.Errorf("%s: server args are not all -c pairs: %q", name, server)
 			}
+		}
+	}
+}
+
+func TestAskedModelReadsWhatArgsAsksFor(t *testing.T) {
+	for _, model := range []string{"", "gpt-6-luna"} {
+		args, err := Codex{}.Args(harness.LaunchSpec{
+			Kind: harness.KindAgent, Options: Options{}, Model: model, SystemContext: "--model not-this-one",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := AskedModel(args); got != model {
+			t.Errorf("AskedModel(Args(%q)) = %q", model, got)
 		}
 	}
 }

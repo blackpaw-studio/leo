@@ -334,6 +334,14 @@ What changes for the agent:
   call `leo_chat_post`.
 - The stored session id follows `/new` and `/clear`.
 
+A resumed conversation uses the template's `model`, as it does without
+`app_server`, even if it was saved with another one; its saved reasoning effort
+is then dropped for the one in `~/.codex/config.toml`. A model you pick with
+`/model` holds until the agent's next launch. Without a `model` on the
+template, the conversation keeps its saved one. The saved approval policy and
+reviewer are kept either way (see **Permission check** below), although without
+`app_server`, `approve-for-me` replaces them.
+
 `leo attach` still shows the normal TUI. The server belongs to the pane: it ends
 when the TUI exits and keeps running through a leo daemon restart. If it
 crashes, the agent is relaunched and resumes its conversation, but a draft in

@@ -121,6 +121,14 @@ func (h *host) hosted(ctx context.Context, launch codexapp.Launch) (int, error) 
 		return exitSignalBase + int(interrupted.signal), nil
 	}
 	if err == nil {
+		if err = h.loadThread(ctx, conn, seed.Thread); err != nil {
+			_ = conn.Close()
+		}
+	}
+	if errors.As(err, &interrupted) {
+		return exitSignalBase + int(interrupted.signal), nil
+	}
+	if err == nil {
 		if err = launch.WriteStatus(appServerStatus(seed)); err != nil {
 			_ = conn.Close()
 		}
