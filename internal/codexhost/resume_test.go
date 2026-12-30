@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/blackpaw-studio/leo/internal/codexapp"
 )
@@ -130,4 +131,56 @@ func TestHostSignalledWhileResumingStopsTheServerAndExits(t *testing.T) {
 	if f.process("tui") != nil {
 		t.Error("started a TUI")
 	}
+}
+
+// deadServer is a server process the test declares dead while its socket stays
+// open, as when something it started holds on.
+type deadServer struct {
+	Process
+	died chan struct{}
+}
+
+func (d deadServer) Done() <-chan struct{} { return d.died }
+func (d deadServer) ExitCode() int         { return 9 }
+
+func TestHostStopsWaitingForALoadWhenTheServerDies(t *testing.T) {
+	f := newFixture(t, "resume", "abc", "--model", "m1")
+	t.Setenv(serverEnv, "hang-on-resume")
+	died := make(chan struct{})
+	start := f.deps.Start
+	f.deps.Start = func(c Command) (Process, error) {
+		p, err := start(c)
+		if err != nil || c.Args[0] != "app-server" {
+			return p, err
+		}
+		return deadServer{Process: p, died: died}, nil
+	}
+	f.run()
+	waitFor(t, "the resume", func() bool {
+		_, ok := f.resumeCall()
+		return ok
+	})
+	close(died)
+	f.result()
+
+	receive(t, f.execs, "exec")
+	if got := f.status().Reason; !strings.Contains(got, "status 9") || !strings.Contains(got, f.launch.LogPath()) {
+		t.Errorf("reason = %q", got)
+	}
+}
+
+func TestHostRunsDirectWhenTheLoadTakesTooLong(t *testing.T) {
+	f := newFixture(t, "resume", "abc", "--model", "m1")
+	t.Setenv(serverEnv, "hang-on-resume")
+	f.run()
+	f.timer(startTimeout)
+	f.timer(loadTimeout).fire <- time.Time{}
+	f.result()
+
+	receive(t, f.execs, "exec")
+	status := f.status()
+	if status.Mode != codexapp.ModeDirect || !strings.Contains(status.Reason, loadTimeout.String()) {
+		t.Errorf("status = %+v", status)
+	}
+	f.requireExited("server")
 }

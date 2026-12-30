@@ -157,6 +157,14 @@ func (c *Conn) Close() error {
 // was written. Any other error leaves it unknown whether the server acted.
 // Cancelling ctx stops the wait and leaves the connection open.
 func (c *Conn) Call(ctx context.Context, method string, params, out any) error {
+	limited, cancel := context.WithTimeout(ctx, c.limits.rpcTimeout)
+	defer cancel()
+	return c.CallUntil(limited, method, params, out)
+}
+
+// CallUntil is Call with ctx alone bounding the wait for the reply, for a
+// request that can rightly take longer than the limit on a call.
+func (c *Conn) CallUntil(ctx context.Context, method string, params, out any) error {
 	if ctx.Err() != nil {
 		return fmt.Errorf("codexapp: %s: %w: %w", method, ErrNotSent, context.Cause(ctx))
 	}
@@ -168,8 +176,6 @@ func (c *Conn) Call(ctx context.Context, method string, params, out any) error {
 		return fmt.Errorf("codexapp: %s: %w: %w", method, ErrNotSent, err)
 	}
 	defer c.unregister(id)
-	ctx, cancel := context.WithTimeout(ctx, c.limits.rpcTimeout)
-	defer cancel()
 	if err := c.write(ctx, request{ID: &id, Method: method, Params: params}); err != nil {
 		return fmt.Errorf("codexapp: %s: %w", method, err)
 	}

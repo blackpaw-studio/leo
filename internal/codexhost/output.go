@@ -19,6 +19,9 @@ func (h *host) openLog(launch codexapp.Launch) (stop func()) {
 		return func() {}
 	}
 	h.log = log
+	if err := launch.PruneLogs(); err != nil {
+		h.logf("%v", err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	ticks, stopTicks := h.deps.Every(logCheckEvery)

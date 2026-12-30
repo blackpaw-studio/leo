@@ -1,6 +1,7 @@
 package codexhost
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,4 +121,32 @@ func sent(ticks chan<- time.Time) <-chan struct{} {
 		close(done)
 	}()
 	return done
+}
+
+// An old log that will not go must not cost the new one.
+func TestHostLogsTheServerWhenPruningFails(t *testing.T) {
+	f := newFixture(t)
+	t.Setenv(tuiEnv, "exit:0")
+	dir := filepath.Dir(f.launch.LogPath())
+	// A directory with something in it cannot be removed as a file.
+	stuck := filepath.Join(dir, strings.Repeat("0", 16)+".log")
+	if err := os.MkdirAll(filepath.Join(stuck, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(stuck, old, old); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 10 {
+		newer := filepath.Join(dir, fmt.Sprintf("%016x.log", i+1))
+		if err := os.WriteFile(newer, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.run()
+	f.result()
+
+	if log := f.serverLog(); !strings.Contains(log, serverStderr) || !strings.Contains(log, "prune logs") {
+		t.Errorf("log = %q, want the server's output and the prune error", log)
+	}
 }

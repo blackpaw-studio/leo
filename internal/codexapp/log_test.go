@@ -49,7 +49,7 @@ func TestServerLogIsPrivateAndOutlivesItsLaunch(t *testing.T) {
 	}
 }
 
-func TestOpenLogKeepsOnlyTheNewestDeadLaunchesLogs(t *testing.T) {
+func TestPruneLogsKeepsOnlyTheNewestDeadLaunchesLogs(t *testing.T) {
 	dir := apptest.SocketDir(t)
 	launches := make([]Launch, keptLogs+3)
 	old := time.Now().Add(-time.Hour)
@@ -70,6 +70,9 @@ func TestOpenLogKeepsOnlyTheNewestDeadLaunchesLogs(t *testing.T) {
 	}
 	last := newTestLaunch(t, dir)
 	openLog(t, last)
+	if err := last.PruneLogs(); err != nil {
+		t.Fatal(err)
+	}
 
 	var kept []int
 	for i, l := range launches {

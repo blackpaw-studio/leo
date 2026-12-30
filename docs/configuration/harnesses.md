@@ -365,7 +365,14 @@ persistent tasks. One-shot tasks and `leo_dispatch` runs ignore it.
 off, when:
 
 - codex is older than 0.180.0 or its version cannot be read, or
-- the app-server does not start or cannot be reached.
+- the app-server does not start or cannot be reached, or
+- it takes more than 45 seconds to load the conversation being resumed (which
+  leo asks it to do when the template sets a `model`), as a very large one or a
+  slow `required` MCP server can.
+
+While a conversation loads, Leo Chat messages and tasks wait for it. A message
+sent over the HTTP API or `leo_send_message` waits at most 25 seconds, then
+reports that the agent did not take it.
 
 The reason is in the daemon log (`leo service logs`, or
 `~/.leo/state/service.log`), on a line with the agent's name and

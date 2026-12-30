@@ -70,7 +70,9 @@ func (asked codexPolicy) differs(got codexPolicy) string {
 // policyCheck compares run's settings with asked: once as soon as the session
 // is up, and once after the first turn that starts in this launch. The first
 // can be too early: a new thread cannot be read before it has a turn, and one
-// being resumed shows the server's own settings until the TUI has loaded it.
+// being resumed shows the server's own settings until it is loaded, which the
+// wrapper does before the session is up only when a model is set; otherwise the
+// TUI does.
 // The first difference is logged and reported to the OnWarning handler. nil
 // means there is nothing to compare.
 func (s *Supervisor) policyCheck(id *procIdentity, run *codexRun, workspace string, asked codexPolicy) func(context.Context) {

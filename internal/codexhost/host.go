@@ -121,7 +121,7 @@ func (h *host) hosted(ctx context.Context, launch codexapp.Launch) (int, error) 
 		return exitSignalBase + int(interrupted.signal), nil
 	}
 	if err == nil {
-		if err = h.loadThread(ctx, conn, seed.Thread); err != nil {
+		if err = h.loadThread(ctx, server, conn, seed.Thread); err != nil {
 			_ = conn.Close()
 		}
 	}
