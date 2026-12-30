@@ -102,7 +102,7 @@ func TestHostResumesWithWhatTheLaunchAsksFor(t *testing.T) {
 				t.Fatal("thread not resumed")
 			}
 			// Saved extra roots go too.
-			tt.want["runtimeWorkspaceRoots"] = []any{f.workspace()}
+			tt.want["cwd"], tt.want["runtimeWorkspaceRoots"] = f.workspace(), []any{f.workspace()}
 			tt.want["threadId"], tt.want["excludeTurns"] = "abc", true
 			if !reflect.DeepEqual(got.Params, tt.want) {
 				t.Errorf("thread/resume = %v, want %v", got.Params, tt.want)
@@ -120,6 +120,30 @@ func TestHostResumesWithWhatTheLaunchAsksFor(t *testing.T) {
 				t.Errorf("thread/start = %v, want %v", defaults.Params, want)
 			}
 		})
+	}
+}
+
+// A moved agent's conversation was saved in the old workspace. A loaded thread
+// keeps its cwd whatever the TUI's -C says, so the first resume must set it.
+func TestHostResumesAMovedConversationInTheLaunchsWorkspace(t *testing.T) {
+	f := newFixture(t, "resume", "abc", "-a", "never", "--sandbox", "workspace-write")
+	t.Setenv(tuiEnv, "exit:0")
+	// Codex names a directory by its resolved path.
+	link := filepath.Join(t.TempDir(), "moved")
+	if err := os.Symlink(f.spec.Workspace, link); err != nil {
+		t.Fatal(err)
+	}
+	want := f.workspace()
+	f.spec.Workspace = link
+	f.run()
+	f.result()
+
+	got, ok := f.resumeCall()
+	if !ok {
+		t.Fatal("thread not resumed")
+	}
+	if got.Params["cwd"] != want {
+		t.Errorf("cwd = %v, want %q", got.Params["cwd"], want)
 	}
 }
 

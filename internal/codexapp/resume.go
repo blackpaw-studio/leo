@@ -13,6 +13,8 @@ type Overrides struct {
 	Approval string // an approval policy
 	Sandbox  string // a sandbox mode
 	Reviewer string // an approvals reviewer
+	// Cwd is where commands run. The TUI's -C cannot change a loaded thread.
+	Cwd string
 	// WorkspaceRoots replace the saved ones, which can be writable.
 	WorkspaceRoots []string
 }
@@ -25,7 +27,7 @@ type Overrides struct {
 func ResumeThread(ctx context.Context, conn *Conn, thread string, o Overrides) error {
 	params := map[string]any{"threadId": thread, "excludeTurns": true}
 	for key, value := range map[string]string{
-		"model": o.Model, "approvalPolicy": o.Approval, "sandbox": o.Sandbox, "approvalsReviewer": o.Reviewer,
+		"model": o.Model, "approvalPolicy": o.Approval, "sandbox": o.Sandbox, "approvalsReviewer": o.Reviewer, "cwd": o.Cwd,
 	} {
 		if value != "" {
 			params[key] = value

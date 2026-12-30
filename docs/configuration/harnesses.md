@@ -337,7 +337,9 @@ What changes for the agent:
 A resumed conversation gets the template's `model` and permissions, as it does
 without `app_server`, whatever it was saved with: the approval policy, the
 sandbox with its network access and writable directories, and, for
-`approve-for-me`, the approvals reviewer. Without a `permission_mode` it gets
+`approve-for-me`, the approvals reviewer. It also runs in the agent's current
+workspace, even if it was saved in another (as after `leo agent move`; without
+`app_server`, codex stops to ask which directory to use). Without a `permission_mode` it gets
 the sandbox a new conversation would. With the other modes a saved automatic
 reviewer is kept, which does nothing while codex never asks for approval.
 

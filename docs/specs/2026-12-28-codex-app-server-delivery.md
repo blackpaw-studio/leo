@@ -41,7 +41,7 @@ while a second client is attached; TUI reconnecting after a server crash.
    A resumed thread ignores the server's settings in favor of its saved ones,
    and whoever resumes it first decides them: later `thread/resume` calls, the
    TUI's flags included, change nothing. So the wrapper resumes the thread with
-   the launch's model, approval policy, sandbox and reviewer before publishing
+   the launch's model, approval policy, sandbox, reviewer and cwd before publishing
    the status the daemon waits for, and before starting the TUI. It also
    replaces the runtime workspace roots, or a saved writable root survives, and
    asks the server for its default sandbox (on an ephemeral thread) when the
@@ -72,7 +72,8 @@ All four items that had to be proven first passed. Details the build relies on:
   Correction: a resumed thread keeps its saved model, effort, approval policy,
   sandbox and reviewer. `thread/resume` with `model`, `approvalPolicy`,
   `sandbox`, `approvalsReviewer` and `runtimeWorkspaceRoots` replaces them, as
-  `codex resume`'s flags do. `config` writable roots in that call, and
+  `codex resume`'s flags do. It keeps its saved cwd too, which `cwd` in that
+  first call replaces; the TUI's `-C` cannot. `config` writable roots in that call, and
   `thread/settings/update`, do not remove a saved root.
 - **cwd:** threads take the server process's cwd. Start the server in the
   workspace and also pass `-C` to the TUI.

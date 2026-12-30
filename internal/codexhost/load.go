@@ -78,7 +78,8 @@ func (h *host) resumeAsAsked(ctx context.Context, conn *codexapp.Conn, thread st
 	asked := codexapp.Overrides{
 		Model:    codex.AskedModel(h.spec.Args),
 		Approval: permissions.Approval, Sandbox: permissions.Sandbox, Reviewer: permissions.Reviewer,
-		WorkspaceRoots: []string{workspace},
+		// The saved cwd is the old one once the agent has moved.
+		Cwd: workspace, WorkspaceRoots: []string{workspace},
 	}
 	if asked.Sandbox == "" {
 		// Left unsaid, the saved one would stay.

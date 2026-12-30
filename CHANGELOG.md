@@ -15,7 +15,8 @@ All notable user-visible changes to Leo are documented here.
   approval policy it was saved with, which could be looser than the template's.
   It now gets the template's, as without `app_server`, or codex runs without
   the app-server if it cannot. A launch that forks a conversation also runs
-  without it until the next restart.
+  without it until the next restart. A conversation saved in another workspace,
+  as after `leo agent move`, now runs in the agent's current one.
 
 - **Codex app-server agents resume on the template's model.** A resumed
   conversation kept the model it was saved with; it now takes the configured
