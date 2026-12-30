@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -29,6 +30,11 @@ const (
 	exitFailure    = 1
 	exitCannotExec = 127
 	exitSignalBase = 128
+
+	// The server's log is checked every logCheckEvery and cut back once it
+	// passes maxServerLog.
+	maxServerLog  = 1 << 20
+	logCheckEvery = 5 * time.Second
 )
 
 // Spec is one launch.
@@ -46,11 +52,13 @@ type Deps struct {
 	// func is called.
 	Signals func() (<-chan os.Signal, func())
 	After   func(time.Duration) <-chan time.Time
+	// Every ticks each interval until the returned func is called.
+	Every func(time.Duration) (<-chan time.Time, func())
 	// Exec replaces this process with path, keeping the environment. It only
 	// returns on failure.
 	Exec func(path string, argv []string) error
-	// Stdin and Stdout are the pane's, for the TUI. Stderr takes the log and
-	// the server's output.
+	// Stdin and Stdout are the pane's, for the TUI. Stderr takes the TUI's
+	// errors and, while it is off screen, the wrapper's messages.
 	Stdin, Stdout, Stderr *os.File
 }
 
@@ -59,6 +67,8 @@ type host struct {
 	deps        Deps
 	signals     <-chan os.Signal
 	stopSignals func()
+	log         *os.File // the server's, once opened
+	tuiOnScreen atomic.Bool
 }
 
 // Run runs one launch to its end and returns the status to exit with: the
@@ -95,9 +105,11 @@ func (h *host) hosted(ctx context.Context, launch codexapp.Launch) (int, error) 
 	if err != nil {
 		return h.direct(&launch, err.Error())
 	}
+	closeLog := h.openLog(launch)
+	defer closeLog() // after the server has stopped
 	server, err := h.startServer(serverArgs)
 	if err != nil {
-		return h.direct(&launch, err.Error())
+		return h.direct(&launch, h.naming(err))
 	}
 	stopServer := sync.OnceFunc(func() { h.stopServer(server) })
 	defer stopServer()
@@ -115,14 +127,16 @@ func (h *host) hosted(ctx context.Context, launch codexapp.Launch) (int, error) 
 	}
 	if err != nil {
 		stopServer()
-		return h.direct(&launch, err.Error())
+		return h.direct(&launch, h.naming(err))
 	}
 
 	// Following comes first: the TUI's thread is announced only once.
 	stopFollowing := h.follow(conn, launch, seed)
 	defer stopFollowing()
+	h.tuiOnScreen.Store(true)
 	tui, err := h.startTUI(tuiArgs)
 	if err != nil {
+		h.tuiOnScreen.Store(false)
 		return exitFailure, fmt.Errorf("starting the codex TUI: %w", err)
 	}
 	return h.supervise(ctx, server, stopServer, tui), nil
@@ -169,8 +183,4 @@ func (h *host) pendingStop() (syscall.Signal, bool) {
 func stopSignal(sig os.Signal) (syscall.Signal, bool) {
 	s, ok := sig.(syscall.Signal)
 	return s, ok && s != syscall.SIGINT
-}
-
-func (h *host) logf(format string, args ...any) {
-	_, _ = fmt.Fprintf(h.deps.Stderr, "leo codex-host: "+format+"\n", args...)
 }

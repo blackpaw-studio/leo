@@ -27,7 +27,10 @@ while a second client is attached; TUI reconnecting after a server crash.
    starts `codex app-server --listen unix://<socket>`, then the TUI with
    `--remote`. It exits when the TUI exits and takes the server with it. The
    server therefore survives a Leo daemon restart, and hook environment, cwd and
-   MCP config stay separate per agent.
+   MCP config stay separate per agent. The server's stdout and stderr go to a
+   size-capped log per launch in `state/codex/logs/`, never to the pane (they
+   would be drawn over the TUI) or the service log. So do the wrapper's own
+   messages while the TUI is on screen.
 2. **Settings go on the server.** Sandbox, approval policy, model, MCP servers
    and writable roots are passed to the app-server. As TUI flags, MCP overrides
    are silently ignored and permission flags fail on resume. `approve-for-me`

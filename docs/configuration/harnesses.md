@@ -339,6 +339,15 @@ when the TUI exits and keeps running through a leo daemon restart. If it
 crashes, the agent is relaunched and resumes its conversation, but a draft in
 the composer is lost.
 
+**Server log.** The app-server's output, including errors such as an
+unreachable MCP server, goes to `~/.leo/state/codex/logs/<launch>.log` (mode
+0600, in a 0700 directory), not to the pane, where it would be drawn over the
+TUI. Its lines can contain private URLs, so leo does not copy them into the
+daemon log. Each launch has its own file, cut back to its newest half when it
+passes 1 MiB; leo keeps the logs of running agents and of the last few launches
+that ended. The lines in the daemon log about an app-server that failed to
+start or stopped answering name the file.
+
 The option applies when the agent next restarts or starts
 (`leo agent restart <name>`). Conversations carry over when you turn it on and
 when you turn it off. It covers supervised agents, including the ones behind

@@ -4,6 +4,12 @@ All notable user-visible changes to Leo are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Codex app-server logs no longer draw over the TUI.** With `app_server: true`,
+  the server's output goes to a private, size-capped log under
+  `state/codex/logs/`, named in the daemon log when the server fails.
+
 ### Changed
 
 - **A blocking `leo_chat_ask` answer is also delivered as a chat turn.** The

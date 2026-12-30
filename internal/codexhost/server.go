@@ -28,8 +28,8 @@ func (h *host) startServer(args []string) (Process, error) {
 		Path:   h.spec.Codex,
 		Args:   append(argv, "--listen", "unix://"+h.spec.Socket),
 		Dir:    h.spec.Workspace,
-		Stdout: h.deps.Stderr,
-		Stderr: h.deps.Stderr,
+		Stdout: h.log,
+		Stderr: h.log,
 		Detach: true,
 	})
 	if err != nil {

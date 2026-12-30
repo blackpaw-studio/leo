@@ -33,6 +33,12 @@ const (
 	announceEnv = "CODEXHOST_FAKE_ANNOUNCE" // thread the TUI starts
 )
 
+// What the fake server logs when it comes up.
+const (
+	serverStdout = "fake server stdout"
+	serverStderr = "ERROR rmcp::transport::worker: fake server stderr"
+)
+
 func TestMain(m *testing.M) {
 	if os.Getenv(fakeEnv) != "" {
 		os.Exit(fakeCodex(os.Args[1:]))
@@ -90,6 +96,8 @@ func fakeServer(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	fmt.Println(serverStdout)
+	fmt.Fprintln(os.Stderr, serverStderr)
 	s := &fakeAppServer{clients: map[*websocket.Conn]bool{}, loaded: map[string]any{}, reads: map[string]int{}}
 	err = http.Serve(ln, s) // #nosec G114 -- a test fake on a private socket
 	fmt.Fprintln(os.Stderr, err)
